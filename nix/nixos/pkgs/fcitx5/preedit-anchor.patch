@@ -38,18 +38,25 @@
      d->isPreeditEnabled_ = enable;
      if (oldFlags != newFlags) {
          d->emplaceEvent<CapabilityChangedEvent>(this, oldFlags, newFlags);
-@@ -265,6 +282,10 @@
+@@ -265,6 +282,17 @@
  
  void InputContext::setCursorRect(Rect rect, double scale) {
      FCITX_D();
-+    d->hasCursorRect_ = true;
++    d->hasCursorRect_ = rect != Rect{};
++    auto &anchor = d->preeditAnchor_;
 +    if (d->scale_ != scale) {
-+        d->preeditAnchor_.reset();
++        anchor.reset();
++    }
++    if (d->hasFocus_ && d->inClientPreedit_ && d->hasCursorRect_ &&
++        (!anchor || rect.top() > anchor->bottom() ||
++         rect.bottom() < anchor->top())) {
++        // The first preedit can start before the caret's new row is reported.
++        anchor = rect;
 +    }
      if (d->cursorRect_ == rect && d->scale_ == scale) {
          return;
      }
-@@ -319,6 +340,10 @@
+@@ -319,6 +347,10 @@
      FCITX_D();
      if (hasFocus == d->hasFocus_) {
          return;
@@ -60,7 +67,7 @@
      }
      d->hasFocus_ = hasFocus;
      d->manager_.notifyFocus(*this, d->hasFocus_);
-@@ -375,6 +400,7 @@
+@@ -375,6 +407,7 @@
  void InputContext::reset() {
      FCITX_D();
      RETURN_IF_HAS_NO_FOCUS();
@@ -68,7 +75,7 @@
      d->emplaceEvent<ResetEvent>(this);
  }
  
-@@ -432,6 +458,7 @@
+@@ -432,6 +465,7 @@
  
  void InputContext::commitString(const std::string &text) {
      FCITX_D();
@@ -76,7 +83,7 @@
      auto sanitizedText = utf8::replaceInvalid(text, '?');
      if (auto *instance = d->manager_.instance()) {
          auto newString = instance->commitFilter(this, sanitizedText);
-@@ -449,6 +476,7 @@
+@@ -449,6 +483,7 @@
      if (cursor > utf8::length(sanitizedText)) {
          throw std::invalid_argument(sanitizedText);
      }
@@ -84,7 +91,7 @@
  
      if (auto *instance = d->manager_.instance()) {
          auto newString = instance->commitFilter(this, sanitizedText);
-@@ -480,6 +508,13 @@
+@@ -480,6 +515,13 @@
      if (!forceUpdate && preeditIsEmpty && d->lastPreeditUpdateIsEmpty_) {
          return;
      }
