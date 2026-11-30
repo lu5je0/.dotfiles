@@ -32,8 +32,8 @@ let mapleader=","
 
 let g:WhichKeyDesc_windows="<leader>w Windows"
 
-nmap yp <Action>(CopyReference)
-nmap yr <Action>(CopyPathWithLineNumber)
+nmap yr <Action>(CopyReference)
+nmap yp <Action>(CopyPathWithLineNumber)
 nmap yR <Action>(CopyAbsolutePath)
 
 " ReplaceWithRegister
