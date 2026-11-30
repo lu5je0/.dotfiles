@@ -200,7 +200,7 @@ vim.schedule(function()
   -- ctrl-c 复制
   set_x_map('<C-c>', 'y')
 
-  set_n_map('yr', function()
+  set_n_map({'yr', 'yp'}, function()
     local ref = vim.fn.fnamemodify(vim.fn.expand('%'), ':.')  .. ':' .. vim.fn.line('.')
     require('lu5je0.core.clipboard').set(ref)
     vim.notify("copied " .. ref)
