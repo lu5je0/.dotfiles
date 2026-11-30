@@ -9,7 +9,7 @@
   systemPackages = with pkgs; [
     kittyTerminfo
     htop
-    (pkgsUnstable.python3.withPackages (pythonPackages: [ pythonPackages.requests ]))
+    (python3.withPackages (pythonPackages: [ pythonPackages.requests ]))
     git
     uv
     p7zip

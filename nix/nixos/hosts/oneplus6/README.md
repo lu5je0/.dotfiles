@@ -6,7 +6,6 @@
 
 配置入口：`nixosConfigurations.oneplus6`。复用 `profiles/base.nix` 和 GNOME 模块；
 手机的共享模块参数 `pkgsUnstable` 指向 `aarch64-linux` 的 unstable 包集，
-用于 Neovim、Python、pi-coding-agent 和农历扩展。
 手机桌面设置集中在 `profiles/phone.nix`，硬件设置集中在本目录。
 
 ```sh

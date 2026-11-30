@@ -2,7 +2,6 @@
   config,
   lib,
   pkgs,
-  pkgsUnstable,
   ...
 }:
 
@@ -15,10 +14,10 @@ let
     pkgs.gnomeExtensions.astra-monitor
     pkgs.gnomeExtensions.dash-to-dock
     pkgs.gnomeExtensions.gtk4-desktop-icons-ng-ding
+    pkgs.gnomeExtensions.transparent-top-bar-adjustable-transparency
+    pkgs.gnomeExtensions.chinese-calendar
     (pkgs.callPackage ../../pkgs/kimpanel { })
     showDesktopCorner
-    pkgs.gnomeExtensions.transparent-top-bar-adjustable-transparency
-    pkgsUnstable.gnomeExtensions.chinese-calendar
     tilewindow
     windowDecorations
   ];
