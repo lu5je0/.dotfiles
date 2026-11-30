@@ -4,18 +4,16 @@
   kitty,
   lib,
   libxkbcommon,
-  python3Packages,
-  shader-slang,
   stdenv,
 }:
 
 let
-  version = "0.50.0-unstable-2026-11-04";
+  version = "0.51.1";
   src = fetchFromGitHub {
     owner = "lu5je0";
     repo = "kitty";
-    rev = "9ddc8edce309553435639f7fc45fc5e181132914";
-    hash = "sha256-YsWDQfBTRAFS7slK7nsyRfEns4dM4mDIsa3UN+Y/bDA=";
+    rev = "1bdb4de1830e918ce095cd205473b1bdddffb319";
+    hash = "sha256-1bvJwK2g4NSfdzwfexu37MkvIu9o6mr9TAI2bz+vIO0=";
   };
 in
 kitty.overrideAttrs (old: {
@@ -26,15 +24,8 @@ kitty.overrideAttrs (old: {
     (buildGo126Module {
       pname = "kitty-lu5je0-go-modules";
       inherit src version;
-      vendorHash = "sha256-Oo5ehjdq4HcTxZcKi/rwz8dDZYGxdSS8cqIkbdLBrb8=";
+      vendorHash = "sha256-fur8v4/MaorI7oPgzAUOD3TLIu2dNi3zZY60dL1gUoY=";
     }).goModules;
-
-  nativeBuildInputs =
-    old.nativeBuildInputs
-    ++ lib.optionals stdenv.hostPlatform.isLinux [
-      python3Packages.sphinx-design
-      shader-slang
-    ];
 
   patches = builtins.filter (
     patch: !(lib.hasSuffix "libxkbcommon-runtime-path.patch" (toString patch))
