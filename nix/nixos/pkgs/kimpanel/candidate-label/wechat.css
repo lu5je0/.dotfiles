@@ -1,6 +1,6 @@
 .popup-menu-boxpointer.kimpanel-popup-boxpointer {
   -arrow-rise: 0;
-  -boxpointer-gap: 0;
+  -boxpointer-gap: 4px;
   min-width: 0;
 }
 
