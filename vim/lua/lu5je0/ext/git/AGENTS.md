@@ -76,7 +76,7 @@ Git Changes tab 由 `lua/lu5je0/ext/sidebar/` 提供。`<leader>gs` 打开/定�
    - ` M` / `M ` 仅 unstaged 或仅 staged 修改
    - `A `, ` D`, `R `, `??` 等照常透出
 3. Changes 是预览定位入口；光标移到文件行时右侧 vsplit 自动按 file 的 XY 派发到正确的 diff 后端（worktree / index / HEAD）
-4. 该章节有意不支持批量 stage/discard（`A` / `X`），避免 `MM` 这类混合状态被歧义批处理；逐文件的 `a`（stage）和 `x`（discard）仍然可用，会按 file 的 XY 派发到 untracked / unstaged / staged 分支
+4. `a` 暂存当前文件，`A` 暂存当前章节中有工作区改动的文件。`u` 和 `<C-r>` 按此次操作前后的暂存区条目撤销和重做，保留部分暂存的内容及后续工作区编辑。`x` 和 `X` 分别按文件和章节处理 discard。
 5. statusline 总数以 Changes 章节计算，避免 `MM` 文件被双重计数
 
 ### Blame Menu (statuscolumn 右键)

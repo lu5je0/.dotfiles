@@ -101,6 +101,61 @@ end
 
 io.write(color.cyan .. 'undo index verification' .. color.reset .. '\n')
 
+for _, key in ipairs({ 'a', 'A' }) do
+  run(key .. ' restores partial staging on undo and replays the original index on redo', function(root)
+    write_file(root .. '/base.txt', 'partial\n')
+    git({ 'add', 'base.txt' }, root)
+    write_file(root .. '/base.txt', 'full\n')
+    write_file(root .. '/new[1].txt', 'new\n')
+    local before = status_short(root)
+
+    local sidebar = require('lu5je0.ext.sidebar')
+    local state = require('lu5je0.ext.sidebar.state')
+    local config = require('lu5je0.ext.sidebar.config')
+    sidebar.setup()
+    vim.cmd('tabnew')
+    vim.cmd.tcd(root)
+    local ok, err = pcall(function()
+      sidebar.open_tab(config.tab_idx('git_changes'))
+      local row
+      assert(vim.wait(2000, function()
+        for i, item in ipairs(state.git_changes.display_items) do
+          if item.node and item.node.rel_path == 'base.txt' then
+            row = i
+            return true
+          end
+        end
+      end), 'Changes did not show base.txt')
+      vim.api.nvim_set_current_win(state.win)
+      vim.api.nvim_win_set_cursor(state.win, { row, 0 })
+      local function press(keys)
+        vim.api.nvim_feedkeys(vim.keycode(keys), 'mx', false)
+      end
+
+      press(key)
+      assert_eq(git({ 'show', ':base.txt' }, root), 'full')
+      assert_eq(#staged_files(root), key == 'A' and 2 or 1)
+      press('u')
+      assert_eq(git({ 'show', ':base.txt' }, root), 'partial')
+      assert_eq(status_short(root), before)
+      assert_eq(read_file(root .. '/base.txt'), 'full\n')
+
+      write_file(root .. '/base.txt', 'later\n')
+      press('<C-r>')
+      assert_eq(git({ 'show', ':base.txt' }, root), 'full')
+      assert_eq(read_file(root .. '/base.txt'), 'later\n')
+      assert_eq(#staged_files(root), key == 'A' and 2 or 1)
+
+      git({ 'add', 'base.txt' }, root)
+      press('u')
+      assert_eq(git({ 'show', ':base.txt' }, root), 'later')
+      assert_eq(#staged_files(root), key == 'A' and 2 or 1)
+    end)
+    vim.cmd('tabclose!')
+    assert(ok, err)
+  end)
+end
+
 run('undo reset_paths succeeds when index unchanged', function(root)
   write_file(root .. '/new.lua', 'hello\n')
   git({ 'add', 'new.lua' }, root)

@@ -38,9 +38,9 @@ end
 
 -- ── git command helpers ─────────────────────────────────
 
-function M.run_git(args, error_prefix, cwd)
+function M.run_git(args, error_prefix, cwd, stdin)
   cwd = cwd or vim.fn.getcwd()
-  local result = vim.system(args, { text = true, cwd = cwd }):wait()
+  local result = vim.system(args, { text = true, cwd = cwd, stdin = stdin }):wait()
   if result.code ~= 0 then
     local stderr = (result.stderr or ''):gsub('%s+$', '')
     vim.notify(string.format('%s%s', error_prefix or 'Git command failed: ', stderr), vim.log.levels.ERROR)
@@ -154,16 +154,27 @@ local function undo_restore_blobs(op, cwd)
   return true
 end
 
-function M.index_snapshot(cwd, paths)
-  local args = { 'git', 'ls-files', '-s', '--' }
+function M.index_snapshot(cwd, paths, literal_paths)
+  local args = { 'git', 'ls-files', '--stage', '-z', '--' }
+  if literal_paths then table.insert(args, 2, '--literal-pathspecs') end
   for _, p in ipairs(paths) do args[#args + 1] = p end
-  local result = vim.system(args, { text = true, cwd = cwd }):wait()
+  local result = vim.system(args, { cwd = cwd }):wait()
   if result.code ~= 0 then return nil end
   return result.stdout or ''
 end
 
 function M.run_undo_op(op, cwd)
-  if op.type == 'reset_paths' or op.type == 'add_paths' then
+  if op.type == 'restore_index' then
+    if cwd ~= op.root or M.index_snapshot(cwd, op.paths, true) ~= op.expected_index then
+      vim.notify('Undo skipped: repository or index has changed since operation', vim.log.levels.WARN)
+      return false
+    end
+    -- Mode zero removes an entry. Clear the current stages before replaying
+    -- the saved ls-files records so deletions and unmerged paths round-trip.
+    local removals = op.expected_index:gsub('%d+ ([^%z]+%z)', '0 %1')
+    return M.run_git({ 'git', 'update-index', '-z', '--index-info' }, 'Failed to restore index: ', cwd,
+      removals .. op.index)
+  elseif op.type == 'reset_paths' or op.type == 'add_paths' then
     if op.expected_index then
       local current = M.index_snapshot(cwd, op.paths)
       if current ~= op.expected_index then
@@ -207,7 +218,11 @@ end
 function M.compute_inverse_entry(entry, cwd)
   local inv_ops = {}
   for _, op in ipairs(entry.ops) do
-    if op.type == 'reset_paths' then
+    if op.type == 'restore_index' then
+      inv_ops[#inv_ops + 1] = {
+        type = 'restore_index', root = op.root, paths = op.paths, index = op.expected_index, expected_index = op.index,
+      }
+    elseif op.type == 'reset_paths' then
       local snapshot = M.index_snapshot(cwd, op.paths)
       inv_ops[#inv_ops + 1] = { type = 'add_paths', paths = op.paths, expected_index = snapshot }
     elseif op.type == 'add_paths' then

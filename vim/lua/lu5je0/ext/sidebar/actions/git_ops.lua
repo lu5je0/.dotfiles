@@ -108,6 +108,31 @@ local function get_section_key()
   return find_section_for_line(line)
 end
 
+local function stage_paths(paths, section)
+  local root = git_root()
+  local before = git_ops.index_snapshot(root, paths, true)
+  if not before then
+    vim.notify('Failed to read index before staging', vim.log.levels.ERROR)
+    return false
+  end
+  local args = vim.list_extend({ 'git', '--literal-pathspecs', 'add', '--' }, paths)
+  if not git_ops.run_git(args, 'Failed to stage: ', root) then return false end
+
+  local after = git_ops.index_snapshot(root, paths, true)
+  if after then
+    push_undo('staged', {
+      { type = 'restore_index', root = root, paths = paths, index = before, expected_index = after },
+    })
+  else
+    clear_redo_stack()
+    vim.notify('Files staged, but the index could not be read for undo', vim.log.levels.WARN)
+  end
+  log_batch('staged', section, #paths, function(write)
+    for _, path in ipairs(paths) do write('Staged ' .. root .. '/' .. path) end
+  end)
+  return true
+end
+
 -- ── stage file (a) ──────────────────────────────────────
 
 function M.stage_file()
@@ -122,15 +147,7 @@ function M.stage_file()
   end
 
   local path = node.rel_path or node.name
-  local cwd = vim.fn.getcwd()
-  local abs_path = cwd .. '/' .. path
-  if not run_git({ 'git', 'add', '--', path }, 'Failed to stage: ') then return end
-
-  local snapshot = git_ops.index_snapshot(git_root(),{ path })
-  push_undo('staged', { { type = 'reset_paths', paths = { path }, expected_index = snapshot } })
-  log_batch('staged', eff, 1, function(write)
-    write(string.format('Staged %s. Restore: git reset HEAD -- %s', abs_path, abs_path))
-  end)
+  if not stage_paths({ path }, eff) then return end
   vim.notify('Staged ' .. path, vim.log.levels.INFO)
   refresh()
 end
@@ -143,32 +160,21 @@ function M.stage_section()
 
   local sections = state.git_changes.sections
   local files = sections[section_key] or {}
-  local stage_paths = {}
+  local paths = {}
   for _, file in ipairs(files) do
     local x, y = (file.xy or ''):sub(1, 1), (file.xy or ''):sub(2, 2)
     if x == '?' or (y ~= ' ' and y ~= '?') then
-      stage_paths[#stage_paths + 1] = file.path
+      paths[#paths + 1] = file.path
     end
   end
 
-  if #stage_paths == 0 then
+  if #paths == 0 then
     vim.notify('Already staged', vim.log.levels.INFO)
     return
   end
 
-  local args = { 'git', 'add', '--' }
-  for _, p in ipairs(stage_paths) do args[#args + 1] = p end
-  if not run_git(args, 'Failed to stage section: ') then return end
-
-  local snapshot = git_ops.index_snapshot(git_root(),stage_paths)
-  push_undo('staged', { { type = 'reset_paths', paths = stage_paths, expected_index = snapshot } })
-  local cwd = vim.fn.getcwd()
-  log_batch('staged', section_key, #stage_paths, function(write)
-    for _, p in ipairs(stage_paths) do
-      write(string.format('Staged %s/%s', cwd, p))
-    end
-  end)
-  vim.notify(string.format('Staged %d files', #stage_paths), vim.log.levels.INFO)
+  if not stage_paths(paths, section_key) then return end
+  vim.notify(string.format('Staged %d files', #paths), vim.log.levels.INFO)
   refresh()
 end
 
