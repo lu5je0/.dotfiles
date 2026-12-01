@@ -6,22 +6,8 @@ local repo_root = vim.fn.fnamemodify(debug.getinfo(1, 'S').source:sub(2), ':p:h:
 vim.opt.runtimepath:prepend(repo_root .. '/vim')
 
 local h = dofile(vim.fn.fnamemodify(debug.getinfo(1, 'S').source:sub(2), ':p:h') .. '/helpers.lua')
-local color = h.color
-
-local git_ops = require('lu5je0.ext.git.common.git-ops')
-
-local passed, failed = 0, 0
-
-local function assert_eq(actual, expected, msg)
-  if actual ~= expected then
-    error(string.format('%s\n      actual:   %s\n      expected: %s',
-      msg or 'mismatch', tostring(actual), tostring(expected)), 2)
-  end
-end
-
-local function assert_truthy(v, msg)
-  if not v then error(msg or 'expected truthy', 2) end
-end
+local runner = h.make_runner()
+local assert_eq = runner.assert_eq
 
 local function git(args, cwd)
   local cmd = { 'git' }
@@ -45,10 +31,6 @@ local function read_file(path)
   return content
 end
 
-local function file_exists(path)
-  return vim.uv.fs_stat(path) ~= nil
-end
-
 local function make_git_repo()
   local root = vim.fn.resolve(vim.fn.tempname() .. '-gitops')
   vim.fn.mkdir(root, 'p')
@@ -61,24 +43,13 @@ local function make_git_repo()
   return root
 end
 
-local function rmrf(path)
-  if path and path ~= '' and path:match('/tmp') then
-    vim.fn.delete(path, 'rf')
-  end
-end
-
 local function run(name, fn)
-  io.write('  ' .. name .. ' ... ')
-  local root = make_git_repo()
-  local ok, err = pcall(fn, root)
-  rmrf(root)
-  if ok then
-    io.write(color.green .. 'PASS' .. color.reset .. '\n')
-    passed = passed + 1
-  else
-    io.write(color.red .. 'FAIL' .. color.reset .. '\n    ' .. tostring(err) .. '\n')
-    failed = failed + 1
-  end
+  runner.run(name, function()
+    local root = make_git_repo()
+    local ok, err = pcall(fn, root)
+    vim.fn.delete(root, 'rf')
+    assert(ok, err)
+  end)
 end
 
 -- helper: get staged files
@@ -95,11 +66,37 @@ local function status_short(cwd)
   return git({ 'status', '--porcelain' }, cwd)
 end
 
--- ============================================================================
--- group: undo index verification (reset_paths / add_paths)
--- ============================================================================
+runner.group('Changes Git operations')
 
-io.write(color.cyan .. 'undo index verification' .. color.reset .. '\n')
+local function with_changes(cwd, path, fn)
+  local sidebar = require('lu5je0.ext.sidebar')
+  local state = require('lu5je0.ext.sidebar.state')
+  local config = require('lu5je0.ext.sidebar.config')
+  sidebar.setup()
+  vim.cmd('tabnew')
+  vim.cmd.tcd(cwd)
+  local ok, err = pcall(function()
+    sidebar.open_tab(config.tab_idx('git_changes'))
+    local row
+    assert(vim.wait(2000, function()
+      for i, item in ipairs(state.git_changes.display_items) do
+        if item.node and item.node.rel_path == path then
+          row = i
+          return true
+        end
+      end
+    end), 'Changes did not show ' .. path)
+    vim.api.nvim_set_current_win(state.win)
+    vim.api.nvim_win_set_cursor(state.win, { row, 0 })
+    local function press(keys)
+      vim.api.nvim_feedkeys(vim.keycode(keys), 'mx', false)
+    end
+
+    fn(press)
+  end)
+  vim.cmd('tabclose!')
+  assert(ok, err)
+end
 
 for _, key in ipairs({ 'a', 'A' }) do
   run(key .. ' restores partial staging on undo and replays the original index on redo', function(root)
@@ -109,29 +106,7 @@ for _, key in ipairs({ 'a', 'A' }) do
     write_file(root .. '/new[1].txt', 'new\n')
     local before = status_short(root)
 
-    local sidebar = require('lu5je0.ext.sidebar')
-    local state = require('lu5je0.ext.sidebar.state')
-    local config = require('lu5je0.ext.sidebar.config')
-    sidebar.setup()
-    vim.cmd('tabnew')
-    vim.cmd.tcd(root)
-    local ok, err = pcall(function()
-      sidebar.open_tab(config.tab_idx('git_changes'))
-      local row
-      assert(vim.wait(2000, function()
-        for i, item in ipairs(state.git_changes.display_items) do
-          if item.node and item.node.rel_path == 'base.txt' then
-            row = i
-            return true
-          end
-        end
-      end), 'Changes did not show base.txt')
-      vim.api.nvim_set_current_win(state.win)
-      vim.api.nvim_win_set_cursor(state.win, { row, 0 })
-      local function press(keys)
-        vim.api.nvim_feedkeys(vim.keycode(keys), 'mx', false)
-      end
-
+    with_changes(root, 'base.txt', function(press)
       press(key)
       assert_eq(git({ 'show', ':base.txt' }, root), 'full')
       assert_eq(#staged_files(root), key == 'A' and 2 or 1)
@@ -151,237 +126,282 @@ for _, key in ipairs({ 'a', 'A' }) do
       assert_eq(git({ 'show', ':base.txt' }, root), 'later')
       assert_eq(#staged_files(root), key == 'A' and 2 or 1)
     end)
-    vim.cmd('tabclose!')
-    assert(ok, err)
   end)
 end
 
-run('undo reset_paths succeeds when index unchanged', function(root)
-  write_file(root .. '/new.lua', 'hello\n')
-  git({ 'add', 'new.lua' }, root)
-
-  -- Simulate: user staged new.lua, undo = reset it
-  local snapshot = git_ops.index_snapshot(root, { 'new.lua' })
-  local stack = {}
-  git_ops.push_undo(stack, 'staged', { { type = 'reset_paths', paths = { 'new.lua' }, expected_index = snapshot } })
-
-  -- Undo should succeed (index unchanged)
-  git_ops.undo_last_action(stack, root, function() end)
-
-  -- new.lua should be unstaged now
-  local s = status_short(root)
-  assert_truthy(s:find('%?%? new.lua'), 'expected new.lua to be untracked after undo')
-end)
-
-run('undo reset_paths fails when index changed', function(root)
-  write_file(root .. '/new.lua', 'hello\n')
-  git({ 'add', 'new.lua' }, root)
-
-  local snapshot = git_ops.index_snapshot(root, { 'new.lua' })
-  local stack = {}
-  git_ops.push_undo(stack, 'staged', { { type = 'reset_paths', paths = { 'new.lua' }, expected_index = snapshot } })
-
-  -- Modify the staged content (simulates user doing git add -p or editing)
-  write_file(root .. '/new.lua', 'modified\n')
-  git({ 'add', 'new.lua' }, root)
-
-  -- Undo should fail (index changed)
-  git_ops.undo_last_action(stack, root, function() end)
-
-  -- new.lua should still be staged (undo was rejected)
-  local s = staged_files(root)
-  local found = false
-  for _, f in ipairs(s) do
-    if f == 'new.lua' then found = true end
-  end
-  assert_truthy(found, 'expected new.lua still staged after rejected undo')
-end)
-
-run('undo add_paths succeeds when index unchanged', function(root)
-  write_file(root .. '/base.txt', 'modified\n')
-  git({ 'add', 'base.txt' }, root)
-
-  -- Unstage it
-  git({ 'reset', 'HEAD', '--', 'base.txt' }, root)
-  local snapshot = git_ops.index_snapshot(root, { 'base.txt' })
-  local stack = {}
-  git_ops.push_undo(stack, 'unstaged', { { type = 'add_paths', paths = { 'base.txt' }, expected_index = snapshot } })
-
-  -- Undo should succeed: re-stage base.txt
-  git_ops.undo_last_action(stack, root, function() end)
-
-  local s = staged_files(root)
-  local found = false
-  for _, f in ipairs(s) do
-    if f == 'base.txt' then found = true end
-  end
-  assert_truthy(found, 'expected base.txt re-staged after undo')
-end)
-
-run('undo add_paths fails when index changed', function(root)
-  write_file(root .. '/base.txt', 'modified\n')
-  git({ 'add', 'base.txt' }, root)
-  git({ 'reset', 'HEAD', '--', 'base.txt' }, root)
-
-  local snapshot = git_ops.index_snapshot(root, { 'base.txt' })
-  local stack = {}
-  git_ops.push_undo(stack, 'unstaged', { { type = 'add_paths', paths = { 'base.txt' }, expected_index = snapshot } })
-
-  -- Change the file and stage something else to alter the index
-  write_file(root .. '/base.txt', 'changed again\n')
-  git({ 'add', 'base.txt' }, root)
-
-  -- Undo should fail
-  git_ops.undo_last_action(stack, root, function() end)
-
-  -- base.txt should remain staged with new content (undo rejected)
-  local content = git({ 'show', ':base.txt' }, root)
-  assert_eq(content, 'changed again', 'expected new staged content preserved')
-end)
-
--- ============================================================================
--- group: restore_blobs undo (discard file)
--- ============================================================================
-
-io.write(color.cyan .. 'restore_blobs undo' .. color.reset .. '\n')
-
-run('undo discard restores file content', function(root)
-  write_file(root .. '/base.txt', 'user edits\n')
-
-  -- Hash the file before discard
-  local blob = git_ops.hash_file(root .. '/base.txt', true, root)
-  assert_truthy(blob, 'expected blob hash')
-
-  -- Discard (checkout from index)
-  git({ 'checkout', '--', 'base.txt' }, root)
-  local expected_blob = git_ops.hash_file(root .. '/base.txt', false, root)
-
-  local stack = {}
-  git_ops.push_undo(stack, 'reverted', {
-    { type = 'restore_blobs', files = { { path = 'base.txt', blob = blob, expected_blob = expected_blob } } }
-  })
-
-  -- Undo: restore original content
-  git_ops.undo_last_action(stack, root, function() end)
-
-  local content = read_file(root .. '/base.txt')
-  assert_eq(content, 'user edits\n', 'expected original content restored')
-end)
-
-run('undo discard fails if file was modified after discard', function(root)
-  write_file(root .. '/base.txt', 'user edits\n')
-  local blob = git_ops.hash_file(root .. '/base.txt', true, root)
-  git({ 'checkout', '--', 'base.txt' }, root)
-  local expected_blob = git_ops.hash_file(root .. '/base.txt', false, root)
-
-  local stack = {}
-  git_ops.push_undo(stack, 'reverted', {
-    { type = 'restore_blobs', files = { { path = 'base.txt', blob = blob, expected_blob = expected_blob } } }
-  })
-
-  -- Someone modifies the file after discard
-  write_file(root .. '/base.txt', 'someone else changed\n')
-
-  -- Undo should fail (expected_blob mismatch)
-  git_ops.undo_last_action(stack, root, function() end)
-
-  -- File should keep the "someone else" content
-  local content = read_file(root .. '/base.txt')
-  assert_eq(content, 'someone else changed\n', 'file should not be overwritten')
-end)
-
-run('undo untracked delete restores file', function(root)
-  write_file(root .. '/untracked.txt', 'new file\n')
-  local blob = git_ops.hash_file(root .. '/untracked.txt', true, root)
-  os.remove(root .. '/untracked.txt')
-
-  local stack = {}
-  git_ops.push_undo(stack, 'removed untracked', {
-    { type = 'restore_blobs', files = { { path = 'untracked.txt', blob = blob, expected_absent = true } } }
-  })
-
-  git_ops.undo_last_action(stack, root, function() end)
-
-  assert_truthy(file_exists(root .. '/untracked.txt'), 'file should be restored')
-  assert_eq(read_file(root .. '/untracked.txt'), 'new file\n')
-end)
-
-run('undo untracked delete fails if file reappeared', function(root)
-  write_file(root .. '/untracked.txt', 'new file\n')
-  local blob = git_ops.hash_file(root .. '/untracked.txt', true, root)
-  os.remove(root .. '/untracked.txt')
-
-  local stack = {}
-  git_ops.push_undo(stack, 'removed untracked', {
-    { type = 'restore_blobs', files = { { path = 'untracked.txt', blob = blob, expected_absent = true } } }
-  })
-
-  -- File reappears before undo
-  write_file(root .. '/untracked.txt', 'different content\n')
-
-  git_ops.undo_last_action(stack, root, function() end)
-
-  -- Should not overwrite the reappeared file
-  assert_eq(read_file(root .. '/untracked.txt'), 'different content\n')
-end)
-
--- ============================================================================
--- group: index_snapshot
--- ============================================================================
-
-io.write(color.cyan .. 'index_snapshot' .. color.reset .. '\n')
-
-run('index_snapshot returns consistent output for same state', function(root)
-  write_file(root .. '/base.txt', 'modified\n')
-  git({ 'add', 'base.txt' }, root)
-
-  local s1 = git_ops.index_snapshot(root, { 'base.txt' })
-  local s2 = git_ops.index_snapshot(root, { 'base.txt' })
-  assert_eq(s1, s2, 'same state should produce same snapshot')
-end)
-
-run('index_snapshot changes after modifying staged content', function(root)
-  write_file(root .. '/base.txt', 'v1\n')
-  git({ 'add', 'base.txt' }, root)
-  local s1 = git_ops.index_snapshot(root, { 'base.txt' })
-
-  write_file(root .. '/base.txt', 'v2\n')
-  git({ 'add', 'base.txt' }, root)
-  local s2 = git_ops.index_snapshot(root, { 'base.txt' })
-
-  assert_truthy(s1 ~= s2, 'different staged content should produce different snapshot')
-end)
-
--- ============================================================================
--- group: undo works when cwd differs from git root
--- ============================================================================
-
-io.write(color.cyan .. 'undo with different cwd' .. color.reset .. '\n')
-
-run('undo reset_paths works from subdirectory', function(root)
-  vim.fn.mkdir(root .. '/sub', 'p')
-  write_file(root .. '/sub/file.lua', 'content\n')
-  git({ 'add', 'sub/file.lua' }, root)
-
-  local snapshot = git_ops.index_snapshot(root, { 'sub/file.lua' })
-  local stack = {}
-  git_ops.push_undo(stack, 'staged', { { type = 'reset_paths', paths = { 'sub/file.lua' }, expected_index = snapshot } })
-
-  -- Undo from git root (not from sub/) — should still work
-  git_ops.undo_last_action(stack, root, function() end)
-
-  local s = status_short(root)
-  assert_truthy(s:find('%?%? sub/'), 'expected sub/ untracked after undo from root')
-end)
-
--- ============================================================================
--- summary
--- ============================================================================
-
-io.write(string.format('\n%s passed, %s failed\n',
-  color.green .. tostring(passed) .. color.reset,
-  (failed > 0 and color.red or color.green) .. tostring(failed) .. color.reset))
-
-if failed > 0 then
-  os.exit(1)
+local function confirm_discard(press)
+  local confirm = vim.fn.confirm
+  vim.fn.confirm = function() return 1 end
+  local ok, err = pcall(press, 'X')
+  vim.fn.confirm = confirm
+  assert(ok, err)
 end
+
+run('undo and redo are scoped to the originating worktree', function(root)
+  local other = root .. '/other'
+  git({ 'worktree', 'add', '--detach', other }, root)
+  assert(os.remove(root .. '/base.txt'))
+  with_changes(root, 'base.txt', function(press)
+    press('x')
+    vim.cmd.tcd(other)
+    press('u')
+    assert_eq(read_file(other .. '/base.txt'), 'base content\n')
+    vim.cmd.tcd(root)
+    press('u')
+    assert_eq(read_file(root .. '/base.txt'), nil)
+    vim.cmd.tcd(other)
+    press('<C-r>')
+    assert_eq(read_file(other .. '/base.txt'), 'base content\n')
+    vim.cmd.tcd(root)
+    press('<C-r>')
+    assert_eq(read_file(root .. '/base.txt'), 'base content\n')
+  end)
+end)
+
+run('discard treats a bracketed filename literally', function(root)
+  for _, name in ipairs({ 'f[1]', 'f1' }) do write_file(root .. '/' .. name, 'base') end
+  git({ 'add', '.' }, root)
+  git({ 'commit', '-m', 'files' }, root)
+  for _, name in ipairs({ 'f[1]', 'f1' }) do write_file(root .. '/' .. name, 'edit') end
+  with_changes(root, 'f[1]', function(press)
+    press('x')
+    assert_eq(read_file(root .. '/f1'), 'edit')
+    assert_eq(read_file(root .. '/f[1]'), 'base')
+    press('u')
+    assert_eq(read_file(root .. '/f[1]'), 'edit')
+  end)
+end)
+
+run('section discard from a subdirectory uses root-relative paths', function(root)
+  vim.fn.mkdir(root .. '/sub')
+  write_file(root .. '/base.txt', 'edited')
+  with_changes(root .. '/sub', 'base.txt', function(press)
+    confirm_discard(press)
+    assert_eq(read_file(root .. '/base.txt'), 'base content\n')
+    press('u')
+    assert_eq(read_file(root .. '/base.txt'), 'edited')
+  end)
+end)
+
+run('conflicts abort a mixed discard before any changes', function(root)
+  local base = git({ 'rev-parse', 'HEAD:base.txt' }, root)
+  local rows = {}
+  for stage = 1, 3 do rows[stage] = ('100644 %s %d\tconflict\n'):format(base, stage) end
+  assert(vim.system({ 'git', 'update-index', '--index-info' }, { cwd = root, stdin = table.concat(rows) }):wait().code == 0)
+  write_file(root .. '/conflict', 'conflict')
+  write_file(root .. '/base.txt', 'staged')
+  git({ 'add', 'base.txt' }, root)
+  write_file(root .. '/untracked', 'keep')
+  local before = status_short(root)
+  with_changes(root, 'base.txt', function(press)
+    confirm_discard(press)
+    assert_eq(status_short(root), before)
+    assert_eq(read_file(root .. '/untracked'), 'keep')
+  end)
+end)
+
+run('undo of unstage restores index without staging newer edits', function(root)
+  write_file(root .. '/base.txt', 'staged')
+  git({ 'add', 'base.txt' }, root)
+  with_changes(root, 'base.txt', function(press)
+    press('x')
+    write_file(root .. '/base.txt', 'later')
+    press('u')
+    assert_eq(git({ 'show', ':base.txt' }, root), 'staged')
+    press('<C-r>')
+    assert_eq(git({ 'show', ':base.txt' }, root), 'base content')
+    assert_eq(read_file(root .. '/base.txt'), 'later')
+  end)
+end)
+
+run('discard round-trips permissions, dangling symlinks and binary files', function(root)
+  write_file(root .. '/script', 'a\0b\r\n')
+  assert(vim.uv.fs_chmod(root .. '/script', 493))
+  assert(vim.uv.fs_symlink('missing', root .. '/link'))
+  with_changes(root, 'script', function(press)
+    confirm_discard(press)
+    assert_eq(vim.uv.fs_lstat(root .. '/link'), nil)
+    assert_eq(read_file(root .. '/script'), nil)
+    press('u')
+    assert_eq(vim.uv.fs_readlink(root .. '/link'), 'missing')
+    assert_eq(bit.band(vim.uv.fs_stat(root .. '/script').mode, 511), 493)
+    assert_eq(read_file(root .. '/script'), 'a\0b\r\n')
+    press('<C-r>')
+    assert_eq(vim.uv.fs_lstat(root .. '/link'), nil)
+    assert_eq(read_file(root .. '/script'), nil)
+  end)
+end)
+
+run('stage undo restores intent-to-add flags and mode independently of worktree', function(root)
+  write_file(root .. '/intent', 'new')
+  assert(vim.uv.fs_chmod(root .. '/intent', 493))
+  git({ 'add', '-N', 'intent' }, root)
+  local before = git({ 'ls-files', '-s', 'intent' }, root)
+  with_changes(root, 'intent', function(press)
+    press('A')
+    assert_eq(git({ 'show', ':intent' }, root), 'new')
+    press('u')
+    assert_eq(status_short(root), ' A intent')
+    press('<C-r>')
+    assert(os.remove(root .. '/intent'))
+    press('u')
+    assert_eq(git({ 'ls-files', '-s', 'intent' }, root), before)
+    assert_eq(git({ 'diff', '--cached', '--name-only' }, root), '')
+    assert_eq(read_file(root .. '/intent'), nil)
+    press('<C-r>')
+    assert_eq(git({ 'show', ':intent' }, root), 'new')
+  end)
+end)
+
+run('rejected discard undo can be retried after restoring expected contents', function(root)
+  write_file(root .. '/base.txt', 'initial edit')
+  with_changes(root, 'base.txt', function(press)
+    press('x')
+    write_file(root .. '/base.txt', 'later edit')
+    press('u')
+    assert_eq(read_file(root .. '/base.txt'), 'later edit')
+    write_file(root .. '/base.txt', 'base content\n')
+    press('u')
+    assert_eq(read_file(root .. '/base.txt'), 'initial edit')
+  end)
+end)
+
+run('recreated untracked file is preserved until undo can safely restore it', function(root)
+  write_file(root .. '/new', 'original')
+  with_changes(root, 'new', function(press)
+    press('x')
+    write_file(root .. '/new', 'different')
+    press('u')
+    assert_eq(read_file(root .. '/new'), 'different')
+    assert(os.remove(root .. '/new'))
+    press('u')
+    assert_eq(read_file(root .. '/new'), 'original')
+  end)
+end)
+
+run('batch discard rolls back earlier file writes on index lock failure', function(root)
+  write_file(root .. '/base.txt', 'staged')
+  git({ 'add', 'base.txt' }, root)
+  write_file(root .. '/new', 'original')
+  with_changes(root, 'new', function(press)
+    write_file(root .. '/.git/index.lock', 'busy')
+    confirm_discard(press)
+    assert_eq(read_file(root .. '/new'), 'original')
+    assert_eq(read_file(root .. '/.git/index.lock'), 'busy')
+    assert(os.remove(root .. '/.git/index.lock'))
+    assert_eq(git({ 'show', ':base.txt' }, root), 'staged')
+    confirm_discard(press)
+    assert_eq(read_file(root .. '/new'), nil)
+    assert_eq(git({ 'show', ':base.txt' }, root), 'base content')
+    press('u')
+    assert_eq(read_file(root .. '/new'), 'original')
+    assert_eq(git({ 'show', ':base.txt' }, root), 'staged')
+  end)
+end)
+
+run('undo compares only affected index entries and respects later staging', function(root)
+  write_file(root .. '/base.txt', 'staged')
+  git({ 'add', 'base.txt' }, root)
+  with_changes(root, 'base.txt', function(press)
+    press('x')
+    write_file(root .. '/new', 'unrelated')
+    git({ 'add', 'new' }, root)
+    press('u')
+    assert_eq(git({ 'show', ':new' }, root), 'unrelated')
+    assert_eq(git({ 'show', ':base.txt' }, root), 'staged')
+    write_file(root .. '/base.txt', 'external')
+    git({ 'add', 'base.txt' }, root)
+    press('<C-r>')
+    assert_eq(git({ 'show', ':base.txt' }, root), 'external')
+  end)
+end)
+
+run('undo staging a nested new file from a subdirectory', function(root)
+  vim.fn.mkdir(root .. '/sub')
+  write_file(root .. '/sub/new', 'local')
+  with_changes(root .. '/sub', 'sub/new', function(press)
+    press('a')
+    assert_eq(git({ 'show', ':sub/new' }, root), 'local')
+    press('u')
+    assert_eq(git({ 'diff', '--cached', '--name-only' }, root), '')
+    assert_eq(read_file(root .. '/sub/new'), 'local')
+  end)
+end)
+
+run('redo protects a newly staged ancestor and allows unrelated siblings', function(root)
+  vim.fn.mkdir(root .. '/top/sub', 'p')
+  write_file(root .. '/top/sub/file', 'original')
+  with_changes(root, 'top/sub/file', function(press)
+    press('a')
+    press('u')
+    assert(os.remove(root .. '/top/sub/file'))
+    assert(vim.uv.fs_rmdir(root .. '/top/sub'))
+    assert(vim.uv.fs_rmdir(root .. '/top'))
+    write_file(root .. '/top', 'external')
+    git({ 'add', 'top' }, root)
+    press('<C-r>')
+    assert_eq(git({ 'show', ':top' }, root), 'external')
+    git({ 'reset', '--', 'top' }, root)
+    assert(os.remove(root .. '/top'))
+    vim.fn.mkdir(root .. '/top')
+    write_file(root .. '/top/other', 'sibling')
+    git({ 'add', 'top/other' }, root)
+    press('<C-r>')
+    assert_eq(git({ 'show', ':top/sub/file' }, root), 'original')
+    assert_eq(git({ 'show', ':top/other' }, root), 'sibling')
+  end)
+end)
+
+run('undo restores a staged ancestor displaced by adding a nested file', function(root)
+  write_file(root .. '/top', 'previously staged')
+  git({ 'add', 'top' }, root)
+  assert(os.remove(root .. '/top'))
+  vim.fn.mkdir(root .. '/top')
+  write_file(root .. '/top/child', 'child')
+  with_changes(root, 'top/child', function(press)
+    press('a')
+    assert_eq(git({ 'show', ':top/child' }, root), 'child')
+    write_file(root .. '/top/other', 'sibling')
+    git({ 'add', 'top/other' }, root)
+    press('u')
+    assert_eq(git({ 'show', ':top/child' }, root), 'child')
+    assert_eq(git({ 'show', ':top/other' }, root), 'sibling')
+    git({ 'reset', '--', 'top/other' }, root)
+    press('u')
+    assert_eq(git({ 'show', ':top' }, root), 'previously staged')
+    press('<C-r>')
+    assert_eq(git({ 'show', ':top/child' }, root), 'child')
+  end)
+end)
+
+run('redo rejects a pruned index blob and can retry once it exists', function(root)
+  write_file(root .. '/new', 'temporary blob')
+  with_changes(root, 'new', function(press)
+    press('a')
+    press('u')
+    local before = git({ 'write-tree' }, root)
+    git({ 'prune', '--expire=now' }, root)
+    press('<C-r>')
+    assert_eq(git({ 'ls-files', '--', 'new' }, root), '')
+    assert_eq(git({ 'write-tree' }, root), before)
+    git({ 'hash-object', '-w', 'new' }, root)
+    press('<C-r>')
+    assert_eq(git({ 'show', ':new' }, root), 'temporary blob')
+  end)
+end)
+
+run('batch discard preserves hard links and unrelated changes on refusal', function(root)
+  write_file(root .. '/one', 'linked')
+  assert(vim.uv.fs_link(root .. '/one', root .. '/two'))
+  local inode = vim.uv.fs_stat(root .. '/one').ino
+  write_file(root .. '/base.txt', 'staged')
+  git({ 'add', 'base.txt' }, root)
+  with_changes(root, 'one', function(press)
+    confirm_discard(press)
+    assert_eq(vim.uv.fs_stat(root .. '/one').ino, inode)
+    assert_eq(vim.uv.fs_stat(root .. '/two').ino, inode)
+    assert_eq(git({ 'show', ':base.txt' }, root), 'staged')
+  end)
+end)
+
+runner.finish()

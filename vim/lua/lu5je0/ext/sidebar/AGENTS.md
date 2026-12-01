@@ -56,7 +56,7 @@ sidebar/
     └── diff_preview.lua      -- diff 预览（per-tab 浮窗，5s pending 超时兜底；`sidebar_diff_mode` 控制 dual / single 布局，`d` 切换布局、`c` 切换 changes-only，Git Changes 列表与预览窗口按键一致）
 ```
 
-外部共享：`ext/git/common/git-ops.lua`（sidebar 和 git-status 共用的日志/undo/git 工具）
+Git 操作由 `ext/git/common/git-ops.lua` 管理日志、撤销和重做，`index-snapshot.lua` 保存所选路径的暂存区条目，`worktree-snapshot.lua` 保存工作区文件内容、类型和权限。
 
 ## Nerd Font 图标
 
