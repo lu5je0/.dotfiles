@@ -3,7 +3,7 @@
 ## 适用范围
 - `vim/lua/lu5je0/ext/sidebar/sources/files/fs-edit/` 下的批量文件树编辑器。
 - 通过将目录渲染成可编辑 buffer，用户编辑文本后保存，diff 计算出 create / delete / move / copy 操作并落盘。
-- 相关测试位于 `vim/tests/sidebar/fs_edit_spec.lua`（model 纯逻辑）和 `vim/tests/sidebar/fs_edit_e2e_spec.lua`（真实文件系统 + 真实 buffer）。
+- 相关测试位于 `vim/tests/ext/sidebar/fs_edit_spec.lua`（model 纯逻辑）和 `vim/tests/ext/sidebar/fs_edit_e2e_spec.lua`（真实文件系统 + 真实 buffer）。
 
 ## 架构（model 为唯一事实，buffer 是投影）
 
@@ -70,6 +70,6 @@
 
 ## 测试入口
 
-- model 纯逻辑单测：`cd vim && nvim --headless -u NONE -l tests/sidebar/fs_edit_spec.lua`
-- 端到端：`cd vim && nvim --headless -u NONE -l tests/sidebar/fs_edit_e2e_spec.lua`
+- model 纯逻辑单测：`cd vim && nvim --headless -u NONE -l tests/ext/sidebar/fs_edit_spec.lua`
+- 端到端：`cd vim && nvim --headless -u NONE -l tests/ext/sidebar/fs_edit_e2e_spec.lua`
 - 全部 sidebar 测试：`cd vim && ./tests/run-tests.sh`

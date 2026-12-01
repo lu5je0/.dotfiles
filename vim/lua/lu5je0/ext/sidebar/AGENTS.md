@@ -144,15 +144,16 @@ sidebar/
 - `cd vim && ./tests/run-tests.sh` 跑全部 sidebar 测试：
   - `state_spec.lua` — per-tab schema / 隔离 / cleanup
   - `lifecycle_spec.lua` — 统一定位、请求乱序、跨 tab 隔离、关闭与 E444、stash 取消后重试、Changes / Symbols 的折叠范围和任务清理
-  - `spec.lua` — git status 解析、render_tree、live_filter 纯逻辑
+  - `core_spec.lua` — git status 解析、render_tree、live_filter 纯逻辑
   - `interactive_spec.lua` — files source 的 cd/DirChanged/back/forward 状态机
   - `full_name_spec.lua` — 真实 UI 下长名称浮窗的边距、搜索横向滚动、宽字符、高亮与复用
   - `scroll_spec.lua` — 真实鼠标滚轮与键盘翻页后关闭/重开恢复视图，逐帧检查没有中间位置闪动，并用真实按键验证 Files 首行筛选、状态栏、递归展开和取消
   - `diff_preview_spec.lua` — `resolve_diff_targets` 映射、Git Changes 列表与预览窗口的 `c` / `d` 四种组合、真实单键输入、单栏跨 hunk 的语法高亮和行背景
+  - `fs_edit_spec.lua` / `fs_edit_e2e_spec.lua` — 文件编辑模型和真实文件系统操作
   - `parser_spec.lua` — 独立 Git fixture 下的 `files_to_tree_nodes`、`git_root` 缓存自失效（同 cwd 出现嵌套仓库 / worktree、根标记删除后回退父仓库）
   - `git_changes_spec.lua` — git_changes section 分类、restore_cursor 行为
   - `git_ops_spec.lua` — 真实 git 仓库下的 stage/discard/undo
-- 新增 spec 时把测试基础设施统一从 `tests/sidebar/helpers.lua` 拿（`make_runner` / `eq` / `dump` / `color`），不要再各自重复定义。
+- 新增 spec 时把测试基础设施统一从 `tests/ext/sidebar/helpers.lua` 拿（`make_runner` / `eq` / `dump` / `color`），不要再各自重复定义。
 - 测试公开依赖的稳定 API：
   - `sources.files._build_git_status_map`、`sources.files._git_status_to_glyph`、`sources.files.find_file`、`sources.files.render`、`sources.files.cd_to_node`、`sources.files.cd_parent`、`sources.files.stop_watchers`
   - `sources.git_changes.update_sections_from_stdout`

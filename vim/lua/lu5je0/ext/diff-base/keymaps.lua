@@ -2,6 +2,7 @@ local M = {}
 
 function M.apply(bufnr)
   local actions = require('lu5je0.ext.diff-base.actions')
+  local reset = require('lu5je0.ext.multicursor.diff-base')
   local opts = { buffer = bufnr, silent = true }
   vim.keymap.set('n', '<leader>gg', actions.preview_hunk, opts)
   vim.keymap.set('n', ']g', actions.next_hunk, opts)
@@ -13,8 +14,8 @@ function M.apply(bufnr)
   vim.keymap.set('n', '<leader>gA', actions.stage_buffer, opts)
   vim.keymap.set('n', '<leader>gr', actions.unstage_hunk, opts)
   vim.keymap.set('n', '<leader>gR', actions.unstage_buffer, opts)
-  vim.keymap.set('n', '<leader>gu', actions.reset_hunk, opts)
-  vim.keymap.set('n', '<leader>gC', actions.reset_buffer, opts)
+  vim.keymap.set('n', '<leader>gu', reset.reset_hunk, opts)
+  vim.keymap.set('n', '<leader>gC', reset.reset_buffer, opts)
   vim.keymap.set({ 'o', 'x' }, 'ig', actions.select_hunk, opts)
 end
 

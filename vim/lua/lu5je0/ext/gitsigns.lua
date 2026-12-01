@@ -16,6 +16,7 @@ function M.setup()
     sign_priority = 999,
     on_attach = function(bufnr)
       local gs = package.loaded.gitsigns
+      local reset = require('lu5je0.ext.multicursor.gitsigns')
 
       local function map(mode, l, r, opts)
         opts = opts or {}
@@ -54,19 +55,9 @@ function M.setup()
       map('n', '<leader>gA', gs.stage_buffer)
       map('n', '<leader>gR', gs.reset_buffer_index)
 
-      local function reset_hunk(range)
-        require('lu5je0.core.multicursor-guard').preserve(function(done)
-          gs.reset_hunk(range, nil, done)
-        end)
-      end
-      map('n', '<leader>gu', function() reset_hunk() end)
-      map('n', '<leader>gC', function()
-        require('lu5je0.core.multicursor-guard').preserve(function(done)
-          gs.reset_buffer()
-          done()
-        end)
-      end)
-      map('v', '<leader>gu', function() reset_hunk { vim.fn.line("."), vim.fn.line("v") } end)
+      map('n', '<leader>gu', reset.reset_hunk)
+      map('n', '<leader>gC', reset.reset_buffer)
+      map('v', '<leader>gu', function() reset.reset_hunk { vim.fn.line("."), vim.fn.line("v") } end)
 
       map('n', '<leader>gg', gs.preview_hunk)
       

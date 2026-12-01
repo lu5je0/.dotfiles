@@ -33,16 +33,7 @@
 
 ## Multicursor
 
-- 能力探测统一使用 `require('lu5je0.ext.multicursor').supported`，以兼容原生 API 不同的 0.13 nightly。
-- 原生 cursor 使用 normal-mode 语义；`<C-n>`、`<M-n>`、`\A` 完成后开启 follow。添加或移动 cursor 的主体必须 `vim.schedule` 出 typed CmdAtom，避免 LHS replay 级联；移动 primary 前用 `2q=` 关闭 follow，完成后用 `1q=` 恢复。
-- `<C-n>` 连按复用首次 pattern，`<C-n>` / `\A` 同时写入 `@/` 和 `session_patterns`；保留整词边界，不能随光标变化重新取词。
-- x-mode 回调通过 `vim.fn.mode()` 判断选区类型，不能依赖此时为空的 `visualmode()`；退出选区后显式使用左上角位置。
-- `<C-l>`、`<C-p>`、`<C-x>` 仅在会话中挂 buffer-local 映射，结束时恢复原映射。比较 `nvim_buf_get_keymap()` 的 lhs 时处理大小写和 `<leader>` 展开。
-- 不在正在执行的映射回调里卸载自身；先保存待恢复状态，由 scheduled `sync_cl_map` 重判 `mc.active()` 后处理。清 namespace 后等待一拍再开始下一次测试。
-- 系统剪贴板粘贴保持全局 `<leader>p` / `<leader>P` 的 `"*p` / `"*P` 字符串映射；隐式 clipboard 或 Lua 函数代理会导致只有 primary 生效。
-- gitsigns / DiffBase 直接调用共享保护模块的 `preserve(action)`，不依赖按键适配层；reset 只执行一次，保留当前 hunk 的操作范围。
-- 受保护的同步或异步编辑必须调用 `done(err)`；保护层修正 cursor 位置并恢复 follow，通过 session hooks 保存/恢复 pattern，且不得在用户取消会话后重新创建光标。
-- 不在 `ModeChanged` 中切换 `showcmd`，避免暴露原生 cursor 的重画中间态。
+- 多光标的实现和 Git 适配集中在 `lua/lu5je0/ext/multicursor/`，维护约束见该目录的 `AGENTS.md`。
 
 ## Winbar 与共享状态
 
@@ -66,10 +57,10 @@
 ## 测试与验证
 
 - 最小启动检查：`cd vim && nvim --headless '+qa'`。
-- 自动化入口为 `cd vim && ./tests/run-tests.sh`。
+- 测试放在 `tests/`，目录对应 `lua/lu5je0/` 中的模块，辅助代码、数据和性能脚本放在对应测试旁。
+- `cd vim && ./tests/run-tests.sh` 自动运行 `tests/` 下的所有 `*_spec.lua`。Cron 用 LuaJIT 和 UTC 时区运行，其余用 headless Neovim。
 - 新增具备稳定输入输出的独立 Lua 功能时补测试；修改懒加载模块至少验证一次对应命令、按键或事件的首次加载路径。
 - 子进程测试隔离配置、状态、swap 和 shada；使用真实插件时禁用自动安装/更新，不修改插件工作树。
-- 原生 multicursor 测试的外层和子进程都需要支持原生 multicursor。使用 `nvim_input()` 发送真实按键以覆盖 typed CmdAtom 行为。
 - which-key 的首次触发测试使用 pty TUI + `--listen` / RPC，确保 `UIEnter` 和 `VeryLazy` 执行；鼠标与 winbar UI 测试的要求见局部说明。
 - 补丁验证同时检查声明、缓存生成和实际加载行为；平台改动需注明已验证和未验证的平台。
 

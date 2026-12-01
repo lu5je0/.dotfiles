@@ -10,6 +10,7 @@ local function reference_lines(s)
 end
 
 local function find_hunk_at(hunks, lnum)
+  local reference_line = lnum
   for _, h in ipairs(hunks) do
     if h.type == 'delete' then
       if lnum == h.new_start or lnum == h.new_start + 1 then return h end
@@ -18,8 +19,12 @@ local function find_hunk_at(hunks, lnum)
       local e = h.new_start + h.new_count - 1
       if lnum >= s and lnum <= e then return h end
     end
+    if h.new_start < lnum then
+      reference_line = reference_line + h.old_count - h.new_count
+    end
   end
-  return nil
+  -- Outside the hunks, the same line also exists in the reference snapshot.
+  return nil, reference_line
 end
 
 local function get_old_lines(reference, hunk)
@@ -147,39 +152,67 @@ function M.preview_hunk()
   })
 end
 
-function M.reset_hunk()
+local function unstage_hunks(bufnr, s, selected)
+  local new_staged = {}
+  local from = 1
+  for _, h in ipairs(s.staged_hunks) do
+    if selected[h] then
+      local first = h.new_count == 0 and h.new_start + 1 or h.new_start
+      vim.list_extend(new_staged, s.staged, from, first - 1)
+      vim.list_extend(new_staged, get_old_lines(s.base, h))
+      from = first + h.new_count
+    end
+  end
+  vim.list_extend(new_staged, s.staged, from)
+  local core = require('lu5je0.ext.diff-base.core')
+  if lines_equal(new_staged, s.base) then
+    core.unstage(bufnr)
+  else
+    core.stage_lines(bufnr, new_staged)
+  end
+end
+
+function M.reset_hunk(lines)
   local bufnr = vim.api.nvim_get_current_buf()
   local s = get_state(bufnr)
   if not s then return end
-  local lnum = vim.api.nvim_win_get_cursor(0)[1]
-  local hunk = find_hunk_at(s.hunks, lnum)
-  if not hunk then
-    if s.staged and find_hunk_at(s.staged_hunks or {}, lnum) then
-      M.unstage_hunk()
-    end
-    return
+
+  local reference = reference_lines(s)
+  local hunks = s.hunks
+  if lines or s.staged then
+    -- Signs can still hold a speculative diff immediately after editing.
+    local current = vim.api.nvim_buf_get_lines(bufnr, 0, -1, false)
+    hunks = require('lu5je0.ext.diff-base.diff').compute(reference, current)
   end
-  local old_lines = get_old_lines(reference_lines(s), hunk)
-  local start = hunk.new_start - 1
-  local end_line = start + hunk.new_count
-  require('lu5je0.core.multicursor-guard').preserve(function(done)
-    if hunk.type == 'delete' then
-      vim.api.nvim_buf_set_lines(bufnr, hunk.new_start, hunk.new_start, false, old_lines)
-    else
-      vim.api.nvim_buf_set_lines(bufnr, start, end_line, false, old_lines)
+
+  local selected, staged = {}, {}
+  for _, line in ipairs(lines or { vim.api.nvim_win_get_cursor(0)[1] }) do
+    local hunk, reference_line = find_hunk_at(hunks, line)
+    if hunk then
+      selected[hunk] = true
+    elseif s.staged then
+      local staged_hunk = find_hunk_at(s.staged_hunks, reference_line)
+      if staged_hunk then staged[staged_hunk] = true end
     end
-    done()
-  end)
+  end
+
+  for i = #hunks, 1, -1 do
+    local hunk = hunks[i]
+    if selected[hunk] then
+      local start = hunk.type == 'delete' and hunk.new_start or hunk.new_start - 1
+      vim.api.nvim_buf_set_lines(bufnr, start, start + hunk.new_count, false, get_old_lines(reference, hunk))
+    end
+  end
+  if next(staged) then
+    unstage_hunks(bufnr, s, staged)
+  end
 end
 
 function M.reset_buffer()
   local bufnr = vim.api.nvim_get_current_buf()
   local s = get_state(bufnr)
   if not s then return end
-  require('lu5je0.core.multicursor-guard').preserve(function(done)
-    vim.api.nvim_buf_set_lines(bufnr, 0, -1, false, vim.deepcopy(reference_lines(s)))
-    done()
-  end)
+  vim.api.nvim_buf_set_lines(bufnr, 0, -1, false, vim.deepcopy(reference_lines(s)))
 end
 
 function M.stage_hunk()
@@ -226,28 +259,7 @@ function M.unstage_hunk()
   local hunk = find_hunk_at(s.staged_hunks or {}, lnum)
   if not hunk then return end
 
-  local base_segment = {}
-  for i = hunk.old_start, hunk.old_start + hunk.old_count - 1 do
-    base_segment[#base_segment + 1] = s.base[i] or ''
-  end
-
-  local new_staged = {}
-  if hunk.new_count == 0 then
-    for i = 1, hunk.new_start do new_staged[#new_staged + 1] = s.staged[i] end
-    for _, l in ipairs(base_segment) do new_staged[#new_staged + 1] = l end
-    for i = hunk.new_start + 1, #s.staged do new_staged[#new_staged + 1] = s.staged[i] end
-  else
-    for i = 1, hunk.new_start - 1 do new_staged[#new_staged + 1] = s.staged[i] end
-    for _, l in ipairs(base_segment) do new_staged[#new_staged + 1] = l end
-    for i = hunk.new_start + hunk.new_count, #s.staged do new_staged[#new_staged + 1] = s.staged[i] end
-  end
-
-  local core = require('lu5je0.ext.diff-base.core')
-  if lines_equal(new_staged, s.base) then
-    core.unstage(bufnr)
-  else
-    core.stage_lines(bufnr, new_staged)
-  end
+  unstage_hunks(bufnr, s, { [hunk] = true })
 end
 
 function M.unstage_buffer()
