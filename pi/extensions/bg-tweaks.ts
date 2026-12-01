@@ -30,15 +30,16 @@ import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 /** 插件的终态事件频道（pi-background-tasks/docs 的 EventBus 契约） */
 const TERMINAL_CHANNEL = "pi-background-tasks:terminal:v1";
 const CLEAR_COMMAND = "bg-clear";
+const MAX_TIMER_DELAY_MS = 2 ** 31 - 1;
 
 /** 最后一次终态之后等多久再清；期间又有任务结束则重新计时 */
 export const DEFAULT_AUTO_CLEAR_DELAY_MS = 10_000;
 
-/** 解析延迟：正整数毫秒，其余（空、NaN、0、负数、小数）一律回落到默认值 */
+/** 解析 Node 定时器可接受的正整数毫秒，非法值回落默认。 */
 export function resolveAutoClearDelayMs(raw: string | undefined): number {
 	if (raw === undefined || raw.trim() === "") return DEFAULT_AUTO_CLEAR_DELAY_MS;
 	const value = Number(raw);
-	return Number.isInteger(value) && value > 0 ? value : DEFAULT_AUTO_CLEAR_DELAY_MS;
+	return Number.isInteger(value) && value > 0 && value <= MAX_TIMER_DELAY_MS ? value : DEFAULT_AUTO_CLEAR_DELAY_MS;
 }
 
 export default function (pi: ExtensionAPI) {
@@ -70,7 +71,7 @@ export default function (pi: ExtensionAPI) {
 			timer = setTimeout(() => {
 				timer = undefined;
 				// 命令不在就什么都不做："/bg-clear" 落到模型手里只会变成一条莫名其妙的提示词
-				if (!pi.getCommands().some((command) => command.name === CLEAR_COMMAND)) return;
+				if (!pi.getCommands().some((command) => command.source === "extension" && command.name === CLEAR_COMMAND)) return;
 				pi.sendUserMessage(`/${CLEAR_COMMAND}`, { expandPromptTemplates: true });
 			}, resolveAutoClearDelayMs(process.env.PI_BG_AUTO_CLEAR_DELAY_MS));
 		} catch {

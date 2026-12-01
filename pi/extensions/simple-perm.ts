@@ -8,7 +8,7 @@
  * 白名单（列出的目录读写全放行）按顺序合并、去重，`/tmp` 恒可写：
  *   1. ~/.pi/agent/simple-perm.json        dotfiles 软链过来的声明式配置，扩展只读
  *   2. ~/.pi/agent/simple-perm.local.json  ~/.pi 下的真实文件，扩展往里写「永久允许」
- *   3. <project>/.pi/simple-perm.json      项目级追加
+ *   3. <project>/.pi/simple-perm.json      仅受信任的项目可追加
  * 前两个文件都是 {"allowWrite": ["~/x", "/abs/y"]} 的格式，软链那个永远不被扩展改写。
  *
  * 模式记忆：~/.pi/agent/simple-perm-state.json（真实文件）。
@@ -22,10 +22,13 @@
  */
 
 import { spawnSync } from "node:child_process";
-import { existsSync, readFileSync, realpathSync, statSync, writeFileSync } from "node:fs";
+import { constants, existsSync, lstatSync, readFileSync, realpathSync, statSync, writeFileSync } from "node:fs";
+import { access, mkdir, readFile, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import path from "node:path";
 import {
+	createEditToolDefinition,
+	createWriteToolDefinition,
 	DynamicBorder,
 	getAgentDir,
 	type ExtensionAPI,
@@ -110,85 +113,57 @@ function expandHome(p: string): string {
 	return p;
 }
 
-/** 读一个 {"allowWrite": [...]} 文件；不存在/坏掉就返回空数组并把原因记进 errors */
 /** 读一个配置文件（不存在或坏掉时返回空对象并把原因记进 errors） */
 function readConfigFile(file: string, errors: string[]): Record<string, unknown> {
-	if (!existsSync(file)) return {};
 	try {
 		const parsed = JSON.parse(readFileSync(file, "utf-8")) as unknown;
-		return typeof parsed === "object" && parsed !== null ? (parsed as Record<string, unknown>) : {};
+		if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
+			throw new Error("配置根节点必须是对象");
+		}
+		return parsed as Record<string, unknown>;
 	} catch (e) {
-		errors.push(`${file}: ${e instanceof Error ? e.message : String(e)}`);
+		if ((e as NodeJS.ErrnoException).code !== "ENOENT") errors.push(`${file}: ${e instanceof Error ? e.message : String(e)}`);
 		return {};
 	}
 }
 
-function readWhitelistFile(file: string, errors: string[]): string[] {
-	const raw = readConfigFile(file, errors).allowWrite;
-	if (raw === undefined) return [];
-	if (!Array.isArray(raw)) {
-		errors.push(`${file}: allowWrite 必须是字符串数组`);
-		return [];
-	}
-	return raw.filter((e): e is string => typeof e === "string").map(expandHome);
-}
-
-/** 合并三个来源 + /tmp，去重；软链文件和真实文件都读，互不覆盖 */
 /** 除 bash 外还要当 shell 命令处理的工具（pi 自己 spawn、不经过 bash 工具的那些） */
 const DEFAULT_COMMAND_TOOLS = ["bg_run"];
 
-function configFiles(cwd: string): string[] {
-	return [globalWhitelistFile(), localWhitelistFile(), projectWhitelistFile(cwd)];
-}
-
-function loadAllowWrite(cwd: string): { list: string[]; errors: string[] } {
+function loadPermConfig(ctx: ExtensionContext) {
 	const errors: string[] = [];
-	const list = [...ALWAYS_WRITABLE];
-	for (const file of configFiles(cwd)) {
-		for (const entry of readWhitelistFile(file, errors)) {
-			if (!list.includes(entry)) list.push(entry);
+	const allowWrite = new Set(ALWAYS_WRITABLE);
+	const commandTools = new Set(DEFAULT_COMMAND_TOOLS);
+	const files = [globalWhitelistFile(), localWhitelistFile()];
+	if (ctx.isProjectTrusted()) files.push(projectWhitelistFile(ctx.cwd));
+	for (const file of files) {
+		const config = readConfigFile(file, errors);
+		for (const [key, values] of [["allowWrite", allowWrite], ["commandTools", commandTools]] as const) {
+			const raw = config[key];
+			if (raw === undefined) continue;
+			if (!Array.isArray(raw) || raw.some((entry) => typeof entry !== "string")) {
+				errors.push(`${file}: ${key} 必须是字符串数组`);
+				continue;
+			}
+			for (const entry of raw) values.add(key === "allowWrite" ? expandHome(entry) : entry);
 		}
 	}
-	return { list, errors };
+	return { allowWrite: [...allowWrite], commandTools, errors };
 }
 
-/** commandTools 只做相加：默认的 bg_run 永远在里面，配置文件只能再加 */
-function loadCommandTools(cwd: string, errors: string[]): string[] {
-	const set = new Set(DEFAULT_COMMAND_TOOLS);
-	for (const file of configFiles(cwd)) {
-		const raw = readConfigFile(file, errors).commandTools;
-		if (raw === undefined) continue;
-		if (!Array.isArray(raw)) {
-			errors.push(`${file}: commandTools 必须是字符串数组`);
-			continue;
-		}
-		for (const name of raw) if (typeof name === "string") set.add(name);
-	}
-	return [...set];
-}
-
-/** 「永久允许」= 把绝对目录追加进真实文件（绝不动软链过去的 dotfiles 配置） */
-function persistAllowWrite(dir: string): void {
+/** 只修改本地配置的 allowWrite，文件有误时不覆盖。 */
+function updateLocalAllowWrite(update: (before: string[]) => string[]): boolean {
 	const file = localWhitelistFile();
-	const list = [...new Set([...readWhitelistFile(file, []), dir])];
-	try {
-		writeFileSync(file, `${JSON.stringify({ allowWrite: list }, null, "\t")}\n`);
-	} catch {
-		// 写不进去不影响当前这一次放行
+	const errors: string[] = [];
+	const config = readConfigFile(file, errors);
+	if (errors.length) throw new Error(errors.join("；"));
+	const before = config.allowWrite === undefined ? [] : config.allowWrite;
+	if (!Array.isArray(before) || before.some((entry) => typeof entry !== "string")) {
+		throw new Error(`${file}: allowWrite 必须是字符串数组`);
 	}
-}
-
-/** 从真实文件里摘掉一个目录，返回是否真的删掉了 */
-function forgetAllowWrite(target: string): boolean {
-	const file = localWhitelistFile();
-	const before = readWhitelistFile(file, []);
-	const after = before.filter((d) => canonicalize(path.resolve(d)) !== target);
-	if (after.length === before.length) return false;
-	try {
-		writeFileSync(file, `${JSON.stringify({ allowWrite: after }, null, "\t")}\n`);
-	} catch {
-		return false;
-	}
+	const after = update(before);
+	if (after.length === before.length && after.every((entry, i) => before[i] === entry)) return false;
+	writeFileSync(file, `${JSON.stringify({ ...config, allowWrite: after }, null, "\t")}\n`);
 	return true;
 }
 
@@ -237,16 +212,38 @@ function canonicalize(p: string): string {
 	}
 }
 
-/** p 是否解析到 root 之外 */
-function isOutside(root: string, p: string): boolean {
-	const rel = path.relative(canonicalize(root), canonicalize(path.resolve(root, p)));
-	return rel.startsWith("..") || path.isAbsolute(rel);
+/** 新文件允许缺失的路径段，但不把断链或无法检查的路径当作新文件。 */
+function resolveWriteTarget(absolutePath: string): string {
+	let current = absolutePath;
+	const tail: string[] = [];
+	for (;;) {
+		try {
+			return path.join(realpathSync(current), ...tail);
+		} catch (error) {
+			if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+		}
+		let missing = false;
+		try {
+			lstatSync(current);
+		} catch (error) {
+			if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+			missing = true;
+		}
+		const parent = path.dirname(current);
+		if (!missing || parent === current) throw new Error(`simple-perm: 无法解析写入路径 ${absolutePath}`);
+		tail.unshift(path.basename(current));
+		current = parent;
+	}
 }
 
-/** target（已 canonicalize）是否在 dir 之内 */
+/** target（已解析）是否在 dir 之内 */
 function isWithin(dir: string, target: string): boolean {
 	const rel = path.relative(canonicalize(dir), target);
-	return rel === "" || (!rel.startsWith("..") && !path.isAbsolute(rel));
+	return rel !== ".." && !rel.startsWith(`..${path.sep}`) && !path.isAbsolute(rel);
+}
+
+function isOutside(root: string, p: string): boolean {
+	return !isWithin(root, canonicalize(path.resolve(root, p)));
 }
 
 // ---------------------------------------------------------------------------
@@ -271,7 +268,8 @@ const sandbox: SandboxKind | null = (() => {
 			});
 			return probe.status === 0 ? "seatbelt" : null;
 		}
-		return spawnSync("bwrap", ["--version"], { stdio: "ignore" }).status === 0 ? "bwrap" : null;
+		const probe = spawnSync("bwrap", ["--ro-bind", "/", "/", "--", "/bin/sh", "-c", ":"], { stdio: "ignore" });
+		return probe.status === 0 ? "bwrap" : null;
 	} catch {
 		return null;
 	}
@@ -857,7 +855,7 @@ export default function (pi: ExtensionAPI) {
 	// setStatus 的 key 同名：host 看到同名 provider 就不会再把 status 画一遍。
 	// 同时保留 setStatus 作为兜底 —— 万一 host 扩展没加载，内置 footer 会在
 	// 第三行把它显示出来。
-	registerFooterProvider({
+	const unregisterFooter = registerFooterProvider({
 		id: "perm",
 		kind: "chip",
 		render: ({ theme, requestRender }) => {
@@ -886,17 +884,125 @@ export default function (pi: ExtensionAPI) {
 		return `${escape}${text}\x1b[39m`;
 	};
 
+	pi.on("session_shutdown", () => {
+		unregisterFooter();
+		requestFooterRender = null;
+	});
+
 	const setStatus = (ctx: ExtensionContext) => {
 		ctx.ui.setStatus("perm", modeLabel(mode, ctx.ui.theme));
 		requestFooterRender?.();
 	};
 
 	const reloadWhitelist = (ctx: ExtensionContext) => {
-		const loaded = loadAllowWrite(ctx.cwd);
-		allowWrite = loaded.list;
-		commandTools = new Set(loadCommandTools(ctx.cwd, loaded.errors));
+		const loaded = loadPermConfig(ctx);
+		allowWrite = loaded.allowWrite;
+		commandTools = loaded.commandTools;
 		for (const err of loaded.errors) ctx.ui.notify(`simple-perm: 配置有问题 — ${err}`, "warning");
 	};
+
+	const persistGrants = (grants: string[], ctx: ExtensionContext) => {
+		try {
+			updateLocalAllowWrite((before) => [...new Set([...before, ...grants])]);
+		} catch (error) {
+			ctx.ui.notify(`simple-perm: 无法保存永久白名单，仅本次放行 — ${error}`, "warning");
+			return;
+		}
+		reloadWhitelist(ctx);
+		ctx.ui.notify(`simple-perm: 已永久允许 ${grants.join(", ")}（写进 ${localWhitelistFile()}，/perm forget <dir> 可撤）`, "info");
+	};
+
+	// Pi 可以并行执行 write/edit。需要弹窗的调用排队，已放行的调用不等弹窗。
+	let permissionTail = Promise.resolve();
+	const fileWriteDenial = async (toolName: string, target: string, ctx: ExtensionContext): Promise<string | undefined> => {
+		const allowed = () => mode === "yolo" || isWithin(ctx.cwd, target) ||
+			allowWrite.some((dir) => isWithin(path.resolve(ctx.cwd, dir), target)) ||
+			(mode === "ask" && [...sessionWriteDirs].some((dir) => isWithin(dir, target)));
+		const readOnly = () => mode === "ro";
+		const readOnlyReason = `simple-perm: ro 模式（项目外只读）拒绝写入项目外的 ${target}`;
+		if (allowed()) return;
+		if (readOnly()) return readOnlyReason;
+		if (!ctx.hasUI) return `simple-perm: 项目外写入 ${target} 需要确认，但当前没有 UI`;
+
+		const previous = permissionTail;
+		let release!: () => void;
+		permissionTail = new Promise<void>((resolve) => { release = resolve; });
+		await previous;
+		try {
+			ctx.signal?.throwIfAborted();
+			if (allowed()) return;
+			if (readOnly()) return readOnlyReason;
+			const dir = path.dirname(target);
+			const action = await pickPermission(ctx, {
+				title: `${toolName} 要写项目外（ask）`,
+				detail: showPath(target),
+				grantLine: `放行 ${showPath(dir)}`,
+				items: permItems([dir]),
+			});
+			ctx.signal?.throwIfAborted();
+			if (action === undefined || action === "deny") return `simple-perm: 用户拒绝了项目外写入 ${target}`;
+			if (action === "session") sessionWriteDirs.add(dir);
+			if (action === "permanent") persistGrants([dir], ctx);
+		} finally {
+			release();
+		}
+	};
+
+	const authorizeWrite = async (toolName: string, absolutePath: string, ctx: ExtensionContext) => {
+		const target = resolveWriteTarget(absolutePath);
+		const reason = await fileWriteDenial(toolName, target, ctx);
+		if (reason) throw new Error(reason);
+		return target;
+	};
+
+	// 用 Pi 文件操作层交给我们的路径授权，保留内置 schema、渲染和写入队列。
+	const localWrite = createWriteToolDefinition(process.cwd());
+	pi.registerTool({
+		...localWrite,
+		defaultActive: false,
+		async execute(id, input, signal, onUpdate, ctx) {
+			if (mode === "yolo") return localWrite.execute(id, input, signal, onUpdate, ctx);
+			return createWriteToolDefinition(ctx.cwd, {
+				operations: {
+					// 等拿到完整的文件路径再授权和创建父目录，不单独放行 mkdir。
+					mkdir: async () => {},
+					async writeFile(absolutePath, content) {
+						const target = await authorizeWrite("write", absolutePath, ctx);
+						signal?.throwIfAborted();
+						await mkdir(path.dirname(target), { recursive: true });
+						signal?.throwIfAborted();
+						await writeFile(target, content, "utf-8");
+					},
+				},
+			}).execute(id, input, signal, onUpdate, ctx);
+		},
+	});
+
+	const localEdit = createEditToolDefinition(process.cwd());
+	pi.registerTool({
+		...localEdit,
+		defaultActive: false,
+		async execute(id, input, signal, onUpdate, ctx) {
+			if (mode === "yolo") return localEdit.execute(id, input, signal, onUpdate, ctx);
+			let approved: Promise<string> | undefined;
+			const getTarget = (absolutePath: string) => approved ??= authorizeWrite("edit", absolutePath, ctx);
+			return createEditToolDefinition(ctx.cwd, {
+				operations: {
+					async access(absolutePath) {
+						const target = await getTarget(absolutePath);
+						signal?.throwIfAborted();
+						await access(target, constants.R_OK | constants.W_OK);
+					},
+					readFile: async (absolutePath) => readFile(await getTarget(absolutePath)),
+					async writeFile(absolutePath, content) {
+						const target = await getTarget(absolutePath);
+						signal?.throwIfAborted();
+						await writeFile(target, content, "utf-8");
+					},
+				},
+			}).execute(id, input, signal, onUpdate, ctx);
+		},
+	});
 
 	/**
 	 * 把当前写入边界作事实披露注入系统提示。section 名固定，pi 按 tag 做增量替换，
@@ -955,21 +1061,22 @@ export default function (pi: ExtensionAPI) {
 				ctx.ui.notify("simple-perm: 已清空本会话的项目外写入放行", "info");
 				return;
 			}
-			if (arg.startsWith("forget")) {
+			if (/^forget(?:\s|$)/.test(arg)) {
 				const raw = args.trim().slice("forget".length).trim();
 				if (!raw) {
 					ctx.ui.notify("simple-perm: 用法 /perm forget <目录>", "warning");
 					return;
 				}
-				const target = canonicalize(path.resolve(ctx.cwd, raw));
-				const removed = forgetAllowWrite(target);
-				reloadWhitelist(ctx);
-				ctx.ui.notify(
-					removed
-						? `simple-perm: 已从 ${localWhitelistFile()} 移除 ${target}（若它还写在 simple-perm.json 里，需要手改那个文件）`
-						: `simple-perm: 永久白名单里没有 ${target}`,
-					removed ? "info" : "warning",
-				);
+				const configPath = (p: string) => canonicalize(path.resolve(ctx.cwd, expandHome(p)));
+				const target = configPath(raw);
+				try {
+					const removed = updateLocalAllowWrite((before) => before.filter((dir) => configPath(dir) !== target));
+					if (removed) reloadWhitelist(ctx);
+					ctx.ui.notify(removed ? `simple-perm: 已从 ${localWhitelistFile()} 移除 ${target}（声明式白名单不变）`
+						: `simple-perm: 永久白名单里没有 ${target}`, removed ? "info" : "warning");
+				} catch (error) {
+					ctx.ui.notify(`simple-perm: 无法更新永久白名单 — ${error}`, "warning");
+				}
 				return;
 			}
 			if (!isMode(arg)) {
@@ -987,7 +1094,7 @@ export default function (pi: ExtensionAPI) {
 		let resolved: Mode | undefined;
 		const flag = String(pi.getFlag("perm") ?? "").toLowerCase();
 		if (isMode(flag)) resolved = flag;
-		for (const entry of ctx.sessionManager.getEntries()) {
+		for (const entry of resolved ? [] : ctx.sessionManager.getEntries()) {
 			if (entry.type === "custom" && entry.customType === "perm-mode") {
 				const data = entry.data as { mode?: unknown } | undefined;
 				if (isMode(data?.mode)) resolved = data.mode;
@@ -1061,13 +1168,7 @@ export default function (pi: ExtensionAPI) {
 					if (action === "session") {
 						for (const dir of grants) sessionWriteDirs.add(dir);
 					} else if (action === "permanent") {
-						// 写进 ~/.pi 下的真实文件，与 simple-perm.json（dotfiles 软链）合并
-						for (const dir of grants) persistAllowWrite(dir);
-						reloadWhitelist(ctx);
-						ctx.ui.notify(
-							`simple-perm: 已永久允许 ${grants.join(", ")}（写进 ${localWhitelistFile()}，/perm forget <dir> 可撤）`,
-							"info",
-						);
+						persistGrants(grants, ctx);
 					}
 				}
 				// 已授权的也必须带上 bind，否则“本会话允许”之后命令依旧 EROFS
@@ -1084,57 +1185,14 @@ export default function (pi: ExtensionAPI) {
 			return undefined;
 		}
 
-		// --- 文件工具：项目边界 ---
+		// 内置 write/edit 已在文件操作层检查，第三方路径型工具保留通用预检。
+		if (event.toolName === "write" || event.toolName === "edit" || READ_TOOLS.has(event.toolName)) return;
 		const input = event.input as { path?: unknown };
-		if (typeof input.path !== "string") return undefined;
-		if (!isOutside(ctx.cwd, input.path)) return undefined;
+		if (typeof input.path !== "string") return;
+		const target = resolveWriteTarget(path.resolve(ctx.cwd, input.path));
+		const reason = await fileWriteDenial(event.toolName, target, ctx);
+		if (reason) return { block: true, reason };
 
-		const target = canonicalize(path.resolve(ctx.cwd, input.path));
 
-		// 白名单（dotfiles 软链 + 本地真实 + 项目 + /tmp）：读写都放行
-		for (const dir of allowWrite) {
-			if (isWithin(canonicalize(path.resolve(ctx.cwd, dir)), target)) return undefined;
-		}
-
-		// 项目外读：两个模式都放行
-		if (READ_TOOLS.has(event.toolName)) return undefined;
-
-		// 项目外写
-		if (mode === "ro") {
-			return {
-				block: true,
-				reason: `simple-perm: ro 模式（项目外只读）拒绝写入项目外的 ${input.path}`,
-			};
-		}
-
-		for (const dir of sessionWriteDirs) {
-			if (isWithin(dir, target)) return undefined;
-		}
-
-		if (!ctx.hasUI) {
-			return { block: true, reason: `simple-perm: 项目外写入 ${input.path} 需要确认，但当前没有 UI` };
-		}
-
-		const dir = path.dirname(target);
-		const action = await pickPermission(ctx, {
-			title: `${event.toolName} 要写项目外（ask）`,
-			detail: showPath(input.path),
-			grantLine: `放行 ${showPath(dir)}`,
-			items: permItems([dir]),
-		});
-		if (action === undefined || action === "deny") {
-			return { block: true, reason: `simple-perm: 用户拒绝了项目外写入 ${input.path}` };
-		}
-		if (action === "session") {
-			sessionWriteDirs.add(dir);
-		} else if (action === "permanent") {
-			persistAllowWrite(dir);
-			reloadWhitelist(ctx);
-			ctx.ui.notify(
-				`simple-perm: 已永久允许 ${dir}（写进 ${localWhitelistFile()}，/perm forget ${dir} 可撤）`,
-				"info",
-			);
-		}
-		return undefined;
 	});
 }

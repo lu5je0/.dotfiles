@@ -48,7 +48,7 @@ function loadConfig(ui?: ExtensionUIContext): BashTimeoutConfig {
 	}
 
 	// env 只覆盖 default 这一档，再交给 resolveConfig 做档位 clamp
-	const envSeconds = Number.parseInt(process.env.PI_BASH_TIMEOUT ?? "", 10);
+	const envSeconds = Number(process.env.PI_BASH_TIMEOUT ?? "");
 	if (Number.isFinite(envSeconds) && envSeconds > 0) {
 		raw = { ...(typeof raw === "object" && raw !== null ? raw : {}), defaultSeconds: envSeconds };
 	}

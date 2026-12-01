@@ -61,8 +61,8 @@ export const DEFAULT_CONFIG: BashTimeoutConfig = {
 		// 起服务 / 监听端口
 		/\bpython3?\s+-m\s+http\.server\b/,
 		/\b(nc|ncat|socat|ngrok)\b[^|;&]*\s-l\b/,
-		// 交互式编辑器；`nvim --headless ...` 是脚本，不算
-		/\b(nvim|vim|vi)\b(?![\s\S]*--headless)/,
+		// 只匹配命令起始位置；构建目标、文件名里的 nvim/vim/vi 不算。
+		/(^|[;&|\n])\s*(?:[^\s;&|]+\/)?(?:nvim|vim|vi)(?=$|[\s;&|])(?![^\n;&|]*\s--headless\b)/,
 	],
 	longPatterns: [
 		// nix 家族
@@ -86,10 +86,12 @@ function isPositiveNumber(value: unknown): value is number {
 	return typeof value === "number" && Number.isFinite(value) && value > 0;
 }
 
-/** 合法秒数就取整返回，否则 undefined */
+// Pi 内置 bash 和 Node 的定时器最多接受 2^31-1 毫秒；配置档用整数秒。
+const MAX_TIMER_SECONDS = Math.floor((2 ** 31 - 1) / 1000);
+
 function readSeconds(value: unknown): number | undefined {
 	if (!isPositiveNumber(value)) return undefined;
-	return Math.round(value);
+	return Math.min(MAX_TIMER_SECONDS, Math.max(1, Math.round(value)));
 }
 
 /** 把 JSON 里的 pattern 字符串编译成 RegExp；编译不了的收进 errors 并丢弃 */

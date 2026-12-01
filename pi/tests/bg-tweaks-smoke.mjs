@@ -37,6 +37,8 @@ check("负数 → 默认", mod.resolveAutoClearDelayMs("-5") === 10_000);
 check("小数 → 默认", mod.resolveAutoClearDelayMs("1.5") === 10_000);
 check("正整数生效", mod.resolveAutoClearDelayMs("250") === 250);
 check("两端空白可用", mod.resolveAutoClearDelayMs(" 250 ") === 250);
+check("定时器最大值可用", mod.resolveAutoClearDelayMs("2147483647") === 2147483647);
+check("超出定时器上限 → 默认", mod.resolveAutoClearDelayMs("2147483648") === 10000);
 
 // ---- mock pi API ----
 function makeHarness({ commands = ["bg-clear"] } = {}) {
@@ -54,7 +56,7 @@ function makeHarness({ commands = ["bg-clear"] } = {}) {
 				return () => {};
 			},
 		},
-		getCommands: () => commands.map((name) => ({ name })),
+		getCommands: () => commands.map((entry) => typeof entry === "string" ? { name: entry, source: "extension" } : entry),
 		sendUserMessage: (content, options) => sent.push({ content, options }),
 	};
 	return {
@@ -116,6 +118,11 @@ mod.default(h.api);
 h.emit({ task: { id: "no-command" } });
 await sleep(120);
 check("没有 bg-clear 命令就不发提示词", h.sent.length === 0, JSON.stringify(h.sent));
+h = makeHarness({ commands: [{ name: "bg-clear", source: "prompt" }] });
+mod.default(h.api);
+h.emit({ task: { id: "prompt-only" } });
+await sleep(120);
+check("同名 prompt 不是扩展命令", h.sent.length === 0, JSON.stringify(h.sent));
 
 // ---- 畸形帧不外抛、不排程 ----
 h = makeHarness();

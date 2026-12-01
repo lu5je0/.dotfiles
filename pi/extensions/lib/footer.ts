@@ -52,8 +52,12 @@ function registry(): Map<string, FooterProvider> {
 	return g[REGISTRY_KEY] as Map<string, FooterProvider>;
 }
 
-export function registerFooterProvider(provider: FooterProvider): void {
-	registry().set(provider.id, provider);
+export function registerFooterProvider(provider: FooterProvider): () => void {
+	const providers = registry();
+	providers.set(provider.id, provider);
+	return () => {
+		if (providers.get(provider.id) === provider) providers.delete(provider.id);
+	};
 }
 
 /** 把 ~ 相对化（和内置 footer 的 formatCwdForFooter 一致） */
@@ -72,18 +76,18 @@ export function sanitizeStatusText(text: string): string {
 }
 
 /**
- * 一行内左对齐 + 右侧贴边。够宽就补空格，不够宽就别截右边——
- * 状态/权限这类信息比路径重要，宁可把左边截掉。
+ * 一行内左对齐 + 右侧贴边。先牺牲路径；状态自身超宽时也必须按列截断。
  */
 export function rightAlign(left: string, right: string, width: number, ellipsis = "..."): string {
 	if (!right) return truncateToWidth(left, width, ellipsis);
-	const leftWidth = visibleWidth(left);
 	const rightWidth = visibleWidth(right);
-	if (leftWidth + 2 + rightWidth <= width) {
-		return left + " ".repeat(width - leftWidth - rightWidth) + right;
-	}
+	if (rightWidth > width) return truncateToWidth(right, width, ellipsis);
+	const leftWidth = visibleWidth(left);
 	const budget = width - rightWidth - 2;
-	return budget >= 8 ? `${truncateToWidth(left, budget, ellipsis)}  ${right}` : right;
+	if (leftWidth <= budget) return left + " ".repeat(width - leftWidth - rightWidth) + right;
+	if (budget < 8) return " ".repeat(width - rightWidth) + right;
+	const truncated = truncateToWidth(left, budget, ellipsis);
+	return truncated + " ".repeat(width - visibleWidth(truncated) - rightWidth) + right;
 }
 
 /** 第一行左侧：pwd + git 分支 + session 名 */
@@ -116,6 +120,7 @@ export function installFooter(pi: ExtensionAPI): void {
 					const providers = [...registry().values()].sort((a, b) => a.id.localeCompare(b.id));
 
 					const chips: string[] = [];
+					const providerIds = new Set<string>();
 					const lines: { order: number; id: string; lines: string[] }[] = [];
 					for (const provider of providers) {
 						let out: string | string[] | null;
@@ -128,12 +133,12 @@ export function installFooter(pi: ExtensionAPI): void {
 							(line): line is string => typeof line === "string" && line.length > 0,
 						);
 						if (rendered.length === 0) continue;
+						providerIds.add(provider.id);
 						if (provider.kind === "chip") chips.push(rendered[0]);
 						else lines.push({ order: provider.order ?? 10, id: provider.id, lines: rendered });
 					}
 
 					// 兼容仍用 ctx.ui.setStatus() 的扩展；同名 provider 已经画过就跳过
-					const providerIds = new Set(providers.map((p) => p.id));
 					for (const [key, text] of [...footerData.getExtensionStatuses()].sort(([a], [b]) =>
 						a.localeCompare(b),
 					)) {
@@ -144,7 +149,7 @@ export function installFooter(pi: ExtensionAPI): void {
 
 					const out = [rightAlign(theme.fg("dim", pwdText(ctx, footerData)), chips.join(" "), width)];
 					for (const line of lines.sort((a, b) => a.order - b.order || a.id.localeCompare(b.id))) {
-						out.push(...line.lines);
+						for (const text of line.lines) out.push(truncateToWidth(text, width));
 					}
 					return out;
 				},

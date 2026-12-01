@@ -76,19 +76,21 @@ pi 的"插件"是 npm/git 包，通过 `packages` 数组声明，包体装在 `~
 
 - 切换：`ctrl+y` 循环、`/perm <ro|ask|yolo|clear>`、启动 `--perm <mode>`、`PI_PERMISSION_MODE` 环境变量
 - 模式会记住：切换时写 session entry（resume/`/reload` 生效）+ `~/.pi/agent/simple-perm-state.json`（下次启动生效）。启动优先级：`--perm` > 本 session 记录 > `PI_PERMISSION_MODE` > 状态文件 > 默认 `ro`
-- 白名单：`simple-perm.json` 的 `allowWrite`（本目录），项目级可加 `.pi/simple-perm.json` 追加；列在这里的目录读写全放行，`/tmp` 恒可写
+- 白名单：`simple-perm.json` 的 `allowWrite`（本目录），受 Pi 信任的项目可通过 `.pi/simple-perm.json` 追加；列在这里的路径可写，`/tmp` 恒可写。永久授权和 `/perm forget` 只修改 `simple-perm.local.json` 的 `allowWrite`，保留其他设置。
 - 沙箱实现是 `tool_call` 里把 bash / bg_run 命令改写成（`ro`、`ask` 都走这条）：
   - Linux：`bwrap --ro-bind / / --bind <项目> … -- /bin/sh -c '<原命令>'`
   - macOS：`sandbox-exec -p '<Seatbelt profile>' /bin/sh -c 'cd <项目> && <原命令>'`，profile 是 `(allow default)` + `(deny file-write*)` + 按白名单 `(allow file-write* (subpath …))`（Seatbelt 后匹配的规则覆盖前面的）
   - 两者都将文件系统设为只读，允许项目、白名单与临时目录写入
-  - 后端探测失败（Linux 无 bwrap、macOS 的 sandbox-exec 跑不通）时不静默放行，改为逐条确认；无 UI 时直接拒绝
+  - 后端探测会实际启动最小沙箱；不可用时不静默放行，改为逐条确认；无 UI 时直接拒绝
   - 因此只读区域里需要写 HOME 缓存的工具（npm/uv/cargo → `~/.cache`、`~/.npm`、`~/.cargo`、macOS 的 `~/Library/Caches`）会失败，需要就写进 `allowWrite`；`/tmp` 已内置
 - 项目本身在 `/tmp` 下时，`../x` 这类相对路径仍可写（`/tmp` 整个可写）
 - macOS 特有：`TMPDIR`（`/var/folders/…/T`，0700）和 `/tmp` 一样被当作平台自带可写，否则 mktemp / python tempfile / node os.tmpdir 全 EPERM；Seatbelt 按**解析后的真实路径**匹配，所以 `/tmp` 实际写成 `/private/tmp`，profile 里的路径都过 `canonicalize()`
 - macOS 与 bwrap 的差异：没有 bind mount，ask 模式将放行路径加入 profile；可 unlink 已放行的单个文件，bwrap 下需要父目录可写；沙箱本身不提供 `--die-with-parent` 的子进程清理机制
 - `sandbox-exec` 可用性由运行时探测，失败时退回逐条确认
 - Linux 上 bwrap 只映射当前 uid，SSH 的配置属主校验可能失败；扩展将 `~/.ssh` 绑定到 `/etc/ssh`，macOS 不使用此处理
-- 覆盖范围：`bash` 工具 + `bg_run`（同类工具名可加在 `simple-perm.json` 的 `commandTools` 里）；`!` 用户 bash 和第三方扩展自己 spawn 的进程不走这条路径，不受沙箱约束
+- Shell 沙箱覆盖 `bash` + `bg_run`（同类工具名可加在 `simple-perm.json` 的 `commandTools` 里）；用户 `!` 命令和第三方扩展自己 spawn 的进程不走这条路径。
+- `write` / `edit` 用 Pi 内置定义的文件操作钩子检查 Pi 已解析的绝对路径，并使用同一个授权后的真实路径执行。禁用状态、内置渲染和编辑语义不变。并行文件调用中，需要用户确认的弹窗依次显示。其他带 `path` 的工具仍按 `tool_call` 做通用预检。
+- 测试：`node pi/tests/simple-perm-smoke.mjs` 覆盖启动优先级、信任、授权配置更新和真实 Pi 文件工具的项目内操作。
 - ask 模式下会启发式扫 bash/bg_run 命令里的项目外写入目标（重定向、rm/mv/cp 等写类命令的参数、`sh -c` 内嵌脚本递归），命中就弹窗；允许后**不是关沙箱**，而是只把那几个目录/文件额外放行（unlink/rename 需要父目录可写，所以只有纯内容写才绑文件本身）
   - heredoc 正文不扫（`cat > x.js <<'EOF' … EOF` 里 `=> "/Users/me"` 这类正文不是 shell 代码）。未闭合的 heredoc 一律不动；`bash <<EOF` 这种真把正文当脚本跑的会漏判，由沙箱在内核层兜底
   - 目标尚不存在时，放行最近存在的祖先目录
@@ -104,7 +106,7 @@ pi 默认没有命令超时；扩展使用其 `killProcessTree` 超时路径结�
   short 60s（交互式/常驻）→ long 1800s（构建/安装/测试/大网络动作）→ default 60s。
   先判 short，所以 `npm run dev` 走 60 而不是命中「npm ... run」的 1800。
   default 与 short 目前同值，等价于「非构建类一律 60 秒」，要更短就调 shortSeconds
-- 模型显式传的合法 timeout 限制在上界内（默认 21600s）；0/负数/NaN 替换为选档结果
+- 模型显式传的合法 timeout 限制在上界内（默认 21600s）；0/负数/NaN 替换为选档结果。正数配置取整后至少 1 秒，且不超过 Pi 的定时器上限。
 - 配置（可选、只读、不创建）：`~/.pi/agent/bash-timeout.json`，字段与默认值见 `DEFAULT_CONFIG`；
   `PI_BASH_TIMEOUT` 环境变量只覆盖 defaultSeconds。非法项通知后使用默认值
 - 两张 patterns 表的误判方向不对称：`shortPatterns` 误判 = 把正常命令提前杀掉（危险，只收
@@ -117,8 +119,7 @@ pi 默认没有命令超时；扩展使用其 `killProcessTree` 超时路径结�
 - `bash-timeout` 不注册 footer chip。
 - 测试：`node pi/tests/bash-timeout-pick.mjs`（选档、幂等、配置解析/clamp，零依赖）、
   `node pi/tests/bash-timeout-smoke.mjs`（真 SDK 载入扩展，验注入/clamp/非 bash 工具不受影响/
-  prompt 段/不注册 footer chip）。两个脚本的包发现方式同 thinking-fold（从 `pi` 可执行文件往上找，
-  最多 6 层，覆盖嵌套安装的 pi-tui）
+  prompt 段/不注册 footer chip）。需要真实 SDK 的测试统一用 `pi/tests/pi-sdk.mjs` 定位当前 `pi` 可执行文件对应的包（Nix/npm 布局），也可用 `PI_AGENT_PKG` / `PI_TUI_PATH` 指定包目录。
 
 ## thinking 折叠（thinking-fold）
 
@@ -165,9 +166,7 @@ pi 默认没有命令超时；扩展使用其 `killProcessTree` 超时路径结�
   token 标记必须是**零宽** ANSI：可见标记自己占宽度，会把贴近预算的行挤到折行。样本覆盖列表项惰性
   续行（有序/无序）、列表空行后另起段、列表里的 fence、行内标记撑宽、嵌套/跨行行内标记、链接
   （text ≠ href）、转义字符、半截 fence/math/链接、长 autolink、表格、checkbox 嵌套列表、
-  entities、CJK/emoji。包位置由脚本顺着 `command -v pi` 往上找
-  （深 6），可用 `PI_AGENT_PKG` / `PI_TUI_PATH` 覆盖。另用真实 `AssistantMessageComponent`
-  验证鼠标点击、各块独立、流式重建、全局切换、隐藏标签和 `/reload`
+  entities、CJK/emoji。另用真实 `AssistantMessageComponent` 验证鼠标点击、各块独立、流式重建、全局切换、隐藏标签和 `/reload`；模拟 reload 时按 Pi 的生命周期创建新消息组件。
 
 ## footer
 
@@ -176,10 +175,15 @@ pi 默认没有命令超时；扩展使用其 `killProcessTree` 超时路径结�
 
 - `footer-host.ts` 统一调用 `setFooter`
 - 其他扩展 `registerFooterProvider({ id, kind, render })`：`kind: "chip"` 右对齐在第一行，`kind: "line"` 自己占行（`order` 小的靠上）
-- 仍用 `setStatus()` 的扩展照旧显示（host 会把它们当 chip 渲染）；id 和 status key 同名时 provider 优先，不会画两遍
-- 注册表挂在 `globalThis.__piFooterProviders`（扩展由 jiti 分别实例化，模块级变量不保证只有一份；同 id 在 `/reload` 后自然覆盖）
-- `lib/` 不是扩展目录：pi 只扫顶层 `.ts` 和含 `index.ts`/`index.js` 的子目录
-- 新增 footer 内容时只需写一个 provider，不用改别人的文件
+- `setStatus()` 的内容当 chip 显示；同 id 的 provider 本帧有输出时才替代 status。窄屏优先保留 chip，所有输出按终端列宽截断。
+- 注册表挂在 `globalThis.__piFooterProviders`（扩展由 jiti 分别实例化，模块级变量不保证只有一份）。provider 在 `session_shutdown` 用注册函数返回的回调注销。
+- `lib/` 不是扩展目录：Pi 只扫顶层 `.ts` 和含 `index.ts`/`index.js` 的子目录。
+- `tps-status` 的滑窗统计含工具参数的生成；整体平均按每条 assistant 消息的实际流式时长和 `usage.output` 汇总，不计工具执行或另一次请求的首字等待。
+- `node pi/tests/ui-status-smoke.mjs` 覆盖 footer 截断、输入框前缀不移动正文、TPS 不计工具耗时。
+
+## 大范围 find
+
+`block-broad-find.ts` 对 `bash` 命令做启发式检查，不把 heredoc 的普通正文当作命令，也不扫描 shell 注释。回归测试：`node pi/tests/block-broad-find.mjs`。
 
 ## models.json（provider/model override）
 

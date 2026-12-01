@@ -55,12 +55,38 @@ function isSeparator(token: string): boolean {
 	return SEPARATORS.has(token);
 }
 
-/** 把 shell 命令切成 token，保留引号内容为单个 token，控制符单独成 token */
+interface Heredoc {
+	delimiter: string;
+	stripTabs: boolean;
+}
+
+// 只在 tokenizer 已确认当前位置不在引号或注释里时识别声明。
+function parseHeredoc(input: string, offset: number): (Heredoc & { end: number }) | undefined {
+	if (input[offset - 1] === "<" || input.startsWith("<<<", offset)) return;
+	const match = /^(<<-?)[ \t]*((?:[^\s;&|()<>\\"']|\\[^\n]|'[^'\n]*'|"(?:\\[^\n]|[^"\\\n])*")+)/.exec(input.slice(offset));
+	if (!match) return;
+	const delimiter = match[2].replace(/'([^']*)'|"((?:\\.|[^"\\])*)"|\\(.)/g,
+		(_match, single, double, escaped) => single ?? (double === undefined ? escaped : double.replace(/\\([$`"\\])/g, "$1")));
+	return { delimiter, stripTabs: match[1] === "<<-", end: offset + match[0].length };
+}
+
+function skipHeredoc(input: string, start: number, { delimiter, stripTabs }: Heredoc): number | undefined {
+	for (let offset = start; offset < input.length;) {
+		const next = input.indexOf("\n", offset);
+		const line = input.slice(offset, next < 0 ? input.length : next);
+		if ((stripTabs ? line.replace(/^\t+/, "") : line) === delimiter) return next < 0 ? input.length : next + 1;
+		if (next < 0) return;
+		offset = next + 1;
+	}
+}
+
+/** 把 shell 命令切成 token，跳过 heredoc 数据，保留引号内容与控制符。 */
 function tokenize(input: string): string[] {
 	const tokens: string[] = [];
 	let current = "";
 	let hasToken = false;
 	let quote: '"' | "'" | null = null;
+	const heredocs: Heredoc[] = [];
 
 	const push = () => {
 		if (hasToken) {
@@ -95,8 +121,37 @@ function tokenize(input: string): string[] {
 			continue;
 		}
 		if (ch === "\\" && i + 1 < input.length) {
-			current += input[++i];
+			if (input[++i] === "\n") continue;
+			current += input[i];
 			hasToken = true;
+			continue;
+		}
+		if (ch === "#" && !hasToken) {
+			const end = input.indexOf("\n", i);
+			if (end < 0) break;
+			i = end - 1;
+			continue;
+		}
+		if (ch === "<" && input[i + 1] === "<") {
+			const heredoc = parseHeredoc(input, i);
+			if (heredoc) {
+				push();
+				tokens.push("<<");
+				heredocs.push(heredoc);
+				i = heredoc.end - 1;
+				continue;
+			}
+		}
+		if (ch === "\n" && heredocs.length > 0) {
+			push();
+			tokens.push(ch);
+			let offset = i + 1;
+			for (const heredoc of heredocs.splice(0)) {
+				const end = skipHeredoc(input, offset, heredoc);
+				if (end === undefined) break;
+				offset = end;
+			}
+			i = offset - 1;
 			continue;
 		}
 		if (ch === " " || ch === "\t" || ch === "\r") {

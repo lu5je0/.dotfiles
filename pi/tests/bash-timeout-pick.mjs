@@ -62,11 +62,14 @@ const CASES = [
 	["nc -l 8080", "short", 60],
 	["nvim .", "short", 60],
 	["vi file.txt", "short", 60],
+	["pwd && /usr/bin/nvim .", "short", 60],
 	["timeout 5 tail -f x", "short", 60],
 	["ls -la && python3", "short", 60],
 
 	// long：构建 / 安装 / 测试 / 大网络动作
 	["nix build .#darwinConfigurations.hepburn.system", "long", 1800],
+	["nix build .#nvim", "long", 1800],
+	["make vim", "long", 1800],
 	["nixos-rebuild switch --flake .", "long", 1800],
 	["npm ci", "long", 1800],
 	["npm install --frozen-lockfile", "long", 1800],
@@ -130,7 +133,11 @@ for (const command of ["npm run dev", "docker logs -f x", "vite dev"]) {
 }
 {
 	const { config } = resolveConfig({ defaultSeconds: 99999999, maxSeconds: 3600 });
-	check("max < default 被抬到 default", config.maxSeconds === 99999999, `实际 ${config.maxSeconds}`);
+	check("档位不超过 Pi 的毫秒定时器硬上限", config.maxSeconds === 2147483 && config.defaultSeconds === 2147483);
+}
+{
+	const { config } = resolveConfig({ defaultSeconds: 0.25, shortSeconds: 0.1 });
+	check("正小数配置不会取整为无效的 0", config.defaultSeconds === 1 && config.shortSeconds === 1);
 }
 {
 	const { config, errors } = resolveConfig({ longPatterns: "x" });

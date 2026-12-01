@@ -5,10 +5,10 @@ import { CustomEditor, type ExtensionAPI } from "@earendil-works/pi-coding-agent
 class PromptEditor extends CustomEditor {
 	render(width: number): string[] {
 		const lines = super.render(width);
-		const pad = this.getPaddingX();
-		if (pad >= 2 && lines.length >= 3 && lines[1].startsWith(" ".repeat(pad))) {
-			// ">" 前加一个空格；行宽固定，行尾恒有右 padding 空格，吃掉一个保持总宽不变
-			lines[1] = ` > ${lines[1].slice(2, -1)}`;
+		const pad = Math.min(this.getPaddingX(), Math.max(0, Math.floor((width - 1) / 2)));
+		if (pad >= 2 && lines.length >= 3) {
+			// 只替换已有左 padding，保留正文、光标与鼠标命中的列坐标。
+			lines[1] = `${" ".repeat(pad - 2)}> ${lines[1].slice(pad)}`;
 		}
 		return lines;
 	}

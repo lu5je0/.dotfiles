@@ -10,65 +10,11 @@
  * 独立断言者。
  *
  * 用法：node pi/tests/thinking-fold-render.mjs
- * pi 包位置顺着 `command -v pi` 往上找（深 6），可用 PI_AGENT_PKG / PI_TUI_PATH 指定包目录。
+ * SDK 包由 pi-sdk.mjs 定位；可用 PI_AGENT_PKG / PI_TUI_PATH 指定包目录。
  * token 标记用**零宽** ANSI，不能用可见字符：可见标记自己占宽度，会把贴近预算的行挤到折行。
  */
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync, statSync, symlinkSync } from "node:fs";
-import { tmpdir } from "node:os";
-import * as path from "node:path";
-import { fileURLToPath, pathToFileURL } from "node:url";
-
-const here = path.dirname(fileURLToPath(import.meta.url));
-const extension = path.resolve(here, "../extensions/thinking-fold.ts");
-
-function findFile(root, rel, depth) {
-	if (!existsSync(root)) return undefined;
-	const direct = path.join(root, rel);
-	if (existsSync(direct)) return direct;
-	if (depth <= 0) return undefined;
-	let entries;
-	try {
-		entries = readdirSync(root, { withFileTypes: true });
-	} catch {
-		return undefined;
-	}
-	for (const entry of entries) {
-		if (!entry.isDirectory() && !entry.isSymbolicLink()) continue;
-		const child = path.join(root, entry.name);
-		try {
-			if (!statSync(child).isDirectory()) continue;
-		} catch {
-			continue;
-		}
-		const hit = findFile(child, rel, depth - 1);
-		if (hit) return hit;
-	}
-	return undefined;
-}
-
-function findPiPackage(name, override) {
-	if (override) {
-		const entry = path.resolve(override, "dist/index.js");
-		return existsSync(entry) ? entry : undefined;
-	}
-	let piBin;
-	try {
-		piBin = realpathSync(execFileSync("sh", ["-c", "command -v pi"], { encoding: "utf8" }).trim());
-	} catch {
-		return undefined;
-	}
-	// 深度 6：pi-tui 藏在 <pi-coding-agent>/node_modules/@earendil-works/pi-tui，比安装根低 5 层
-	const rel = path.join("node_modules", "@earendil-works", name, "dist/index.js");
-	let dir = path.dirname(piBin);
-	for (let i = 0; i < 5 && dir !== path.dirname(dir); i++) {
-		const hit = findFile(dir, rel, 6);
-		if (hit) return hit;
-		dir = path.dirname(dir);
-	}
-	return undefined;
-}
+import { withPiExtensions } from "./pi-sdk.mjs";
 
 const identity = (text) => text;
 const ZERO_WIDTH = "\u200b";
@@ -299,7 +245,8 @@ function runMouseTests(agent, tui, install) {
 		{ type: "text", text: "正文" },
 		{ type: "thinking", thinking: LONG(7) },
 	] };
-	const component = new agent.AssistantMessageComponent(message, false, undefined, undefined, 1, transformers);
+	const newComponent = () => new agent.AssistantMessageComponent(message, false, undefined, undefined, 1, transformers);
+	let component = newComponent();
 	const regions = () => component.contentContainer.children.filter((child) => child instanceof tui.MouseRegion);
 	const plain = (region) => region.render(80).map(tui.stripTerminalSequences).join("\n");
 	const click = (index, type = "click", button = "left") => {
@@ -346,9 +293,8 @@ function runMouseTests(agent, tui, install) {
 	click(0);
 	expanded(0); // 内置隐藏标签点击也应打开全文
 	assert.match(plain(regions()[1]), /Thinking\.\.\./);
-	setup(); // /reload 不可叠加点击处理器
-	component.markdownTransformers = transformers;
-	component.setHideThinkingBlock(false);
+	setup(); // /reload 重建聊天消息；旧 Markdown 实例仍持有旧 transformer。
+	component = newComponent();
 	folded(0);
 	click(0);
 	expanded(0);
@@ -357,25 +303,8 @@ function runMouseTests(agent, tui, install) {
 	console.log("thinking-fold-mouse: 真实 AssistantMessageComponent 点击、独立块、流式、全局切换、隐藏标签和 reload 全部通过");
 }
 
-const agentEntry = findPiPackage("pi-coding-agent", process.env.PI_AGENT_PKG);
-const tuiEntry = findPiPackage("pi-tui", process.env.PI_TUI_PATH);
-if (!agentEntry || !tuiEntry) {
-	console.error("找不到 pi 的包，设 PI_AGENT_PKG=<pi-coding-agent 包目录> / PI_TUI_PATH=<pi-tui 包目录> 再跑");
-	process.exitCode = 2;
-} else {
-	const sandbox = mkdtempSync(path.join(tmpdir(), "thinking-fold-"));
-	try {
-		const scope = path.join(sandbox, "node_modules/@earendil-works");
-		mkdirSync(scope, { recursive: true });
-		symlinkSync(path.dirname(path.dirname(agentEntry)), path.join(scope, "pi-coding-agent"));
-		symlinkSync(path.dirname(path.dirname(tuiEntry)), path.join(scope, "pi-tui"));
-		const copy = path.join(sandbox, "thinking-fold.ts");
-		copyFileSync(extension, copy);
-		const tui = await import(pathToFileURL(tuiEntry).href);
-		const { default: install, renderThinking, renderPreviewRows, FENCE_BORDER } = await import(pathToFileURL(copy).href);
-		runTests(tui, renderThinking, renderPreviewRows, FENCE_BORDER);
-		runMouseTests(await import(pathToFileURL(agentEntry).href), tui, install);
-	} finally {
-		rmSync(sandbox, { recursive: true, force: true });
-	}
-}
+await withPiExtensions(["thinking-fold.ts"], async ({ agent, tui, load }) => {
+	const { default: install, renderThinking, renderPreviewRows, FENCE_BORDER } = await load("thinking-fold.ts");
+	runTests(tui, renderThinking, renderPreviewRows, FENCE_BORDER);
+	runMouseTests(agent, tui, install);
+});

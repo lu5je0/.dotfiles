@@ -4,14 +4,13 @@
 // 当前模型的解码速度（tok/s）。token 计算逻辑参考 pi-token-speed：
 //   - estimate 策略：按 /\w+|[^\s\w]/g 词边界估算每个 delta 的 token（替代 chars/4）
 //   - 滑窗 TPS（默认 1000ms），流式期间显示实时值
-//   - 只统计 edit/write 等 token 生成类 tool call，其他工具执行期间暂停计时
-//   - agent_end 时用 provider 权威 usage.output 校准总量
+//   - 只计每条 assistant 消息从首个输出事件到 message_end 的时间，不计工具执行和请求间等待
+//   - 每条消息结束时用 provider 的 usage.output 校准估算
 // 流结束后 TPS 保留（整体平均），不再自动清除。
 
 import {
 	CONFIG_DIR_NAME,
 	getAgentDir,
-	type AgentEndEvent,
 	type ExtensionAPI,
 	type ExtensionContext,
 	type MessageUpdateEvent,
@@ -28,7 +27,6 @@ import { registerFooterProvider } from "./lib/footer.ts";
 // ---------------------------------------------------------------------------
 
 const TOKEN_REGEX = /\w+|[^\s\w]/g;
-const TOKEN_GENERATION_TOOLS = new Set(["edit", "write"]);
 const MIN_SLIDING_WINDOW = 100;
 const SLIDING_WINDOW_MS = 1000;
 const COMPACTION_THRESHOLD = 5000;
@@ -45,10 +43,10 @@ class SlidingWindow {
 	private events: { time: number; tokens: number }[] = [];
 	private windowStartIndex = 0;
 
-	constructor(private readonly windowMs: number) {}
+	private readonly windowMs = SLIDING_WINDOW_MS;
 
-	record(tokens: number): void {
-		this.events.push({ time: Date.now(), tokens });
+	record(tokens: number, now: number): void {
+		this.events.push({ time: now, tokens });
 		if (this.windowStartIndex >= COMPACTION_THRESHOLD) this.compact();
 	}
 
@@ -94,94 +92,55 @@ class SlidingWindow {
 }
 
 class TokenSpeedEngine {
-	private window = new SlidingWindow(SLIDING_WINDOW_MS);
-	private isStreaming = false;
-	private isPaused = false;
-	private hasStarted = false;
+	private window = new SlidingWindow();
+	private activeSince: number | undefined;
+	private elapsedMs = 0;
 	private tokenCount = 0;
-	private startTime = 0;
-	private endTime = 0;
-	private startPause = 0;
-	private pausedMs = 0;
+	private estimatedForMessage = 0;
 	private tps = 0;
 
-	/** 是否已经开始过一轮流式输出（用于决定是否显示 TPS）。 */
 	get started(): boolean {
-		return this.hasStarted;
+		return this.activeSince !== undefined || this.elapsedMs > 0 || this.tokenCount > 0;
 	}
 
-	/** 流式期间返回滑窗 TPS，结束后返回整体平均（保留显示）。 */
+	/** 流式期间返回滑窗 TPS，消息间隙和流结束后返回整体平均。 */
 	get currentTps(): number {
-		if (this.isStreaming) return this.tps;
-		return this.elapsedSeconds > 0 ? this.tokenCount / this.elapsedSeconds : this.tps;
+		if (this.activeSince !== undefined || this.elapsedMs === 0) return this.tps;
+		return (1000 * this.tokenCount) / this.elapsedMs;
 	}
 
-	private get elapsedSeconds(): number {
-		if (this.startTime === 0) return 0;
-		const end = this.isStreaming ? Date.now() : this.endTime;
-		return Math.max((end - this.startTime - this.pausedMs) / 1000, 0);
-	}
-
-	start(): void {
-		if (this.isStreaming) return;
-		this.tokenCount = 0;
-		this.hasStarted = true;
-		this.isStreaming = true;
-		this.startTime = Date.now();
-		this.endTime = this.startTime;
-		this.window.reset();
+	start(now: number): void {
+		if (this.activeSince !== undefined) return;
+		this.activeSince = now;
+		this.estimatedForMessage = 0;
 		this.tps = 0;
-		this.pausedMs = 0;
-		this.isPaused = false;
-	}
-
-	stop(): void {
-		if (!this.isStreaming) return;
-		this.isStreaming = false;
-		this.endTime = Date.now();
 		this.window.reset();
 	}
 
-	/** 非 token 生成类工具执行期间暂停计时。 */
-	pause(): void {
-		if (!this.isStreaming || this.isPaused) return;
-		this.isPaused = true;
-		this.startPause = Date.now();
-	}
-
-	/** 用权威 usage 校准总量，使最终平均值精确。 */
-	reconcileTotal(tokens: number): void {
-		if (tokens > 0) this.tokenCount = tokens;
+	finish(now: number, outputTokens = 0): void {
+		if (this.activeSince === undefined) return;
+		this.elapsedMs += Math.max(0, now - this.activeSince);
+		this.tokenCount += outputTokens > 0 ? outputTokens : this.estimatedForMessage;
+		this.activeSince = undefined;
+		this.window.reset();
 	}
 
 	reset(): void {
 		this.window.reset();
-		this.isStreaming = false;
-		this.isPaused = false;
-		this.hasStarted = false;
+		this.activeSince = undefined;
+		this.elapsedMs = 0;
 		this.tokenCount = 0;
-		this.startTime = 0;
-		this.endTime = 0;
-		this.pausedMs = 0;
+		this.estimatedForMessage = 0;
 		this.tps = 0;
 	}
 
-	recordDelta(delta: string): void {
-		if (!this.isStreaming) return;
-		if (this.isPaused) this.resume();
-		this.recordTokens(estimateTokens(delta));
-	}
-
-	private resume(): void {
-		this.isPaused = false;
-		this.pausedMs += Date.now() - this.startPause;
-	}
-
-	private recordTokens(tokens: number): void {
-		if (!this.isStreaming || tokens <= 0) return;
-		this.tokenCount += tokens;
-		this.window.record(tokens);
-		this.tps = this.window.getTps(Date.now());
+	recordDelta(delta: string, now: number): void {
+		this.start(now);
+		const tokens = estimateTokens(delta);
+		if (tokens <= 0) return;
+		this.estimatedForMessage += tokens;
+		this.window.record(tokens, now);
+		this.tps = this.window.getTps(now);
 	}
 }
 
@@ -368,25 +327,13 @@ function handleMessageUpdate(
 		case "text_start":
 		case "thinking_start":
 		case "toolcall_start":
-			engine.start();
+			engine.start(performance.now());
 			break;
 		case "text_delta":
 		case "thinking_delta":
-			engine.recordDelta(ev.delta);
+		case "toolcall_delta":
+			engine.recordDelta(ev.delta, performance.now());
 			render();
-			break;
-		case "toolcall_delta": {
-			const block = ev.partial.content?.[ev.contentIndex];
-			if (block?.type === "toolCall" && TOKEN_GENERATION_TOOLS.has(block.name)) {
-				engine.recordDelta(ev.delta);
-				render();
-			}
-			break;
-		}
-		case "toolcall_end":
-			if (!TOKEN_GENERATION_TOOLS.has(ev.toolCall.name)) {
-				engine.pause();
-			}
 			break;
 	}
 }
@@ -398,7 +345,7 @@ export default function (pi: ExtensionAPI) {
 	let lastUpdate = 0;
 
 	const scheduleRender = () => {
-		const now = Date.now();
+		const now = performance.now();
 		if (now - lastUpdate < 100) return;
 		lastUpdate = now;
 		requestRender?.();
@@ -410,7 +357,7 @@ export default function (pi: ExtensionAPI) {
 	});
 
 	// footer 槽位由 lib/footer.ts 的 host 独占，这里只注册自己那一行
-	registerFooterProvider({
+	const unregisterFooter = registerFooterProvider({
 		id: "tps",
 		kind: "line",
 		order: 10,
@@ -421,23 +368,27 @@ export default function (pi: ExtensionAPI) {
 	});
 
 	pi.on("session_shutdown", () => {
+		unregisterFooter();
 		requestRender = null;
+	});
+
+	pi.on("agent_start", () => {
+		engine.reset();
+		lastUpdate = -Infinity;
 	});
 
 	pi.on("message_update", (event) => {
 		handleMessageUpdate(event, engine, scheduleRender);
 	});
 
-	pi.on("agent_end", (event: AgentEndEvent) => {
-		engine.stop();
-		// 用 provider 权威 usage 校准总量，最终平均值精确
-		const outputTokens = event.messages.reduce((acc, m) => {
-			if (m.role === "assistant") return acc + m.usage.output;
-			if (m.role === "toolResult") return acc + (m.usage?.output ?? 0);
-			return acc;
-		}, 0);
-		engine.reconcileTotal(outputTokens);
-		lastUpdate = 0;
+	pi.on("message_end", (event) => {
+		if (event.message.role !== "assistant") return;
+		engine.finish(performance.now(), event.message.usage.output);
+		requestRender?.();
+	});
+
+	pi.on("agent_end", () => {
+		engine.finish(performance.now());
 		requestRender?.();
 	});
 }
