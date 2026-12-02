@@ -24,7 +24,7 @@ ext_load({
   end,
   keys = {
     { '<D-i>', mode = { 'n', 'i', 't' } },
-    { '<M-i>', mode = { 'n', 'i', 't' } },
+    { '<M-i>', mode = { 'n', 'i', 't', 'x' } },
     { '<C-}>', mode = { 'n', 'i', 't' }, count = true },
     { '<leader>go', mode = { 'n' } },
   },

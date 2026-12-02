@@ -344,10 +344,6 @@ vim.schedule(function()
   set_map('o', 'ae', '<cmd>normal! vgg0oG$<CR>', default_opts)
   set_map('x', 'ae', 'gg0oG$', default_opts)
 
-  set_map('x', '<M-i>', function()
-    require('lu5je0.ext.terminal').run_select_in_terminal()
-  end, { silent = true, remap = true, desc = 'run selection in terminal' })
-  
   local function very_nomagic_word_search_pattern(word)
     return '\\V\\<' .. vim.fn.escape(word, '/\\') .. '\\>'
   end
