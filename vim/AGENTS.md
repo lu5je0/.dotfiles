@@ -21,7 +21,6 @@
 - 普通模式 `zC` 递归收起当前折叠及其子折叠，保留外层和旁支的开合状态，光标停在当前折叠的起始行。Sidebar 用 buffer-local 映射对树节点提供同样的操作。
 - Markdown 依赖由 `ftplugin/markdown.lua` 直接调用 `lazy.load`，避免 lazy 的 `FileType` 重放重复初始化语法。render-markdown 保持 `lazy = true`，Snacks 保留供其他功能使用的 `VeryLazy`。
 - Lua 依赖由 `ftplugin/lua.lua` 直接加载 lazydev 和 colorizer，并显式挂载 colorizer 到当前 buffer，避免错过正在派发的 `FileType`。lazydev 保持 `lazy = true`；colorizer 的配置仍包含 Lua，但 spec 的 `ft` 排除 Lua，其他文件类型保持按需加载。
-- Scrollview 首次加载时，setup 必须先完成上游延迟的命令初始化，才能回放按键。
 - 插件 spec 的 `keys` 不得使用裸 `<leader>`：lazy 代理会占用该键，阻止 which-key 安装触发器；使用实际功能键，如 `<leader>ff`。
 - 改插件版本、来源或锁定策略时检查 `lazy-lock.json`；仅在必要时调整 `disabled_plugins`，它直接改变运行时插件集合。
 - `nixd` 由 Nix 的 `nix/common/packages.nix` 安装，不经 Mason；`core/lsp.lua` 检查 PATH 后启用，配置在 `lsp/nixd.lua`。
@@ -38,8 +37,8 @@
 ## Winbar 与共享状态
 
 - 状态栏仅查询已加载的 navic / DiffBase，未命名 buffer 从 `winbar.state` 读取名称，避免重复 setup；navic 的 `LspAttach` 监听需使用独立 augroup，确保首次懒加载时事件能回放。
-- 修改窗口标签时先读 `lua/lu5je0/ext/winbar/agents.md`；高亮、拖动、截断和关闭 buffer 的约束集中在该文件。
-- 调整 buffer 名称映射或 `core/buffers.lua` 时检查 sidebar、winbar、time-machine 的消费方；修改 offset 时考虑窗口 separator、foldcolumn 和 signcolumn 宽度。
+- 修改窗口标签时先读 `lua/lu5je0/ext/winbar/AGENTS.md`；高亮、拖动、截断和关闭 buffer 的约束集中在该文件。
+- 调整 buffer 名称映射或 `core/buffers.lua` 时检查 sidebar、winbar、time-machine 的消费方。
 
 ## 终端
 

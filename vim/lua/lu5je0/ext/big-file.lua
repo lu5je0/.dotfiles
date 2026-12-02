@@ -32,10 +32,6 @@ function M.setup()
         --   defer = true, -- set to true if `disable` should be called on `BufReadPost` and not `BufReadPre`
         -- },
         disable = function()
-          -- vim.defer_fn(function()
-          --   require('lu5je0.ext.plugins_helper').load_plugin('nvim-cmp')
-          --   vim.cmd [[ CmpAutocompleteDisable ]]
-          -- end, 100)
           vim.b.completion = false
         end
       }

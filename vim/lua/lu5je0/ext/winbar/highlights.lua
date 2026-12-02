@@ -82,7 +82,6 @@ function M.apply()
     BufferLineTabSeparator   = { fg = hex(c.fill_bg), bg = hex(c.tab_bg) },
     BufferLineTabSeparatorSelected = { fg = hex(c.fill_bg), bg = hex(c.sel_bg) },
     BufferLineTabClose       = { fg = hex(c.comment_fg), bg = hex(c.tab_bg) },
-    BufferLineOffsetSeparator = { fg = '#33353f' },
     BufferLineTruncMarker   = { fg = hex(c.comment_fg), bg = hex(c.fill_bg) },
     BufferLinePick           = { fg = hex(c.error_fg),   bg = hex(c.tab_bg), bold = true, italic = true },
     BufferLinePickSelected   = { fg = hex(c.error_fg),   bg = hex(c.sel_bg), bold = true, italic = true },

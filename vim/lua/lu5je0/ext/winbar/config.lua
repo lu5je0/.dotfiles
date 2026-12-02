@@ -16,17 +16,6 @@ M.winbar_overrides = {
   { match = { filetype = 'undotree' }, text = '%=Undotree%=' },
 }
 
-M.offsets = {
-  { filetype = 'dbui',          text = 'DBUI',     highlight = 'Directory',      text_align = 'center' },
-  { filetype = 'dapui_scopes',  text = 'DEBUG',    highlight = 'Directory',      text_align = 'center' },
-  { filetype = 'fern',          text = 'Fern',     highlight = 'NvimTreeNormal', text_align = 'center' },
-  { filetype = 'neo-tree',      text = 'NeoTree',  highlight = 'Normal',         text_align = 'center' },
-  { filetype = 'NvimTree',      text = 'NvimTree', highlight = 'Normal',         text_align = 'center', separator = '█' },
-  { filetype = 'Sidebar',   text = 'Explorer', highlight = 'Normal',         text_align = 'center', separator = '█' },
-  { filetype = 'Outline',       text = 'Symbols',  highlight = 'Normal',         text_align = 'center', separator = '█' },
-  { filetype = 'vista',         text = 'Vista',    highlight = 'Directory',      text_align = 'center' },
-}
-
 function M.setup_keymaps()
   local actions = require('lu5je0.ext.winbar.actions')
   local pick = require('lu5je0.ext.winbar.pick')

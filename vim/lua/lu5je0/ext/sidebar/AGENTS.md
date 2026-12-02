@@ -1,7 +1,7 @@
 # Sidebar 工作指引
 
 ## 适用范围
-- `vim/lua/lu5je0/ext/sidebar/` 下的自定义树形侧边栏插件，替代 nvim-tree。
+- `vim/lua/lu5je0/ext/sidebar/` 下的自定义树形侧边栏插件。
 - 顶部 winbar 默认依次显示 Files、Changes、Symbols；History / Buffers 是临时页签，快捷键打开后显示，关闭 Sidebar 后移除。左右键仅遍历可见页签，每次最多显示三个。
 
 ## 目录结构
@@ -140,7 +140,7 @@ Git 操作由 `ext/git/common/git-ops.lua` 管理日志、撤销和重做，`ind
 
 - `core/filetree.lua` 的 `Plugins` / `SwapFiles` / `TimeMachine` 命令经 `ext-config.lua` 的 sidebar 条目首次加载，在 `setup()` 后注册；通过 `open_tab(files, { no_toggle = true, focus = false })` 展示目标目录并保留调用窗口焦点。
 - `ext-config.lua` 的 sidebar 条目声明懒加载触发键；新增或修改全局快捷键时同步维护其 `keys` 列表。
-- `ext/bufferline.lua`、`ext/statusline/`、`ext/statuscol.lua`：Sidebar filetype 注册。Files 和 History 的筛选浮窗通过窗口变量 `statusline_parent` 沿用 Sidebar 的全局状态栏。
+- `ext/statusline/` 和 `ext/statuscol.lua` 按 Sidebar filetype 配置显示。Files 和 History 的筛选浮窗通过窗口变量 `statusline_parent` 沿用 Sidebar 的全局状态栏。
 
 ## 测试
 

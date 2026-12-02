@@ -154,7 +154,6 @@ function M.opts()
       { '<leader>go', desc = 'lazygit' },
       { '<leader>ga', desc = 'stage buffer', mode = { 'n', 'x' } },
       { '<leader>gb', desc = 'blame' },
-      { '<leader><tab>', desc = 'show scrollview' },
 
       { '<leader>gg', desc = 'preview hunk' },
       { '<leader>gh', desc = 'stage hunk' },
