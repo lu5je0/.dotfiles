@@ -21,6 +21,11 @@ function M.setup_buffer(buf)
       end, opts)
       vim.keymap.set('t', '<C-w>' .. key, leave_terminal .. panel_cmd(('cycle_tab(%d)'):format(step)), opts)
     end
+    for id = 1, 9 do
+      vim.keymap.set({ 'n', 't' }, '<C-w>' .. id, function()
+        panel.select_tab(id)
+      end, opts)
+    end
   elseif not tab and vim.api.nvim_get_current_buf() == buf then
     vim.cmd.startinsert()
   end

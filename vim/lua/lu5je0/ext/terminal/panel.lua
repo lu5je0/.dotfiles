@@ -291,6 +291,14 @@ function M.cycle_tab(step)
   end
 end
 
+function M.select_tab(id)
+  local tab = find_tab(shell, id)
+  if tab and tab ~= shell.active and is_open(shell) then
+    vim.cmd.stopinsert()
+    show(shell, tab, shell.direction, {})
+  end
+end
+
 function M.click(win, id, close)
   if not is_open(shell) or win ~= shell.win then
     return
