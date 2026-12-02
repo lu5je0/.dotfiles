@@ -63,6 +63,7 @@
     # 新驱动不认 ntfs3 的布尔 prealloc 选项；共有的 uid/gid/iocharset 可照常保留。
     # nocase：大小写不敏感，和 Windows 行为对齐，避免造出仅大小写不同的同名文件
     # （NTFS 本身大小写敏感，Windows Win32 API 却按不敏感处理，会产生 Explorer 看不见的“幽灵文件”）。
+    # umask=0022 去掉默认映射权限中的组和其他用户写权限，满足 q-trash 的回收站目录检查。
     "/mnt/d" = {
       device = "/dev/disk/by-uuid/FC64FF6A64FF2654";
       fsType = "ntfs";
@@ -70,6 +71,7 @@
         "nofail"
         "uid=1000"
         "gid=1000"
+        "umask=0022"
         "iocharset=utf8"
         "nocase"
         "x-systemd.device-timeout=5s"
@@ -82,6 +84,7 @@
         "nofail"
         "uid=1000"
         "gid=1000"
+        "umask=0022"
         "iocharset=utf8"
         "nocase"
         "x-systemd.device-timeout=5s"
