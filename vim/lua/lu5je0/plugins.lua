@@ -441,21 +441,6 @@ local plugins = {
     cmd = 'Oil'
   },
 
-  -- c070ee849bfedb2ed778f60419a1eae8c8544be8
-  -- {
-  --   'kevinhwang91/nvim-ufo',
-  --   dependencies = {
-  --     'kevinhwang91/promise-async',
-  --   },
-  --   config = function()
-  --     require('lu5je0.ext.nvim-ufo')
-  --   end,
-  --   lazy = true
-  --   -- event = 'VeryLazy'
-  --   -- cmd = 'FoldTextToggle',
-  --   -- keys = { 'zf', 'zo', 'za', 'zc', 'zM', 'zR' }
-  -- },
-
   -- {
   --   "smjonas/live-command.nvim",
   --   config = function()

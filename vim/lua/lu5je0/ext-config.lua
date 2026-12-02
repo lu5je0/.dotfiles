@@ -363,21 +363,6 @@ ext_load({
   cmd = { 'GitStatusLog' }
 })
 
--- lazy_load({
---   config = function()
---     require('lu5je0.ext.plugins_helper').load_plugin('nvim-ufo')
---   end,
---   keys = {
---     { mode = { 'n' }, 'zc' },
---     { mode = { 'n' }, 'zo' },
---     { mode = { 'n' }, 'zM' },
---     { mode = { 'n' }, 'zR' },
---     { mode = { 'n' }, 'zl' },
---     defer = 60,
---   },
---   event = { 'CursorHold' }
--- })
-
 -- snippets
 -- require('lu5je0.core.snippets').setup()
 
