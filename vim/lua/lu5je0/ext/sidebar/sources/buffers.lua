@@ -23,7 +23,7 @@ local function get_buffer_list()
         modified = vim.bo[buf].modified,
       }
     else
-      local buffer_name_map = require('lu5je0.ext.bufferline').buffer_name_map
+      local buffer_name_map = require('lu5je0.ext.winbar.state').buffer_name_map
       local num = buffer_name_map[buf]
       items[#items + 1] = {
         buf = buf, path = '',

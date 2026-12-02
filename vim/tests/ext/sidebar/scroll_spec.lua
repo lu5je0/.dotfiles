@@ -417,6 +417,29 @@ h.run('closing a fold or leaving Files cancels pending expansion', function()
   h.assert_eq(eval("return row_for('many/dir-512/deep/leaf.txt')"), vim.NIL)
 end)
 
+h.group('Sidebar tab bar')
+h.run('Changes to Buffers keeps the tab labels visible with an unnamed buffer', function()
+  eval([[
+    vim.api.nvim_set_current_win(source_win)
+    vim.cmd.enew()
+    require('lu5je0.ext.winbar')
+  ]])
+  input('\\gs')
+  wait_for("return state.active_tab_idx == require('lu5je0.ext.sidebar.config').tab_idx('git_changes')")
+  input('\\fb')
+  wait_for("return state.active_tab_idx == require('lu5je0.ext.sidebar.config').tab_idx('buffers')")
+  local labels = eval([[
+    vim.cmd.redraw()
+    local row, col = unpack(vim.fn.win_screenpos(state.win))
+    local cells = {}
+    for i = col, col + vim.api.nvim_win_get_width(state.win) - 1 do
+      cells[#cells + 1] = vim.fn.screenstring(row, i)
+    end
+    return table.concat(cells)
+  ]])
+  h.assert_truthy(labels:match('Changes.*Symbols.*Buffers'), vim.inspect(labels))
+end)
+
 vim.fn.jobstop(child)
 vim.fn.delete(fixture, 'rf')
 h.finish()

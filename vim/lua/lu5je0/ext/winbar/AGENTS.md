@@ -49,7 +49,7 @@ ext/winbar/
 
 ## 兼容接口
 
-- `ext/bufferline.lua` 导出 winbar 的 `buffer_name_map`，供 `sidebar/sources/buffers.lua` 显示 Untitled-N 名称；修改结构时检查消费方。
+- 只读名称编号的模块（如 Sidebar 的 Buffers 页）直接访问 `winbar.state.buffer_name_map`，避免在读取 Untitled-N 名称时初始化窗口标签栏。
 - `require('lu5je0.core.buffers').valid_buffers()`：共享 buffer 列表（buflisted + is_valid），被 winbar、sidebar、time-machine 共用。
 
 ## 按键映射
