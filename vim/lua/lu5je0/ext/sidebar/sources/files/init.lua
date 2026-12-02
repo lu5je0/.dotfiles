@@ -606,7 +606,7 @@ function M.keymaps()
       local item = state.files.display_items[vim.api.nvim_win_get_cursor(state.win)[1]]
       if not item or not item.node then return end
       local dir = item.node.type == 'directory' and item.node.abs_path or vim.fs.dirname(item.node.abs_path)
-      require('lu5je0.ext.terminal').send_to_terminal('cd "' .. dir .. '"', { go_back = 0 })
+      require('lu5je0.ext.terminal').send_to_terminal('cd ' .. vim.fn.shellescape(dir), { go_back = 0 })
     end, desc = 'Open terminal' },
   }
 end

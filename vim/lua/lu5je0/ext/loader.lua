@@ -45,9 +45,10 @@ M.ext_load = function(opts)
         local lhs = key[1]
         opts._proxy_keys[#opts._proxy_keys + 1] = { mode = mode, lhs = lhs }
         vim.keymap.set(mode, lhs, function()
+          local count = key.count and vim.v.count or 0
           load_ext(opts, { type = 'key', value = lhs })
           vim.defer_fn(function()
-            require('lu5je0.core.keys').feedkey(lhs)
+            require('lu5je0.core.keys').feedkey(count > 0 and (count .. lhs) or lhs)
           end, opts.keys.defer or 0)
         end)
       end
@@ -55,6 +56,7 @@ M.ext_load = function(opts)
   end
 
   if opts and opts.cmd then
+    local command_options = opts.command_options or { bang = true, range = true, nargs = '*' }
     for _, cmd in ipairs(opts.cmd) do
       M.lazy_load_active_cmd_opts_map[cmd] = opts
 
@@ -66,7 +68,9 @@ M.ext_load = function(opts)
           args = event.fargs,
           count = event.count >= 0 and event.range == 0 and event.count or nil,
         }
-        if event.range == 1 then
+        if command_options.count ~= nil then
+          command.count = event.count > 0 and event.count or nil
+        elseif event.range == 1 then
           command.range = { event.line1 }
         elseif event.range == 2 then
           command.range = { event.line1, event.line2 }
@@ -81,10 +85,7 @@ M.ext_load = function(opts)
           command.args = { event.args }
         end
         vim.cmd(command)
-      end, {
-        bang = true,
-        range = true,
-        nargs = "*",
+      end, vim.tbl_extend('force', command_options, {
         complete = function(_, line)
           -- Load real command definition before completion so command-specific
           -- completions are available even on first Tab.
@@ -99,7 +100,7 @@ M.ext_load = function(opts)
           -- NOTE: return completion from the newly loaded real command.
           return vim.fn.getcompletion(line, "cmdline")
         end,
-      })
+      }))
     end
   end
 

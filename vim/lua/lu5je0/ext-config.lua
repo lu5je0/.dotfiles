@@ -17,6 +17,22 @@ ext_load({
   end,
 })
 
+ext_load({
+  name = 'terminal',
+  config = function()
+    require('lu5je0.ext.terminal').setup()
+  end,
+  keys = {
+    { '<D-i>', mode = { 'n', 'i', 't' } },
+    { '<M-i>', mode = { 'n', 'i', 't' } },
+    { '<C-}>', mode = { 'n', 'i', 't' }, count = true },
+    { '<leader>go', mode = { 'n' } },
+  },
+  cmd = { 'ToggleTerm', 'TermExec' },
+  command_options = { count = 0, nargs = '?' },
+  event = { 'TermOpen' },
+})
+
 -- clipboard
 ext_load({
   name = 'clipboard',

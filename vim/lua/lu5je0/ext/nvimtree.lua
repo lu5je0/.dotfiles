@@ -133,7 +133,7 @@ end
 
 local function terminal_cd()
   local path = vim.fn.fnamemodify(get_node_at_cursor().absolute_path, ':p:h')
-  require('lu5je0.ext.terminal').send_to_terminal(('cd "%s"'):format(path))
+  require('lu5je0.ext.terminal').send_to_terminal('cd ' .. vim.fn.shellescape(path))
 end
 
 local function delete_node()

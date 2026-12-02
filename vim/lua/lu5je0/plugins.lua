@@ -249,14 +249,6 @@ local plugins = {
   --   keys = { { mode = 'x', 'gc' }, { mode = 'n', 'gc' }, { mode = 'n', 'gcc' } }
   -- },
   {
-    'akinsho/toggleterm.nvim',
-    branch = 'main',
-    config = function()
-      require('lu5je0.ext.terminal').setup()
-    end,
-    keys = { { mode = { 'i', 'n' }, '<m-i>' }, { mode = { 'i', 'n' }, '<d-i>' }, { mode = { 'n' }, '<leader>go' } }
-  },
-  {
     'dstein64/vim-startuptime',
     init = function()
       vim.g.startuptime_tries = 20

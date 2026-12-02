@@ -41,6 +41,12 @@
 - 修改窗口标签时先读 `lua/lu5je0/ext/winbar/agents.md`；高亮、拖动、截断和关闭 buffer 的约束集中在该文件。
 - 调整 buffer 名称映射或 `core/buffers.lua` 时检查 sidebar、winbar、time-machine 的消费方；修改 offset 时考虑窗口 separator、foldcolumn 和 signcolumn 宽度。
 
+## 终端
+
+- `ext/terminal.lua` 经本地扩展加载器装配，由原生终端 buffer 承载各 shell 会话。`<D-i>` 隐藏或恢复面板。在终端面板内，`<C-w>c` 新开标签，`<C-w>n` / `<C-w>p` 循环切到下一页 / 上一页。浮窗与分屏的标签栏都支持鼠标操作。
+- 标签切换共用一个终端窗口。只有多个标签时才显示终端 winbar，复用编辑器 winbar 的配色。通用 winbar 刷新跳过当前由终端管理的窗口。Lazygit 使用独立浮窗。
+- `send_to_terminal()` 将选区、运行命令和文件树操作发到当前 shell 标签。`go_back = 1` 在分屏中保留调用窗口焦点。保留 `:ToggleTerm` 与 `:TermExec cmd=…` 入口。
+
 ## 平台与 TUI Bridge
 
 - 剪贴板入口为 `misc/clipboard/init.lua`：SSH 使用 OSC52，macOS 使用 FFI，WSL / Linux 桌面使用 native tui-bridge。
