@@ -261,7 +261,13 @@ hs.hotkey.bind({ "ctrl", "option" }, "I", size_focused_window('center_i'))
 hs.hotkey.bind({ "ctrl", "option" }, "K", size_focused_window('maximize'))
 
 local minimized_others = {}
+local restore_raise_timer
 hs.hotkey.bind({ "ctrl", "option" }, "M", function()
+  if restore_raise_timer then
+    restore_raise_timer:stop()
+    restore_raise_timer = nil
+  end
+
   local focused = hs.window.focusedWindow()
   local screen = focused and focused:screen()
   local focused_id = focused and focused:id()
@@ -275,8 +281,9 @@ hs.hotkey.bind({ "ctrl", "option" }, "M", function()
   local snapshot = minimized_others[key]
   local visible = {}
   for _, win in ipairs(focused:otherWindowsSameScreen()) do
-    if win:isStandard() then
-      visible[#visible + 1] = win
+    local id = win:id()
+    if id and id ~= focused_id and win:isStandard() and not win:isFullScreen() and not win:isMinimized() then
+      visible[#visible + 1] = { id = id, window = win }
     end
   end
 
@@ -285,55 +292,71 @@ hs.hotkey.bind({ "ctrl", "option" }, "M", function()
       return
     end
     minimized_others[key] = nil
+    local restoring, restore_count = {}, 0
     for id, entry in pairs(snapshot.windows) do
       if entry.watcher then
         entry.watcher:stop()
       end
       local win = entry.window
-      local output = win:screen()
-      if win:isMinimized() and not win:isFullScreen() and output and output:id() == screen_id then
-        if not space then
-          win:unminimize()
-        else
-          for _, window_space in ipairs(hs.spaces.windowSpaces(id) or {}) do
-            if window_space == space then
-              win:unminimize()
-              break
-            end
-          end
-        end
+      if win:isMinimized() then
+        restoring[id] = true
+        restore_count = restore_count + 1
+        win:unminimize()
       end
     end
+    if restore_count == 0 then
+      return
+    end
+
+    -- AX 已取消最小化时，WindowServer 可能还没有把窗口重新放回屏幕。
+    local deadline = hs.timer.secondsSinceEpoch() + 1
+    restore_raise_timer = hs.timer.doEvery(0.05, function()
+      local visible_count, anchor_visible = 0, false
+      for _, window in ipairs(hs.window.list(false)) do
+        local id = window.kCGWindowNumber
+        if restoring[id] then
+          visible_count = visible_count + 1
+        elseif id == focused_id then
+          anchor_visible = true
+        end
+      end
+      if visible_count < restore_count and hs.timer.secondsSinceEpoch() < deadline then
+        return
+      end
+
+      restore_raise_timer:stop()
+      restore_raise_timer = nil
+      local current = hs.window.focusedWindow()
+      local current_id = current and current:id()
+      if anchor_visible and (current_id == focused_id or restoring[current_id])
+        and hs.spaces.activeSpaceOnScreen(screen) == space then
+        focused:focus():raise()
+      end
+    end)
     return
   end
 
   local pending = snapshot or { windows = {} }
-  for _, win in ipairs(visible) do
-    local id = win:id()
-    if id and not win:isFullScreen() then
-      win:minimize()
-      if win:isMinimized() then
-        pending.focus = focused_id
-        if not pending.windows[id] then
-          local watcher = win:newWatcher(function()
-            local entry = pending.windows[id]
-            if entry and entry.watcher then
-              entry.watcher:stop()
-            end
-            pending.windows[id] = nil
-            if not next(pending.windows) and minimized_others[key] == pending then
-              minimized_others[key] = nil
-            end
-          end)
-          pending.windows[id] = { window = win, watcher = watcher }
-          if watcher then
-            local events = hs.uielement.watcher
-            watcher:start({ events.windowUnminimized, events.elementDestroyed })
-          end
-          minimized_others[key] = pending
+  pending.focus = focused_id
+  minimized_others[key] = pending
+  -- 最小化状态可能延迟更新，窗口的屏幕和 Space 以最小化前为准。
+  for _, candidate in ipairs(visible) do
+    local id, win = candidate.id, candidate.window
+    if not pending.windows[id] then
+      local watcher = win:newWatcher(function(_, _, current_watcher)
+        current_watcher:stop()
+        pending.windows[id] = nil
+        if not next(pending.windows) and minimized_others[key] == pending then
+          minimized_others[key] = nil
         end
+      end)
+      pending.windows[id] = { window = win, watcher = watcher }
+      if watcher then
+        local events = hs.uielement.watcher
+        watcher:start({ events.windowUnminimized, events.elementDestroyed })
       end
     end
+    win:minimize()
   end
 end)
 hs.hotkey.bind({ "ctrl", "option" }, "O", function()
