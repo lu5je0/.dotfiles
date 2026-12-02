@@ -334,7 +334,7 @@ registerShortcut("TileWindow: Minimize", "TileWindow: Minimize", "Alt+M", functi
     client.minimized = true;
 });
 
-registerShortcut("TileWindow: Minimize Other Windows", "TileWindow: Minimize Other Windows", "Meta+Alt+M", function() {
+registerShortcut("TileWindow: Minimize Other Windows on Current Desktop", "TileWindow: Minimize Other Windows", "Ctrl+Meta+M", function() {
     const client = workspace.activeWindow;
     if (!client || !client.normalWindow) return;
 

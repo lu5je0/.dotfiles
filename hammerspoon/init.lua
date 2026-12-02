@@ -260,10 +260,6 @@ hs.hotkey.bind({ "ctrl", "option" }, "L", size_focused_window('halfright'))
 hs.hotkey.bind({ "ctrl", "option" }, "I", size_focused_window('center_i'))
 hs.hotkey.bind({ "ctrl", "option" }, "K", size_focused_window('maximize'))
 hs.hotkey.bind({ "ctrl", "option" }, "M", function()
-  local win = hs.window.focusedWindow()
-  win:minimize()
-end)
-hs.hotkey.bind({ "option", "cmd" }, "M", function()
   local focused = hs.window.focusedWindow()
   if not focused or not focused:isStandard() then
     return

@@ -31,7 +31,7 @@ SetWinDelay -1
 }
 
 ; 最小化当前桌面的其他窗口
-$#!m::
+$#^m::
 {
     activeWindow := WinExist("A")
     if (!activeWindow || activeWindow = DllCall("GetShellWindow", "Ptr"))
