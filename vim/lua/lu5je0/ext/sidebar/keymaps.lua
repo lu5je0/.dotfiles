@@ -18,7 +18,16 @@ end
 
 local function source_keymaps(source)
   local maps = folds.keymaps(source.folds)
-  return source.keymaps and vim.list_extend(maps, source.keymaps()) or maps
+  if source.keymaps then vim.list_extend(maps, source.keymaps()) end
+  if source.preview_kind then
+    local preview = require('lu5je0.ext.sidebar.actions.preview')
+    vim.list_extend(maps, {
+      { '<space>', preview.toggle, desc = 'Preview' },
+      { '<leader><space>', preview.toggle_follow, desc = 'Follow preview' },
+      { '<space><space>', preview.enter, desc = 'Enter preview' },
+    })
+  end
+  return maps
 end
 
 function M.apply_shared()

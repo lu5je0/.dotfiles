@@ -572,9 +572,9 @@ function M.toggle_graph()
   M.render()
 end
 
-function M.preview_item()
-  local item = current_item()
-  if item and item.type == 'commit' then
+function M.preview_item(item, ctx)
+  if not item or not item.node then return end
+  if item.type == 'commit' then
     local commit = item.node.commit
     local lines = { 'commit ' .. commit.hash, 'Author: ' .. commit.author, 'Date:   ' .. commit.date }
     if commit.parents and commit.parents ~= '' then
@@ -598,7 +598,7 @@ function M.preview_item()
     end
     return { preview_kind = 'text', title = 'Commit ' .. commit.short_hash, lines = lines }
   end
-  if not item or item.type ~= 'file' then
+  if item.type ~= 'file' then
     return
   end
   local node, commit = item.node, item.node.commit
@@ -611,7 +611,7 @@ function M.preview_item()
     left_title = parent and (' ' .. parent:sub(1, 7) .. ' ') or ' (none) ',
     right_title = ' ' .. commit.short_hash .. ' ',
   }
-  return { node = node, diff_targets = targets, repo_root = state.history.repo_root }
+  return { node = node, diff_targets = targets, repo_root = ctx.state.history.repo_root }
 end
 
 local function mark(visual)
@@ -697,8 +697,6 @@ function M.keymaps()
     { 'h', M.close_node, desc = 'Close node' },
     { 'yn', function() copy_path_field('name') end, desc = 'Copy name' },
     { 'yp', function() copy_path_field('abs_path') end, desc = 'Copy absolute path' },
-    { '<space>', preview.toggle, desc = 'Preview' },
-    { '<space><space>', preview.enter, desc = 'Enter preview' },
     { 'gG', M.toggle_graph, desc = 'Toggle Tig commit graph' },
     {
       'd',

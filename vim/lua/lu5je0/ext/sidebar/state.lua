@@ -155,12 +155,13 @@ local function new_tab_state(tabpage)
     preview = {
       generation = 0,
       active = false,
-      enter_pending = false,
+      line = nil,
+      follow = false,
       text_win = nil,
       text_buf = nil,
       text_autocmd = nil,
       autocmd = nil,
-      bufleave_autocmd = nil,
+      leave_autocmd = nil,
       type = nil,
     },
 
@@ -175,6 +176,7 @@ local function new_tab_state(tabpage)
       win_single = nil,
       buf_single = nil,
       refresh = nil,
+      on_close = nil,
     },
   }
 end

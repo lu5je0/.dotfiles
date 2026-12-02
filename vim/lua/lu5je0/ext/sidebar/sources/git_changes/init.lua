@@ -580,6 +580,12 @@ M.folds = {
   collapse_all = M.collapse_all,
 }
 
+function M.preview_item(item)
+  if not item or item.type ~= 'file' then return end
+  local diff_preview = require('lu5je0.ext.sidebar.actions.diff_preview')
+  return { node = item.node, diff_targets = diff_preview.resolve_diff_targets(item), repo_root = item.repo_root }
+end
+
 -- ── keymaps ─────────────────────────────────────────────
 
 function M.keymaps()
@@ -619,8 +625,6 @@ function M.keymaps()
       vim.cmd('normal! zz')
     end, desc = 'Locate in files' },
     { 'r', function() M.refresh() end, desc = 'Refresh' },
-    { '<space>', preview.toggle, desc = 'Preview' },
-    { '<space><space>', preview.enter, desc = 'Enter preview' },
     { 'd', function()
       local diff_preview = require('lu5je0.ext.sidebar.actions.diff_preview')
       local next_mode = diff_preview.toggle_mode()

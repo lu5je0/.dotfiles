@@ -70,11 +70,12 @@ Git 操作由 `ext/git/common/git-ops.lua` 管理日志、撤销和重做，`ind
 - buffer/窗口写入只走 `view.lua`（`flush` / `open_node` / `close_node` / `restore_cursor`）；`render.lua` 仍 re-export 兼容旧调用。
 - 展开接口的 `open.keep_cursor(item)` 控制是否保留光标；History commit、Changes 分组与 stash 节点展开后留在当前行，已展开时再次按 `l` 也保持不动；普通目录沿用进入子节点的行为。
 - 每个 source 通过 `source_base.lua` 的 spec 表声明 `build / render_opts / decorate / post_flush / open / close`，共用渲染和折叠骨架。`zC` 从当前行代表的目录链首节点开始递归收起，可通过 `close.subtree` 钩子处理异步任务和持久折叠状态。
-- History 只展示已提交历史，未提交改动由 Changes 展示。History 与其他 source 一样走 `source_base` → `render_tree` → `view.flush`；`sources/history/model.lua` 只负责异步加载和取消，History 专属解析和提交图算法集中在 `sources/history/`，与 source 的窗口操作分离。`git_style.lua` 共用 Changes/History 的树样式；预览 source 可声明 `preview_kind` 与 `preview_item()`，由共享 preview / diff_preview 管理浮窗；条目可通过 `preview_kind = "text"`、`lines`、`title` 提供文本预览，`text_preview` 管理 per-tab 浮窗及资源释放。
+- History 只展示已提交历史，未提交改动由 Changes 展示。History 与其他 source 一样走 `source_base` → `render_tree` → `view.flush`；`sources/history/model.lua` 只负责异步加载和取消，History 专属解析和提交图算法集中在 `sources/history/`，与 source 的窗口操作分离。`git_style.lua` 共用 Changes/History 的树样式。
+- 支持预览的 source 声明 `preview_kind`。共享控制器读取当前行并调用可选的 `preview_item(item, ctx)`，其中 `item` 是该行的显示条目或 `nil`，`ctx` 是 `lifecycle.capture()` 返回的上下文。Files 和 Buffers 沿用默认文件预览，Changes 和 History 返回带 `diff_targets` 的条目，History 提交行可返回 `preview_kind = "text"`、`lines`、`title`。返回 `nil` 表示当前行没有预览内容。
 - 新增 source：在 `sources/` 下新增模块，导出 `render()` 与 `keymaps()`，在 `config.tabs` 表注册。可选接口为 `enter(ctx, opts)`、`leave(ctx)`、`locate(ctx, target)`、`dispose(ctx)`；未声明 `enter` 时回退到 `render()`。定位前需要校验或转换目标时提供 `prepare_locate(target)`，返回 false 中止；`init.locate_in_tab` 只分派接口，不包含具体 source 分支。
 - `enter(ctx, opts)` 负责让当前页就绪，同页 `focus()` 与 `open_tab(..., { no_toggle = true })` 也会调用；同一次访问复用 ctx，直到 `leave` 才失效。hook 必须支持重复调用，可刷新数据，但应取消或复用已有任务，避免重复持有资源；`enter` 与 `leave` 的调用次数不必一一对应。
 - 快捷键区分共享（`keymaps.apply_shared`）和 per-tab（source `keymaps()`）。树页签通过 `source.folds` 提供 `open` / `close` / `open_recursive` / `close_subtree` / `expand_all` / `collapse_all`，可选 `cancel` 供 `Esc` 调用。`folds.lua` 统一为这些操作生成按键和帮助，`source_base` 与 `view` 负责通用的折叠操作，来源负责加载、存储折叠状态及确定渲染范围。`zo` 只打开折叠，文件和符号跳转走 `l` 等导航键。
-- source 快捷键只绑定当前页，切页时先移除全部 source 映射，再绑定当前页；不能把非当前页按键保留成空操作，避免 Files 的 `dd` / `cd` 使 Git Changes 的 `d` / `c` 等待后续输入。同页存在短键和长键前缀时，先注册长键、后注册短键，使短键的 `nowait` 优先匹配；覆盖已有映射不会改变查找顺序，必须先移除再注册，单空格预览不能等待双空格超时。
+- source 快捷键只绑定当前页，切页时先移除全部 source 映射，再绑定当前页；不能把非当前页按键保留成空操作，避免 Files 的 `dd` / `cd` 使 Git Changes 的 `d` / `c` 等待后续输入。同页存在短键和长键前缀时，先注册长键、后注册短键，使短键的 `nowait` 优先匹配；覆盖已有映射不会改变查找顺序，必须先移除再注册，单空格预览不能等待双空格映射超时。
 - git 工具统一用 `actions/git_ops.lua` → `ext/git/common/git-ops.lua`。
 - 页面异步入口通过 `lifecycle.capture()` 或 hook 参数取得 `ctx`（state、tabpage、idx、generation）；回调读写 `ctx.state`，更新页面前检查 `lifecycle.is_current(ctx)`。离开页面、切 Neovim tab、关闭与切目录会使旧 context 失效，离开后再回到同页也不能接收旧结果。后台 Git 状态刷新保留独立的 tabpage 和 generation 检查，不依赖当前页面。
 - 跨 tab 的资源（fs_event、timer、preview 等）放进 per-tab state，不要写成模块级 singleton；页面持有的资源由自己的 `leave` / `dispose` 释放。Symbols 请求取消函数、请求 generation 与光标跟随 timer 均属于 `state.symbols`，保持 30ms 防抖。
@@ -97,10 +98,11 @@ Git 操作由 `ext/git/common/git-ops.lua` 管理日志、撤销和重做，`ind
 - Changes 的 `zR` 展开当前分组。Stashes 按需加载，异步结果按当前子折叠设置显示。History 的 `zO` 展开当前提交、parent 或目录，`zR` 展开光标所在提交的全部折叠，`zM` 收起全部提交。对单个提交操作时，只重绘该提交的行。
 - Changes 离开时取消 stash 加载；没有缓存条目的列表与未加载完的 stash 文件节点恢复折叠，返回后可按 `l` 重试，已加载内容与展开状态保留。Symbols 进入时先同步渲染缓存或空状态，再发起请求，等待 LSP 时不能保留上一页内容。
 
+- Files、Changes、History 和 Buffers 共用预览控制器。`Space` 打开当前行的临时预览，换行时关闭。`<leader><space>` 切换跟随预览，光标进入另一条可预览的行时更新内容。切到编辑窗口、切页或关闭 Sidebar 时结束预览。按两次 `Space` 可进入预览浮窗，按 `q` 关闭并返回 Sidebar。
 - Git diff 的布局与 changes-only 独立保存：`d` 保留上下文偏好；`c` 在 single 模式切换完整上下文 / 改动附近 3 行，在 dual 模式展开 / 折叠未变化区域。Space 预览期间，在列表或预览窗口按 `d` / `c` 均立即使用已加载内容刷新，不重读文件；切换布局保留当前焦点所在区域。
 - Diff 浮窗立即打开，读取完成后在原窗口填入内容。加载过程中可关闭、进入浮窗或切换布局；关闭后旧回调不得重开窗口。Sidebar 使用普通窗口折叠设置，避免预览创建时继承编辑器的 Tree-sitter 折叠，双栏加载完成后启用原生 diff 折叠。
 
-- 普通模式 `<leader>gl` 打开 History；merge 展开后按全部 parent 分组，Parent 标题使用独立暖黄色 `SidebarHistoryParent`，文件 diff 比较所属 parent 与 merge 结果，组内目录折叠状态独立；首次展开异步加载并缓存，切页/关闭取消，返回恢复未完成任务，无变化显示 `No changes`；`h/l`、`zo/zc` 折叠/展开，目录默认展开，连续目录链合并显示，打开目录时自动展开仅有一个子目录的连续链，在出现分支、文件或空目录时停止；收起时整条合并显示的目录链一起关闭，分支以下手动折叠的子节点保持折叠；文件行 Enter 打开工作区文件；Space 在提交行预览元数据及变更文件列表，在文件行预览历史 diff，再按进入浮窗，`d` / `c` 与 Changes 共用偏好及已加载内容，光标移走关闭预览。`m` 勾选 commit（支持 Visual），`U` 清空、Enter 查看勾选的净变化；`K` 查看提交详情，`gG` 切换 Tig v2 提交关系图（按 tabpage 保存开关，复用已加载提交的图形缓存），`r` 刷新，`ga` 加载全部，`Z` 调整宽度；普通提交标题使用正常文字对比度，短 hash 为青色、日期为暖色；merge 提交的标题、hash 和日期统一使用灰色 `SidebarHistoryMerge` 弱化，展开箭头保持蓝色，日期靠右，名称按可用宽度用省略号截断并为状态保留空间，完整信息通过 `K` 查看。
+- 普通模式 `<leader>gl` 打开 History；merge 展开后按全部 parent 分组，Parent 标题使用独立暖黄色 `SidebarHistoryParent`，文件 diff 比较所属 parent 与 merge 结果，组内目录折叠状态独立；首次展开异步加载并缓存，切页/关闭取消，返回恢复未完成任务，无变化显示 `No changes`；`h/l`、`zo/zc` 折叠/展开，目录默认展开，连续目录链合并显示，打开目录时自动展开仅有一个子目录的连续链，在出现分支、文件或空目录时停止；收起时整条合并显示的目录链一起关闭，分支以下手动折叠的子节点保持折叠；文件行 Enter 打开工作区文件；Space 在提交行预览元数据及变更文件列表，在文件行预览历史 diff，`d` / `c` 与 Changes 共用偏好及已加载内容。`m` 勾选 commit（支持 Visual），`U` 清空、Enter 查看勾选的净变化；`K` 查看提交详情，`gG` 切换 Tig v2 提交关系图（按 tabpage 保存开关，复用已加载提交的图形缓存），`r` 刷新，`ga` 加载全部，`Z` 调整宽度；普通提交标题使用正常文字对比度，短 hash 为青色、日期为暖色；merge 提交的标题、hash 和日期统一使用灰色 `SidebarHistoryMerge` 弱化，展开箭头保持蓝色，日期靠右，名称按可用宽度用省略号截断并为状态保留空间，完整信息通过 `K` 查看。
 
 ## 高亮约定
 

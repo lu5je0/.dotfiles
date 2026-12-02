@@ -444,6 +444,8 @@ run('History merge groups preview each parent and include manual merge edits', f
   c.q([[
     local first,second=...
     local s=require('lu5je0.ext.sidebar.state')
+    local ctx=require('lu5je0.ext.sidebar.lifecycle').capture()
+    local history=require('lu5je0.ext.sidebar.sources.history')
     local groups=s.history.commits[1].parent_diffs
     assert(groups[1].hash:find(first,1,true)==1, vim.inspect({groups,first,second}))
     assert(groups[2].hash:find(second,1,true)==1)
@@ -455,8 +457,7 @@ run('History merge groups preview each parent and include manual merge edits', f
     end
     function check_merge_target(index,path,old_path,kind)
       local row=merge_file_row(index,path)
-      vim.api.nvim_win_set_cursor(s.win,{row,0})
-      local targets=require('lu5je0.ext.sidebar.sources.history').preview_item().diff_targets
+      local targets=history.preview_item(s.history.display_items[row],ctx).diff_targets
       assert(targets.left.kind==(kind=='A' and 'empty' or 'git_show'))
       assert(targets.right.kind==(kind=='D' and 'empty' or 'git_show'))
       if kind~='A' then assert(targets.left.spec==groups[index].hash..':'..(old_path or path)) end
@@ -468,7 +469,8 @@ run('History merge groups preview each parent and include manual merge edits', f
     check_merge_target(1,'merge-side.txt',nil,'A')
     check_merge_target(2,'merge-main.txt',nil,'A')
     check_merge_target(1,'merge-shared.txt')
-    check_merge_target(2,'merge-shared.txt')
+    local row=check_merge_target(2,'merge-shared.txt')
+    vim.api.nvim_win_set_cursor(s.win,{row,0})
   ]], { first_parent, side })
   c.feed('<Space>')
   c.wait([[
@@ -1238,6 +1240,70 @@ run('History opens and closes a whole single-directory chain and stops at branch
   c.stop()
 end)
 
+run('Space previews close on row changes, Leader-Space follows, and both close on window changes', function()
+  write('preview.txt', { 'preview contents' })
+  write('preview-other.txt', { 'different contents' })
+  local c = child('project', 'single', true)
+  for _, source in ipairs { 'files', 'git_changes' } do
+    c.q([[
+      local name = ...
+      local s = require('lu5je0.ext.sidebar.state')
+      require('lu5je0.ext.sidebar').open_tab(require('lu5je0.ext.sidebar.config').tab_idx(name), { no_toggle = true })
+      function preview_win()
+        if name == 'git_changes' then return s.diff_preview.win_single end
+        local popup = require('lu5je0.core.ui').current_popup
+        return popup and popup.winid
+      end
+      _G.edit_win = require('lu5je0.ext.sidebar.window').get_target_win()
+    ]], { source })
+    c.wait([[return table.concat(vim.api.nvim_buf_get_lines(log_buf, 0, -1, false), '\n'):find('preview.txt', 1, true) ~= nil]])
+    c.go('preview.txt')
+    c.feed('<Space>$')
+    c.q([[
+      local s = require('lu5je0.ext.sidebar.state')
+      assert(s.preview.active and vim.api.nvim_win_is_valid(preview_win()))
+      _G.original_preview = preview_win()
+    ]])
+    c.feed('gg')
+    c.q([[assert(not vim.api.nvim_win_is_valid(original_preview))]])
+    c.go('preview.txt')
+    c.feed('<Space>')
+    c.q([[original_preview = preview_win(); vim.api.nvim_set_current_win(edit_win)]])
+    c.wait([[return not vim.api.nvim_win_is_valid(original_preview)]])
+    c.q([[vim.api.nvim_set_current_win(log_win)]])
+    c.feed('<Space><Space>')
+    c.q([[
+      original_preview = preview_win()
+      assert(vim.api.nvim_get_current_win() == original_preview, 'double Space must enter the preview')
+      assert(not require('lu5je0.ext.sidebar.state').preview.follow)
+    ]])
+    c.feed('q')
+    c.q([[
+      assert(not vim.api.nvim_win_is_valid(original_preview))
+      assert(vim.api.nvim_get_current_win() == log_win, 'q must return to Sidebar')
+    ]])
+    c.feed(source == 'files' and '<Space>,<Space>' or ',<Space>')
+    c.q([[
+      original_preview = preview_win()
+      assert(require('lu5je0.ext.sidebar.state').preview.follow)
+    ]])
+    c.go('preview-other.txt')
+    c.wait([[
+      local win = preview_win()
+      return win == original_preview
+        and table.concat(vim.api.nvim_buf_get_lines(vim.api.nvim_win_get_buf(win), 0, -1, false), '\n')
+          :find('different contents', 1, true) ~= nil
+    ]])
+    c.q([[
+      vim.api.nvim_set_current_win(edit_win)
+    ]])
+    c.wait([[return not vim.api.nvim_win_is_valid(original_preview)]])
+  end
+  c.stop()
+  vim.fn.delete(repo .. '/preview.txt')
+  vim.fn.delete(repo .. '/preview-other.txt')
+end)
+
 run('History commit Space previews details and follows Sidebar lifecycle', function()
   local c = child('project')
   c.go('picked-rename')
@@ -1254,10 +1320,18 @@ run('History commit Space previews details and follows Sidebar lifecycle', funct
     assert(vim.tbl_count(s.history.selected_commits)==0)
     assert(not s.history.display_items[vim.api.nvim_win_get_cursor(s.win)[1]].node.commit.expanded)
   ]=])
+  c.q([[original_preview = require('lu5je0.ext.sidebar.state').preview.text_win]])
+  c.feed(',<Space>j')
+  c.q([[
+    local p = require('lu5je0.ext.sidebar.state').preview
+    assert(p.text_win == original_preview)
+    assert(table.concat(vim.api.nvim_buf_get_lines(p.text_buf, 0, -1, false), '\n'):find('picked-change', 1, true))
+  ]])
   c.feed('<Space>')
   c.q([[local s=require('lu5je0.ext.sidebar.state'); assert(vim.api.nvim_get_current_win()==s.preview.text_win)]])
   c.feed('q')
   c.q([[local s=require('lu5je0.ext.sidebar.state'); assert(s.preview.text_win==nil and s.preview.text_buf==nil); assert(vim.api.nvim_get_current_win()==s.win)]])
+  c.go('picked-rename')
   c.feed('<Space>j')
   c.q([[assert(require('lu5je0.ext.sidebar.state').preview.text_win==nil, 'moving off commit must close details')]])
   c.feed('<Space><Space>')

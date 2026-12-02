@@ -6,269 +6,228 @@ local diff_preview = require('lu5je0.ext.sidebar.actions.diff_preview')
 local text_preview = require('lu5je0.ext.sidebar.actions.text_preview')
 
 local M = {}
-local enter_preview_window
 
--- Preview state lives in per-tab state.preview so two tabpages don't
--- share the active flag, autocmd handles, or preview type.
-local function pv()
-  return state.preview
+local function get_preview_item(ctx, source, line)
+  local item = ctx.state[config.tabs[ctx.idx].id].display_items[line]
+  if source.preview_item then
+    return source.preview_item(item, ctx)
+  end
+  if item and item.node and item.node.type ~= 'directory' then
+    return item
+  end
 end
 
-local function get_current_item()
-  local line = vim.api.nvim_win_get_cursor(state.win)[1]
-  local source = require('lu5je0.ext.sidebar.tabs').get_active_source()
-  if source and source.preview_item then return source.preview_item() end
-  local tab = config.tabs[state.active_tab_idx]
-  local source_state = tab and state[tab.id]
-  local items = source_state and source_state.display_items
-  local item = items and items[line]
-  if not item or not item.node then
-    return nil
-  end
-  if item.node.type == 'directory' then
-    return nil
-  end
-  return item
-end
-
-local function clear_autocmds(p)
-  p = p or pv()
+local function unwatch_position(p)
   if p.autocmd then
     pcall(vim.api.nvim_del_autocmd, p.autocmd)
     p.autocmd = nil
   end
-  if p.bufleave_autocmd then
-    pcall(vim.api.nvim_del_autocmd, p.bufleave_autocmd)
-    p.bufleave_autocmd = nil
+  if p.leave_autocmd then
+    pcall(vim.api.nvim_del_autocmd, p.leave_autocmd)
+    p.leave_autocmd = nil
   end
 end
 
-local function stop_preview(ts)
-  ts = ts or state.tab()
-  local p = ts.preview
+local function clear_preview(p)
   p.generation = p.generation + 1
   p.active = false
-  p.enter_pending = false
-  clear_autocmds(p)
+  p.line = nil
+  p.follow = false
+  p.type = nil
+  unwatch_position(p)
+end
+
+function M.stop_for(ts)
+  local p = ts.preview
+  local kind = p.type
+  clear_preview(p)
   diff_preview.close(ts)
   text_preview.close(ts)
-  if ts == state.tab() then ui.close_current_popup() end
-  p.type = nil
+  if kind == 'file' and ts == state.tab() then
+    ui.close_current_popup()
+  end
 end
 
-local function show_text(item, ctx)
-  local p = ctx.state.preview
-  p.type = 'text'
-  text_preview.show(item, function()
-    p.active, p.type = false, nil
-    clear_autocmds(p)
-  end, ctx.state)
+function M.stop()
+  M.stop_for(state.tab())
 end
 
-local function update_preview()
-  local ctx = lifecycle.capture()
-  local p = ctx.state.preview
-  if not p.active then
-    return
+local function show_preview(ctx, item, kind)
+  local ts = ctx.state
+  local p = ts.preview
+  local previous = p.type
+  local generation = p.generation
+  local function on_close()
+    if p.generation == generation then
+      clear_preview(p)
+    end
   end
-  local item = get_current_item()
-  if not item then
-    return
+
+  if previous == 'text' and kind ~= 'text' then
+    text_preview.close(ts)
   end
-  if item.preview_kind == 'text' then
-    show_text(item, ctx)
-  elseif require('lu5je0.ext.sidebar.tabs').get_active_source().preview_kind == 'diff' then
+  if previous == 'diff' and kind ~= 'diff' then
+    diff_preview.close(ts)
+  end
+  if previous == 'file' and kind == 'text' then
+    ui.close_current_popup()
+  end
+
+  p.type = kind
+  if kind == 'text' then
+    text_preview.show(item, on_close, ts)
+  elseif kind == 'diff' then
     diff_preview.show(item, function(new_type)
-      p.type = new_type
-      if new_type == 'diff' and p.enter_pending then
-        vim.schedule(function()
-          if lifecycle.is_current(ctx) and p.active and p.enter_pending then enter_preview_window(ctx.state) end
-        end)
+      if p.generation ~= generation then
+        return
       end
-      if new_type == nil then
-        p.active = false
-        clear_autocmds(p)
+      if new_type then
+        p.type = new_type
+      else
+        on_close()
       end
     end)
   else
-    ui.preview(item.node.abs_path)
+    ui.preview(item.node.abs_path, on_close)
   end
 end
 
-local function setup_autocmds()
-  local ctx = lifecycle.capture()
+local function preview_target(ctx, line)
+  local source = lifecycle.source(ctx.idx)
+  local item = get_preview_item(ctx, source, line)
+  if not item then
+    return
+  end
+  local kind = item.preview_kind or source.preview_kind
+  if kind == 'file' and vim.fn.filereadable(item.node.abs_path or '') ~= 1 then
+    return
+  end
+  return item, kind
+end
+
+local function preview_window(ts)
+  local p, d = ts.preview, ts.diff_preview
+  if p.type == 'file' then
+    return ui.current_popup and ui.current_popup.winid
+  end
+  return p.text_win or d.win_single or d.win_left or d.win_right
+end
+
+local function is_preview_window(ts, win)
+  local d = ts.diff_preview
+  return win == preview_window(ts) or win == d.win_left or win == d.win_right
+end
+
+local function watch_position(ctx)
   local ts = ctx.state
   local p = ts.preview
   local generation = p.generation
   p.autocmd = vim.api.nvim_create_autocmd('CursorMoved', {
-    buffer = state.buf,
+    group = 'sidebar',
+    buffer = ts.buf,
     callback = function()
-      if require('lu5je0.ext.sidebar.tabs').get_active_source().preview_kind == 'diff' then
-        stop_preview()
-      else
-        update_preview()
+      if vim.api.nvim_get_current_win() ~= ts.win then
+        return
+      end
+      local line = vim.api.nvim_win_get_cursor(ts.win)[1]
+      if line == p.line then
+        return
+      end
+      if not p.follow then
+        M.stop_for(ts)
+        return
+      end
+      p.line = line
+      local item, kind = preview_target(ctx, line)
+      if item then
+        show_preview(ctx, item, kind)
       end
     end,
   })
-
-  p.bufleave_autocmd = vim.api.nvim_create_autocmd('BufLeave', {
-    buffer = state.buf,
-    once = true,
+  p.leave_autocmd = vim.api.nvim_create_autocmd({ 'BufLeave', 'WinLeave' }, {
+    group = 'sidebar',
     callback = function()
+      local from = vim.api.nvim_get_current_win()
+      if from ~= ts.win and not is_preview_window(ts, from) then
+        return
+      end
       vim.schedule(function()
-        if not lifecycle.is_current(ctx) or p.generation ~= generation then return end
-        local cur_win = vim.api.nvim_get_current_win()
-        if cur_win == p.text_win then return end
-        local dp_state = ts.diff_preview
-        if cur_win == dp_state.win_left or cur_win == dp_state.win_right or cur_win == dp_state.win_single then
+        if p.generation ~= generation or not lifecycle.is_current(ctx) then
           return
         end
-        local popup = ui.current_popup
-        if popup and popup.winid and cur_win == popup.winid then
+        local win = vim.api.nvim_get_current_win()
+        if is_preview_window(ts, win) then
           return
         end
-        stop_preview(ts)
+        if win ~= ts.win or vim.api.nvim_get_current_buf() ~= ts.buf then
+          M.stop_for(ts)
+        end
       end)
     end,
   })
 end
 
-local function start_preview()
+local function focus_preview(ts)
+  local win = preview_window(ts)
+  if win and vim.api.nvim_win_is_valid(win) then
+    vim.api.nvim_set_current_win(win)
+    return true
+  end
+end
+
+local function toggle(follow, enter)
+  if not state:is_open() or vim.api.nvim_get_current_win() ~= state.win then
+    return
+  end
   local ctx = lifecycle.capture()
-  local item = get_current_item()
+  local p = ctx.state.preview
+  local line = vim.api.nvim_win_get_cursor(ctx.state.win)[1]
+
+  if p.active and p.line == line then
+    if follow and not p.follow then
+      p.follow = true
+    elseif follow or (not focus_preview(ctx.state) and not enter) then
+      M.stop_for(ctx.state)
+    end
+    return
+  end
+
+  local item, kind = preview_target(ctx, line)
   if not item then
     return
   end
-  local p = ctx.state.preview
-  p.generation = p.generation + 1
-  p.active = true
 
-  if item.preview_kind == 'text' then
-    show_text(item, ctx)
-  elseif require('lu5je0.ext.sidebar.tabs').get_active_source().preview_kind == 'diff' then
-    p.type = 'diff'
-    diff_preview.show(item, function(new_type)
-      p.type = new_type
-      if new_type == 'diff' and p.enter_pending then
-        vim.schedule(function()
-          if lifecycle.is_current(ctx) and p.active and p.enter_pending then enter_preview_window(ctx.state) end
-        end)
-      end
-      if new_type == nil then
-        p.active = false
-        clear_autocmds(p)
-      end
-    end)
-  else
-    p.type = 'file'
-    ui.preview(item.node.abs_path)
+  if p.active then
+    M.stop_for(ctx.state)
   end
-
-  setup_autocmds()
-end
-
-enter_preview_window = function(ts)
-  ts = ts or state.tab()
-  local p = ts.preview
-  local d = ts.diff_preview
-  local win = p.type == 'text' and p.text_win or (d.win_single or d.win_left or d.win_right)
-  if not win or not vim.api.nvim_win_is_valid(win) then
-    p.enter_pending = true
-    return
+  p.active, p.line, p.follow = true, line, follow
+  show_preview(ctx, item, kind)
+  if p.active then
+    watch_position(ctx)
+    if enter then
+      focus_preview(ctx.state)
+    end
   end
-  p.enter_pending = false
-  p.active = false
-  clear_autocmds(p)
-  vim.api.nvim_set_current_win(win)
 end
 
 function M.is_active()
-  return pv().active
-end
-
-function M.stop()
-  stop_preview()
-end
-
-M.stop_for = stop_preview
-
-function M.refresh()
-  if diff_preview.refresh() then
-    return
-  end
-  if pv().active then
-    update_preview()
-  end
+  return state.preview.active
 end
 
 function M.toggle()
-  if not state:is_open() then
-    return
-  end
-  local p = pv()
-  if p.active then
-    if p.type == 'diff' or p.type == 'text' then
-      enter_preview_window()
-    else
-      stop_preview()
-    end
-  else
-    start_preview()
-  end
+  toggle(false)
+end
+
+function M.toggle_follow()
+  toggle(true)
 end
 
 function M.enter()
-  if not state:is_open() then return end
-  if not pv().active then start_preview() end
-  if pv().active and (pv().type == 'diff' or pv().type == 'text') then enter_preview_window() end
+  toggle(false, true)
 end
 
-function M.scroll_down()
-  local p = pv()
-  if not p.active then
-    return
-  end
-  if p.type == 'diff' then
-    local dp_state = state.diff_preview
-    local dwin = (dp_state.win_single and vim.api.nvim_win_is_valid(dp_state.win_single)) and dp_state.win_single
-      or dp_state.win_left
-    if dwin and vim.api.nvim_win_is_valid(dwin) then
-      vim.api.nvim_win_call(dwin, function()
-        vim.cmd('normal! \\<C-d>')
-      end)
-    end
-  else
-    local popup = ui.current_popup
-    if popup and popup.winid and vim.api.nvim_win_is_valid(popup.winid) then
-      vim.api.nvim_win_call(popup.winid, function()
-        vim.cmd('normal! \\<C-d>')
-      end)
-    end
-  end
-end
-
-function M.scroll_up()
-  local p = pv()
-  if not p.active then
-    return
-  end
-  if p.type == 'diff' then
-    local dp_state = state.diff_preview
-    local dwin = (dp_state.win_single and vim.api.nvim_win_is_valid(dp_state.win_single)) and dp_state.win_single
-      or dp_state.win_left
-    if dwin and vim.api.nvim_win_is_valid(dwin) then
-      vim.api.nvim_win_call(dwin, function()
-        vim.cmd('normal! \\<C-u>')
-      end)
-    end
-  else
-    local popup = ui.current_popup
-    if popup and popup.winid and vim.api.nvim_win_is_valid(popup.winid) then
-      vim.api.nvim_win_call(popup.winid, function()
-        vim.cmd('normal! \\<C-u>')
-      end)
-    end
-  end
+function M.refresh()
+  diff_preview.refresh()
 end
 
 return M

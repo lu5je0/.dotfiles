@@ -14,7 +14,7 @@ local git = require('lu5je0.ext.sidebar.sources.files.git')
 local git_status = require('lu5je0.ext.sidebar.git_status')
 local info = require('lu5je0.ext.sidebar.sources.files.info')
 
-local M = {}
+local M = { preview_kind = 'file' }
 
 -- ── source spec ─────────────────────────────────────────
 
@@ -564,7 +564,6 @@ end
 function M.keymaps()
   local nav = require('lu5je0.ext.sidebar.actions.navigation')
   local file_ops = require('lu5je0.ext.sidebar.actions.file_ops')
-  local preview = require('lu5je0.ext.sidebar.actions.preview')
 
   return {
     { 'l', M.open_node, desc = 'Open node' },
@@ -603,7 +602,6 @@ function M.keymaps()
       if not item or not item.node then return end
       require('lu5je0.ext.sidebar.sources.files.fs-edit').open(item.node)
     end, desc = 'Tree edit' },
-    { '<space>', preview.toggle, desc = 'Preview' },
     { 't', function()
       local item = state.files.display_items[vim.api.nvim_win_get_cursor(state.win)[1]]
       if not item or not item.node then return end

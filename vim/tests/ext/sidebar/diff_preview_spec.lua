@@ -158,6 +158,8 @@ r.run('c and d preserve all four combinations in the Changes list and diff panes
   end
 
   state.win = vim.api.nvim_get_current_win()
+  vim.g.mapleader = ','
+  vim.api.nvim_create_augroup('sidebar', { clear = true })
   state.buf = vim.api.nvim_create_buf(false, true)
   vim.api.nvim_win_set_buf(state.win, state.buf)
   vim.api.nvim_buf_set_lines(state.buf, 0, -1, false, { 'demo.txt' })
@@ -267,9 +269,9 @@ r.run('c and d preserve all four combinations in the Changes list and diff panes
     r.assert_eq(diff_preview.refresh(), false, 'closed previews must release the cached refresh')
   end
   close_preview()
-  feed('<Space>')
+  feed('<Space><Space>')
   ready('dual', false)
-  feed('<Space>')
+  r.assert_eq(vim.api.nvim_get_current_win(), state.diff_preview.win_left, 'double Space must enter the diff')
   close_preview()
 end)
 
@@ -286,7 +288,8 @@ r.run('real d, c and Space input does not wait for longer mappings or timeoutlen
     local keymaps = require('lu5je0.ext.sidebar.keymaps')
     local preview = require('lu5je0.ext.sidebar.actions.preview')
     preview.toggle = function() vim.g.last_toggle = 'preview' end
-    preview.enter = function() vim.g.last_toggle = 'enter_preview' end
+    vim.g.mapleader = ','
+    preview.toggle_follow = function() vim.g.last_toggle = 'follow_preview' end
     vim.keymap.set('n', '<Space><Space>', function() error('global double Space must not run') end)
     local keeper = require('lu5je0.misc.env-keeper')
     keeper.get = function(_, default) return default end
@@ -296,8 +299,13 @@ r.run('real d, c and Space input does not wait for longer mappings or timeoutlen
     keymaps.apply_for_tab(state.active_tab_idx)
     state.active_tab_idx = config.tab_idx('git_changes')
     keymaps.apply_for_tab(state.active_tab_idx)
+    assert(vim.fn.maparg('<S-Space>', 'n') == '', 'Shift-Space must not enable follow preview')
   ]], { repo_root .. '/vim' })
-  for _, input in ipairs { { 'd', 'sidebar_diff_mode' }, { 'c', 'sidebar_diff_changes_only' }, { ' ', 'preview' } } do
+  for _, input in ipairs {
+    { 'd', 'sidebar_diff_mode' }, { 'c', 'sidebar_diff_changes_only' }, { ' ', 'preview' },
+    { ', ', 'follow_preview' },
+  } do
+    vim.rpcrequest(child, 'nvim_set_var', 'last_toggle', '')
     vim.rpcrequest(child, 'nvim_input', input[1])
     r.assert_truthy(vim.wait(500, function()
       return vim.rpcrequest(child, 'nvim_eval', 'get(g:, "last_toggle", "")') == input[2]

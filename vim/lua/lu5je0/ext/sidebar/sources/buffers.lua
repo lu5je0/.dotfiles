@@ -4,7 +4,7 @@ local config = require('lu5je0.ext.sidebar.config')
 local lifecycle = require('lu5je0.ext.sidebar.lifecycle')
 local source_base = require('lu5je0.ext.sidebar.source_base')
 
-local M = {}
+local M = { preview_kind = 'file' }
 
 local spec = { id = 'buffers', state_key = 'buffers' }
 M._spec = spec
@@ -123,13 +123,11 @@ function M.locate(_ctx, target)
 end
 
 function M.keymaps()
-  local preview = require('lu5je0.ext.sidebar.actions.preview')
   return {
     { 'l', M.open_buffer, desc = 'Open buffer' },
     { '<cr>', M.open_buffer, desc = 'Open buffer' },
     { 'D', M.close_buffer, desc = 'Close buffer' },
     { 'r', M.render, desc = 'Refresh' },
-    { '<space>', preview.toggle, desc = 'Preview' },
   }
 end
 

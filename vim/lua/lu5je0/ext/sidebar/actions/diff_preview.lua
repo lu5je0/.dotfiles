@@ -151,7 +151,7 @@ end
 
 local function set_buffer_content(buf, lines, ft)
   vim.bo[buf].modifiable = true
-  if ft and ft ~= '' and vim.bo[buf].filetype ~= ft then
+  if ft and vim.bo[buf].filetype ~= ft then
     vim.bo[buf].filetype = ft
   end
   vim.api.nvim_buf_set_lines(buf, 0, -1, false, lines)
@@ -199,6 +199,7 @@ end
 function M.close(ts)
   ts = ts or state.tab()
   cancel_fetch(ts)
+  dp(ts).on_close = nil
   close_for(ts)
 end
 
@@ -241,7 +242,7 @@ end
 
 function M.show(item, on_state_change)
   local node = item.node
-  local targets = item.diff_targets or M.resolve_diff_targets(item)
+  local targets = item.diff_targets
   local max_bytes = config.diff_max_bytes
   local cwd = item.repo_root or vim.fn.getcwd()
   -- Capture this tab's state so the async callbacks always write back
@@ -250,7 +251,10 @@ function M.show(item, on_state_change)
   local tabpage = vim.api.nvim_get_current_tabpage()
   local source_idx = ts.active_tab_idx
   cancel_fetch(ts)
-  local generation = dp(ts).generation
+  local d = dp(ts)
+  local generation = d.generation
+  -- Reused windows close the preview that currently owns them.
+  d.on_close = on_state_change
 
   local pending = targets.left_title:find('HEAD') and 3 or 2
   local left_data, right_data, head_short
@@ -265,10 +269,12 @@ function M.show(item, on_state_change)
   end
 
   local function close_and_return()
+    local current_generation = d.generation
     vim.schedule(function()
-      if generation ~= dp(ts).generation then return end
+      if current_generation ~= d.generation then return end
+      local on_close = d.on_close
       M.close(ts)
-      if on_state_change then on_state_change(nil) end
+      if on_close then on_close(nil) end
       if ts.win and vim.api.nvim_win_is_valid(ts.win) then
         vim.api.nvim_set_current_win(ts.win)
       end
@@ -283,7 +289,8 @@ function M.show(item, on_state_change)
         if not owns_window(win) then return end
         -- Invalidate the fetch before its queued callback can recreate a closed preview.
         cancel_fetch(ts)
-        if on_state_change then on_state_change(nil) end
+        if d.on_close then d.on_close(nil) end
+        d.on_close = nil
         vim.schedule(function()
           if not owns_window(win) then return end
           close_for(ts)
@@ -370,12 +377,12 @@ function M.show(item, on_state_change)
   local function update_dual(d, changes_only, left_title)
     if not content_shown then
       local ft = vim.filetype.match({ filename = node.abs_path })
-      set_buffer_content(d.buf_left, left_data.lines, left_data.kind == 'text' and ft or nil)
-      set_buffer_content(d.buf_right, right_data.lines, right_data.kind == 'text' and ft or nil)
-      if left_title ~= targets.left_title then
-        vim.api.nvim_win_set_config(d.win_left, { title = left_title, title_pos = 'center' })
-      end
+      set_buffer_content(d.buf_left, left_data.lines, left_data.kind == 'text' and ft or '')
+      set_buffer_content(d.buf_right, right_data.lines, right_data.kind == 'text' and ft or '')
+      vim.api.nvim_win_set_config(d.win_left, { title = left_title, title_pos = 'center' })
+      vim.api.nvim_win_set_config(d.win_right, { title = targets.right_title, title_pos = 'center' })
       for _, win in ipairs({ d.win_left, d.win_right }) do
+        vim.api.nvim_win_set_cursor(win, { 1, 0 })
         vim.wo[win].diff = true
         vim.wo[win].scrollbind = true
         vim.wo[win].foldmethod = 'diff'
@@ -457,8 +464,9 @@ function M.show(item, on_state_change)
     )
     set_buffer_content(d.buf_single, lines, 'diff')
     require('lu5je0.ext.git.common.unified-diff-highlight').apply(d.buf_single, lines, unified_sources)
-    if not content_shown and left_title ~= targets.left_title then
+    if not content_shown then
       vim.api.nvim_win_set_config(d.win_single, { title = single_title(left_title), title_pos = 'center' })
+      vim.api.nvim_win_set_cursor(d.win_single, { 1, 0 })
     end
   end
 
@@ -476,7 +484,9 @@ function M.show(item, on_state_change)
     end
 
     local restore_focus = false
-    if not existing or not vim.api.nvim_win_is_valid(existing) then
+    local reuse = existing and vim.api.nvim_win_is_valid(existing)
+      and (single or (d.win_right and vim.api.nvim_win_is_valid(d.win_right)))
+    if not reuse then
       restore_focus = owns_window(vim.api.nvim_get_current_win())
       close_for(ts)
       ui.close_current_popup()
@@ -532,14 +542,14 @@ function M.show(item, on_state_change)
       if bytes_look_binary(probe) then
         close_for(ts)
         if on_state_change then on_state_change('file') end
-        ui.preview(node.abs_path)
+        ui.preview(node.abs_path, function()
+          if on_state_change then on_state_change(nil) end
+        end)
         return
       end
     end
   end
 
-  -- Keep the same windows while the contents load.
-  close_for(ts)
   render_preview()
   if generation ~= dp(ts).generation then return end
 

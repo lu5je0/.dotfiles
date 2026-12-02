@@ -19,17 +19,23 @@ end
 
 function M.show(item, on_close, ts)
   ts = ts or state.tab()
-  M.close(ts)
   local p = ts.preview
-  local buf = vim.api.nvim_create_buf(false, true)
-  p.text_buf = buf
-  vim.bo[buf].bufhidden = 'wipe'
+  local existing = p.text_win and vim.api.nvim_win_is_valid(p.text_win)
+  if not existing then
+    p.text_buf = vim.api.nvim_create_buf(false, true)
+    vim.bo[p.text_buf].bufhidden = 'wipe'
+  end
+  local buf = p.text_buf
+  vim.bo[buf].modifiable = true
   vim.api.nvim_buf_set_lines(buf, 0, -1, false, item.lines)
   vim.bo[buf].modifiable = false
-  vim.bo[buf].filetype = item.filetype or 'git'
+  local ft = item.filetype or 'git'
+  if vim.bo[buf].filetype ~= ft then
+    vim.bo[buf].filetype = ft
+  end
   local width = math.max(1, math.min(100, math.floor(vim.o.columns * 0.8)))
   local height = math.max(1, math.min(#item.lines, math.floor(vim.o.lines * 0.75)))
-  p.text_win = vim.api.nvim_open_win(buf, false, {
+  local float_config = {
     relative = 'editor',
     style = 'minimal',
     border = 'rounded',
@@ -39,7 +45,13 @@ function M.show(item, on_close, ts)
     col = math.max(0, math.floor((vim.o.columns - width) / 2)),
     title = ' ' .. (item.title or 'Preview') .. ' ',
     title_pos = 'center',
-  })
+  }
+  if existing then
+    vim.api.nvim_win_set_config(p.text_win, float_config)
+    vim.api.nvim_win_set_cursor(p.text_win, { 1, 0 })
+    return
+  end
+  p.text_win = vim.api.nvim_open_win(buf, false, float_config)
   vim.wo[p.text_win].wrap = true
   local function close()
     local focused = vim.api.nvim_get_current_win() == p.text_win

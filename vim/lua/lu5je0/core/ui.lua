@@ -1,4 +1,5 @@
 local M = {}
+local preview_close_keys = { 'q', '<Esc>' }
 
 M.current_popup = nil
 M.current_popup_autocmd = nil
@@ -12,6 +13,12 @@ local function safe_del_autocmd(autocmd_id)
 end
 
 local function reset_popup_state()
+  local popup = M.current_popup
+  if popup and popup.keymap_buf then
+    for _, key in ipairs(preview_close_keys) do
+      pcall(vim.keymap.del, 'n', key, { buffer = popup.keymap_buf })
+    end
+  end
   M.current_popup = nil
 end
 
@@ -57,15 +64,18 @@ local function calc_float_config()
   }
 end
 
-local function setup_close_autocmds(winid)
+local function setup_close_autocmds(winid, on_close)
   safe_del_autocmd(M.current_popup_autocmd)
-  M.current_popup_autocmd = vim.api.nvim_create_autocmd({ 'InsertEnter', 'BufLeave' }, {
-    buffer = 0,
-    once = true,
-    callback = function()
-      M.close_current_popup()
-    end,
-  })
+  M.current_popup_autocmd = nil
+  if not on_close then
+    M.current_popup_autocmd = vim.api.nvim_create_autocmd({ 'InsertEnter', 'BufLeave' }, {
+      buffer = 0,
+      once = true,
+      callback = function()
+        M.close_current_popup()
+      end,
+    })
+  end
 
   safe_del_autocmd(M.current_popup_winclosed_autocmd)
   M.current_popup_winclosed_autocmd = vim.api.nvim_create_autocmd('WinClosed', {
@@ -74,11 +84,12 @@ local function setup_close_autocmds(winid)
     callback = function()
       reset_popup_state()
       M.current_popup_winclosed_autocmd = nil
+      if on_close then on_close() end
     end,
   })
 end
 
-local function ensure_preview_window(bufnr)
+local function ensure_preview_window(bufnr, on_close)
   local winid = get_popup_winid()
   if winid ~= nil then
     return winid
@@ -86,7 +97,21 @@ local function ensure_preview_window(bufnr)
 
   winid = vim.api.nvim_open_win(bufnr, false, calc_float_config())
   M.current_popup = { winid = winid }
-  setup_close_autocmds(winid)
+  setup_close_autocmds(winid, on_close)
+  if on_close then
+    local parent = vim.api.nvim_get_current_win()
+    local function close()
+      M.close_current_popup()
+      on_close()
+      if vim.api.nvim_win_is_valid(parent) then
+        vim.api.nvim_set_current_win(parent)
+      end
+    end
+    for _, key in ipairs(preview_close_keys) do
+      vim.keymap.set('n', key, close, { buffer = bufnr, nowait = true, silent = true })
+    end
+    M.current_popup.keymap_buf = bufnr
+  end
   return winid
 end
 
@@ -148,13 +173,14 @@ function M.close_current_popup()
   end
 end
 
-function M.preview(file_path)
+-- A caller with an on_close callback manages the popup lifetime itself.
+function M.preview(file_path, on_close)
   local bufnr = get_or_create_preview_buf()
-  local winid = ensure_preview_window(bufnr)
+  local winid = ensure_preview_window(bufnr, on_close)
 
   if not vim.api.nvim_win_is_valid(winid) then
     M.close_current_popup()
-    winid = ensure_preview_window(bufnr)
+    winid = ensure_preview_window(bufnr, on_close)
   end
 
   if vim.api.nvim_win_get_buf(winid) ~= bufnr then

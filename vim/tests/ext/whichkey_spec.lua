@@ -38,15 +38,25 @@ local repo_root = vim.fn.fnamemodify(debug.getinfo(1, 'S').source:sub(2), ':p:h:
 local rtp = repo_root .. '/vim'
 
 local sock = vim.fn.tempname() .. '.sock'
-local chan = vim.fn.jobstart(
-  { nvim_bin(), '--listen', sock, '--cmd', 'set rtp+=' .. rtp },
-  {
-    pty = true,
-    env = { TERM = 'xterm-256color' },
-    -- 必须持续排空 pty，否则 TUI 输出写满 pty buffer，child 会阻塞在启动阶段。
-    on_stdout = function() end,
-  }
-)
+local listen_error, exit_code
+local chan = vim.fn.jobstart({ nvim_bin(), '--listen', sock, '--cmd', 'set rtp+=' .. rtp }, {
+  pty = true,
+  env = { TERM = 'xterm-256color' },
+  -- 必须持续排空 pty，否则 TUI 输出写满 pty buffer，child 会阻塞在启动阶段。
+  on_stdout = function(_, lines)
+    for _, line in ipairs(lines) do
+      listen_error = listen_error or line:match('Failed to %-%-listen: (.+)')
+    end
+  end,
+  on_exit = function(_, code)
+    exit_code = code
+  end,
+})
+
+if chan <= 0 then
+  print('FAIL: 无法启动 child nvim')
+  os.exit(1)
+end
 
 local function cleanup()
   pcall(function()
@@ -61,10 +71,16 @@ local function cleanup()
 end
 
 local ready = vim.wait(15000, function()
-  return vim.uv.fs_stat(sock) ~= nil
+  return listen_error ~= nil or exit_code ~= nil or vim.uv.fs_stat(sock) ~= nil
 end, 50)
-if not ready then
-  print('FAIL: child nvim 没能在 15s 内开出 socket')
+if listen_error or exit_code ~= nil or not ready then
+  if listen_error then
+    print('FAIL: child nvim 无法打开 socket：' .. listen_error)
+  elseif exit_code ~= nil then
+    print(('FAIL: child nvim 在打开 socket 前退出（退出码 %d）'):format(exit_code))
+  else
+    print('FAIL: child nvim 没能在 15s 内开出 socket')
+  end
   cleanup()
   os.exit(1)
 end
