@@ -334,18 +334,51 @@ registerShortcut("TileWindow: Minimize", "TileWindow: Minimize", "Alt+M", functi
     client.minimized = true;
 });
 
-registerShortcut("TileWindow: Minimize Other Windows on Current Desktop", "TileWindow: Minimize Other Windows", "Ctrl+Meta+M", function() {
+const minimizedOtherWindows = new Map();
+registerShortcut("TileWindow: Minimize Other Windows on Current Desktop", "TileWindow: Minimize or Restore Other Windows", "Ctrl+Meta+M", function() {
     const client = workspace.activeWindow;
     if (!client || !client.normalWindow || !client.output) return;
 
     const output = client.output;
     const desktop = workspace.currentDesktop;
     const activity = workspace.currentActivity;
-    for (const win of workspace.windowList()) {
-        if (win === client || win.output !== output || !win.normalWindow || !win.minimizable || win.minimized || win.fullScreen) continue;
-        if (!win.onAllDesktops && !win.desktops.includes(desktop)) continue;
-        if (win.activities.length && !win.activities.includes(activity)) continue;
+    const key = JSON.stringify([desktop.id, activity, output.name]);
+    const windows = workspace.windowList().filter(win => win !== client && win.normalWindow && win.output === output &&
+        (win.onAllDesktops || win.desktops.includes(desktop)) && (!win.activities.length || win.activities.includes(activity)));
+    const visible = windows.filter(win => !win.minimized);
+    const snapshot = minimizedOtherWindows.get(key);
+
+    if (!visible.length) {
+        if (snapshot?.focus !== client) return;
+        minimizedOtherWindows.delete(key);
+        for (const [win, forget] of snapshot.windows) {
+            forget();
+            if (windows.includes(win) && win.minimized && !win.fullScreen)
+                win.minimized = false;
+        }
+        return;
+    }
+
+    const pending = snapshot ?? {focus: client, windows: new Map()};
+    for (const win of visible) {
+        if (!win.minimizable || win.fullScreen) continue;
         win.minimized = true;
+        if (!win.minimized) continue;
+        pending.focus = client;
+        if (pending.windows.has(win)) continue;
+
+        const forget = () => {
+            win.minimizedChanged.disconnect(onMinimizedChanged);
+            win.closed.disconnect(forget);
+            pending.windows.delete(win);
+            if (!pending.windows.size && minimizedOtherWindows.get(key) === pending)
+                minimizedOtherWindows.delete(key);
+        };
+        const onMinimizedChanged = () => { if (!win.minimized) forget(); };
+        win.minimizedChanged.connect(onMinimizedChanged);
+        win.closed.connect(forget);
+        pending.windows.set(win, forget);
+        minimizedOtherWindows.set(key, pending);
     }
 });
 

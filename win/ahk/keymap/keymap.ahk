@@ -15,6 +15,8 @@
 SetWinDelay -1
 #Include ..\layout.ahk
 
+minimizedOtherWindows := Map()
+
 ; alt
 <!k::Send("{Up}")
 <!j::Send("{Down}")
@@ -30,38 +32,143 @@ SetWinDelay -1
     WinMinimize "A"
 }
 
-; 最小化焦点窗口所在屏幕和桌面的其他窗口
+; 最小化或还原焦点窗口所在屏幕和桌面的其他窗口
 $#^m::
 {
+    global minimizedOtherWindows
+    Critical
     activeWindow := WinExist("A")
     if (!activeWindow || activeWindow = DllCall("GetShellWindow", "Ptr"))
         return
 
-    monitorDefaultToNull := 0
-    activeMonitor := DllCall("MonitorFromWindow", "Ptr", activeWindow, "UInt", monitorDefaultToNull, "Ptr")
+    activeMonitor := GetWindowMonitor(activeWindow)
     if (!activeMonitor)
         return
 
     activeOwner := DllCall("GetAncestor", "Ptr", activeWindow, "UInt", 3, "Ptr") ; GA_ROOTOWNER
+    desktop := GetWindowDesktopId(activeOwner ? activeOwner : activeWindow)
+    key := activeMonitor ":" desktop
+    snapshot := minimizedOtherWindows.Get(key, 0)
     wsMinimizeBox := 0x20000
-    dwmwaCloaked := 14
+    wsCaption := 0xC00000
+    wsExToolWindow := 0x80
+    wsExAppWindow := 0x40000
+    hasOtherWindow := false
+    minimizable := []
     for hwnd in WinGetList() {
-        if (hwnd = activeWindow || hwnd = activeOwner)
-            continue
-        if (DllCall("MonitorFromWindow", "Ptr", hwnd, "UInt", monitorDefaultToNull, "Ptr") != activeMonitor)
+        if (hwnd = activeWindow || hwnd = activeOwner || GetWindowMonitor(hwnd) != activeMonitor)
             continue
         target := "ahk_id " hwnd
         try {
-            if (!(WinGetStyle(target) & wsMinimizeBox) || WinGetMinMax(target) = -1)
+            if (WinGetMinMax(target) = -1 || !IsWindowUncloaked(hwnd))
                 continue
-
-            ; DWM 会 cloak 其他虚拟桌面的窗口。
-            cloaked := 0
-            result := DllCall("dwmapi\DwmGetWindowAttribute", "Ptr", hwnd, "UInt", dwmwaCloaked, "UInt*", &cloaked, "UInt", 4, "Int")
-            if (result = 0 && !cloaked)
-                WinMinimize target
+            style := WinGetStyle(target)
+            exStyle := WinGetExStyle(target)
+            canMinimize := style & wsMinimizeBox
+            if (!(exStyle & wsExAppWindow) && ((exStyle & wsExToolWindow) || (!canMinimize && (style & wsCaption) != wsCaption)))
+                continue
+            hasOtherWindow := true
+            if (canMinimize)
+                minimizable.Push(hwnd)
         }
     }
+
+    if (!hasOtherWindow) {
+        if (!snapshot || snapshot.focus != activeWindow)
+            return
+        minimizedOtherWindows.Delete(key)
+        for hwnd, pid in snapshot.windows {
+            target := "ahk_id " hwnd
+            try {
+                if (GetWindowMonitor(hwnd) != activeMonitor || WinGetPID(target) != pid || WinGetMinMax(target) != -1)
+                    continue
+                if (desktop ? GetWindowDesktopId(hwnd) = desktop : IsWindowUncloaked(hwnd))
+                    WinRestore target
+            }
+        }
+        return
+    }
+
+    if (!minimizable.Length)
+        return
+    WatchMinimizedOtherWindows()
+    pending := snapshot ? snapshot : {focus: activeWindow, windows: Map()}
+    for hwnd in minimizable {
+        target := "ahk_id " hwnd
+        try {
+            pid := WinGetPID(target)
+            WinMinimize target
+            pending.windows[hwnd] := pid
+            pending.focus := activeWindow
+            minimizedOtherWindows[key] := pending
+        }
+    }
+}
+
+GetWindowMonitor(hwnd) {
+    return DllCall("MonitorFromWindow", "Ptr", hwnd, "UInt", 0, "Ptr") ; MONITOR_DEFAULTTONULL
+}
+
+IsWindowUncloaked(hwnd) {
+    dwmwaCloaked := 14
+    cloaked := 0
+    result := DllCall("dwmapi\DwmGetWindowAttribute", "Ptr", hwnd, "UInt", dwmwaCloaked, "UInt*", &cloaked, "UInt", 4, "Int")
+    return result = 0 && !cloaked
+}
+
+GetWindowDesktopId(hwnd) {
+    try {
+        ; IVirtualDesktopManager::GetWindowDesktopId
+        static manager := ComObject("{AA509086-5CA9-4C25-8F95-589D3C07B48A}", "{A5CD92FF-29BE-454C-8D04-D82879FB3F1B}")
+        guid := Buffer(16)
+        ComCall(4, manager, "Ptr", hwnd, "Ptr", guid)
+        text := Buffer(39 * 2)
+        if DllCall("ole32\StringFromGUID2", "Ptr", guid, "Ptr", text, "Int", 39, "Int")
+            return StrGet(text, "UTF-16")
+    }
+    return ""
+}
+
+WatchMinimizedOtherWindows() {
+    static watching := false
+    if (watching)
+        return
+    watching := true
+
+    callback := CallbackCreate(ForgetMinimizedOtherWindow, , 7)
+    hooks := []
+    for event in [0x0017, 0x8001] { ; EVENT_SYSTEM_MINIMIZEEND, EVENT_OBJECT_DESTROY
+        hook := DllCall("SetWinEventHook", "UInt", event, "UInt", event, "Ptr", 0,
+            "Ptr", callback, "UInt", 0, "UInt", 0, "UInt", 0, "Ptr")
+        if (hook)
+            hooks.Push(hook)
+    }
+    OnExit(StopWatchingMinimizedOtherWindows.Bind(hooks, callback))
+}
+
+ForgetMinimizedOtherWindow(hook, event, hwnd, objectId, childId, threadId, eventTime) {
+    global minimizedOtherWindows
+    Critical
+    if (!hwnd || objectId != 0 || childId != 0)
+        return
+    empty := []
+    for key, snapshot in minimizedOtherWindows {
+        if (event = 0x8001 && snapshot.focus = hwnd)
+            snapshot.focus := 0
+        if (snapshot.windows.Has(hwnd)) {
+            snapshot.windows.Delete(hwnd)
+            if (!snapshot.windows.Count)
+                empty.Push(key)
+        }
+    }
+    for key in empty
+        minimizedOtherWindows.Delete(key)
+}
+
+StopWatchingMinimizedOtherWindows(hooks, callback, exitReason, exitCode) {
+    for hook in hooks
+        DllCall("UnhookWinEvent", "Ptr", hook)
+    CallbackFree(callback)
 }
 
 ; Maximize windows

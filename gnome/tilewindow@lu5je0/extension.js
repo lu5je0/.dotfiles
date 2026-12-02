@@ -470,10 +470,18 @@ function scheduleModifierResync() {
     });
 }
 
+function forgetMinimizedWindow(snapshot, win) {
+    const signals = snapshot.windows.get(win);
+    snapshot.windows.delete(win);
+    for (const id of signals)
+        win.disconnect(id);
+}
+
 export default class TileWindowExtension extends Extension {
     enable() {
         this._settings = this.getSettings();
         this._names = [];
+        this._minimizedOthers = new Set();
         configPath = GLib.build_filenamev([GLib.get_home_dir(), '.dotfiles', 'wm', 'layout.jsonc']);
 
         const bind = (name, handler) => {
@@ -507,9 +515,45 @@ export default class TileWindowExtension extends Extension {
             const client = getTargetWindow();
             if (!client)
                 return;
-            for (const win of listCandidates(client)) {
-                if (win.can_minimize())
-                    win.minimize();
+
+            const workspace = global.workspace_manager.get_active_workspace();
+            const monitor = client.get_monitor();
+            const visible = workspace.list_windows().filter(win => win !== client && isNormal(win) &&
+                win.get_monitor() === monitor && !win.minimized && win.showing_on_its_workspace());
+            const snapshot = [...this._minimizedOthers].find(item => item.workspace === workspace && item.monitor === monitor);
+
+            if (visible.length === 0) {
+                if (snapshot?.focus !== client)
+                    return;
+                this._minimizedOthers.delete(snapshot);
+                for (const win of snapshot.windows.keys()) {
+                    forgetMinimizedWindow(snapshot, win);
+                    if (win.minimized && !win.is_fullscreen() && win.located_on_workspace(workspace) && win.get_monitor() === monitor)
+                        win.unminimize();
+                }
+                return;
+            }
+
+            const pending = snapshot ?? {workspace, monitor, focus: client, windows: new Map()};
+            for (const win of visible) {
+                if (win.is_fullscreen() || !win.can_minimize())
+                    continue;
+                win.minimize();
+                if (!win.minimized)
+                    continue;
+                pending.focus = client;
+                if (pending.windows.has(win))
+                    continue;
+                const forget = () => {
+                    forgetMinimizedWindow(pending, win);
+                    if (!pending.windows.size)
+                        this._minimizedOthers.delete(pending);
+                };
+                pending.windows.set(win, [
+                    win.connect('notify::minimized', () => { if (!win.minimized) forget(); }),
+                    win.connect('unmanaged', forget),
+                ]);
+                this._minimizedOthers.add(pending);
             }
         });
         bind('toggle-above', () => {
@@ -543,6 +587,11 @@ export default class TileWindowExtension extends Extension {
     disable() {
         for (const name of this._names)
             Main.wm.removeKeybinding(name);
+        for (const snapshot of this._minimizedOthers) {
+            for (const win of snapshot.windows.keys())
+                forgetMinimizedWindow(snapshot, win);
+        }
+        this._minimizedOthers.clear();
         this._names = [];
         this._settings = null;
 

@@ -24,7 +24,7 @@ reload.sh 做的事：`wm/layout.jsonc` 同步进 kwinrc `[Script-tilewindow]` �
 | Ctrl+Meta+J | center_j 布局（小） |
 | Ctrl+Meta+K | 最大化 |
 | Alt+M | 最小化当前窗口 |
-| Ctrl+Meta+M | 保留焦点窗口，最小化当前虚拟桌面内同一屏幕上的其他可最小化的普通窗口 |
+| Ctrl+Meta+M | 保留焦点窗口，最小化当前虚拟桌面内同一屏幕上的其他普通窗口。该屏只剩上次保留的窗口时，再按还原由快捷键最小化的窗口 |
 | Ctrl+Meta+T | 切换置顶 |
 | Ctrl+Meta+W | 输出窗口信息到 journal |
 | Ctrl+Meta+N/P | 循环切换下一个/上一个虚拟桌面 |

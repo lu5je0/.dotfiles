@@ -259,15 +259,80 @@ hs.hotkey.bind({ "ctrl", "option" }, "H", size_focused_window('halfleft'))
 hs.hotkey.bind({ "ctrl", "option" }, "L", size_focused_window('halfright'))
 hs.hotkey.bind({ "ctrl", "option" }, "I", size_focused_window('center_i'))
 hs.hotkey.bind({ "ctrl", "option" }, "K", size_focused_window('maximize'))
+
+local minimized_others = {}
 hs.hotkey.bind({ "ctrl", "option" }, "M", function()
   local focused = hs.window.focusedWindow()
-  if not focused or not focused:isStandard() or not focused:screen() then
+  local screen = focused and focused:screen()
+  local focused_id = focused and focused:id()
+  if not screen or not focused_id or not focused:isStandard() then
     return
   end
 
+  local screen_id = screen:id()
+  local space = hs.spaces.activeSpaceOnScreen(screen)
+  local key = screen_id .. ":" .. (space or "")
+  local snapshot = minimized_others[key]
+  local visible = {}
   for _, win in ipairs(focused:otherWindowsSameScreen()) do
-    if win:isStandard() and not win:isFullScreen() then
+    if win:isStandard() then
+      visible[#visible + 1] = win
+    end
+  end
+
+  if #visible == 0 then
+    if not snapshot or snapshot.focus ~= focused_id then
+      return
+    end
+    minimized_others[key] = nil
+    for id, entry in pairs(snapshot.windows) do
+      if entry.watcher then
+        entry.watcher:stop()
+      end
+      local win = entry.window
+      local output = win:screen()
+      if win:isMinimized() and not win:isFullScreen() and output and output:id() == screen_id then
+        if not space then
+          win:unminimize()
+        else
+          for _, window_space in ipairs(hs.spaces.windowSpaces(id) or {}) do
+            if window_space == space then
+              win:unminimize()
+              break
+            end
+          end
+        end
+      end
+    end
+    return
+  end
+
+  local pending = snapshot or { windows = {} }
+  for _, win in ipairs(visible) do
+    local id = win:id()
+    if id and not win:isFullScreen() then
       win:minimize()
+      if win:isMinimized() then
+        pending.focus = focused_id
+        if not pending.windows[id] then
+          local watcher = win:newWatcher(function()
+            local entry = pending.windows[id]
+            if entry and entry.watcher then
+              entry.watcher:stop()
+            end
+            pending.windows[id] = nil
+            if not next(pending.windows) and minimized_others[key] == pending then
+              minimized_others[key] = nil
+            end
+          end)
+          pending.windows[id] = { window = win, watcher = watcher }
+          if watcher then
+            local events = hs.uielement.watcher
+            watcher:start({ events.windowUnminimized, events.elementDestroyed })
+          end
+          minimized_others[key] = pending
+        end
+      end
     end
   end
 end)

@@ -27,7 +27,7 @@
     </key>
     <key name="minimize-other-windows" type="as">
       <default>['&lt;Control&gt;&lt;Super&gt;m']</default>
-      <summary>Minimize other windows on the focused window's monitor</summary>
+      <summary>Minimize or restore other windows on the focused window's monitor</summary>
     </key>
     <key name="toggle-above" type="as">
       <default>['&lt;Control&gt;&lt;Super&gt;t']</default>
