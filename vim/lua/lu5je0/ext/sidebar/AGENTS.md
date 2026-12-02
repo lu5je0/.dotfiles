@@ -88,6 +88,7 @@ Git 操作由 `ext/git/common/git-ops.lua` 管理日志、撤销和重做，`ind
 
 ## 快捷键
 
+- History 展开提交后，在文件或目录行按 `yn` 复制名称，按 `yp` 复制绝对路径。合并显示的目录行取末级目录。
 - `<leader>gs` 打开/定位 Git Changes tab（`locate_in_tab('git_changes')`）。
 - 每个 tabpage **首次**按 `<leader>gs` 进入 Git Changes 时，忽略当前 buffer，光标定位到第一个变更文件（`git_changes.locate_first_file`），由 per-tab `state.git_changes._first_located` 记录；之后同 tabpage 再按仍定位当前文件（`locate_file`）。
 - Files 和 History 的 `f` 在首行打开筛选浮窗。打开和取消时只更新筛选行，回车应用或清除空查询，`Esc` 保留之前的筛选。Files 按文件名匹配正则，也可用 `F` 清除筛选。

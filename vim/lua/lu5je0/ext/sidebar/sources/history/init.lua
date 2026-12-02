@@ -21,6 +21,14 @@ local function current_item()
   local item = view.current_item(state.history.display_items)
   return item and item.node and item
 end
+local function copy_path_field(field)
+  local item = current_item()
+  if item and item.node.abs_path then
+    local value = item.node[field]
+    require('lu5je0.core.clipboard').set(value)
+    print('Copied: ' .. value)
+  end
+end
 local function item_key(item)
   return item and item.node and item.node.commit.hash
 end
@@ -687,6 +695,8 @@ function M.keymaps()
       desc = 'Open / view selected commits',
     },
     { 'h', M.close_node, desc = 'Close node' },
+    { 'yn', function() copy_path_field('name') end, desc = 'Copy name' },
+    { 'yp', function() copy_path_field('abs_path') end, desc = 'Copy absolute path' },
     { '<space>', preview.toggle, desc = 'Preview' },
     { '<space><space>', preview.enter, desc = 'Enter preview' },
     { 'gG', M.toggle_graph, desc = 'Toggle Tig commit graph' },
