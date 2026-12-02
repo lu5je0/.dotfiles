@@ -263,6 +263,19 @@ hs.hotkey.bind({ "ctrl", "option" }, "M", function()
   local win = hs.window.focusedWindow()
   win:minimize()
 end)
+hs.hotkey.bind({ "option", "cmd" }, "M", function()
+  local focused = hs.window.focusedWindow()
+  if not focused or not focused:isStandard() then
+    return
+  end
+
+  local focused_id = focused:id()
+  for _, win in ipairs(hs.window.visibleWindows()) do
+    if win:id() ~= focused_id and win:isStandard() and not win:isFullScreen() then
+      win:minimize()
+    end
+  end
+end)
 hs.hotkey.bind({ "ctrl", "option" }, "O", function()
   local win_win = require('win_win')
   local win = hs.window.focusedWindow()

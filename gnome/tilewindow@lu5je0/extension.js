@@ -503,6 +503,16 @@ export default class TileWindowExtension extends Extension {
                 return;
             client.minimize();
         });
+        bind('minimize-other-windows', () => {
+            const client = getTargetWindow();
+            if (!client)
+                return;
+            const workspace = global.workspace_manager.get_active_workspace();
+            for (const win of workspace.list_windows()) {
+                if (win !== client && isNormal(win) && !win.minimized && !win.is_fullscreen() && win.can_minimize())
+                    win.minimize();
+            }
+        });
         bind('toggle-above', () => {
             const client = getTargetWindow();
             if (!client)

@@ -30,6 +30,33 @@ SetWinDelay -1
     WinMinimize "A"
 }
 
+; 最小化当前桌面的其他窗口
+$#!m::
+{
+    activeWindow := WinExist("A")
+    if (!activeWindow || activeWindow = DllCall("GetShellWindow", "Ptr"))
+        return
+
+    activeOwner := DllCall("GetAncestor", "Ptr", activeWindow, "UInt", 3, "Ptr") ; GA_ROOTOWNER
+    wsMinimizeBox := 0x20000
+    dwmwaCloaked := 14
+    for hwnd in WinGetList() {
+        if (hwnd = activeWindow || hwnd = activeOwner)
+            continue
+        target := "ahk_id " hwnd
+        try {
+            if (!(WinGetStyle(target) & wsMinimizeBox) || WinGetMinMax(target) = -1)
+                continue
+
+            ; DWM 会 cloak 其他虚拟桌面的窗口。
+            cloaked := 0
+            result := DllCall("dwmapi\DwmGetWindowAttribute", "Ptr", hwnd, "UInt", dwmwaCloaked, "UInt*", &cloaked, "UInt", 4, "Int")
+            if (result = 0 && !cloaked)
+                WinMinimize target
+        }
+    }
+}
+
 ; Maximize windows
 #^k::
 {

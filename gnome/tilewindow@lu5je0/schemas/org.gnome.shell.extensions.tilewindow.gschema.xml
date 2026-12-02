@@ -25,6 +25,10 @@
       <default>['&lt;Alt&gt;m']</default>
       <summary>Minimize window</summary>
     </key>
+    <key name="minimize-other-windows" type="as">
+      <default>['&lt;Super&gt;&lt;Alt&gt;m']</default>
+      <summary>Minimize other windows in the current workspace</summary>
+    </key>
     <key name="toggle-above" type="as">
       <default>['&lt;Control&gt;&lt;Super&gt;t']</default>
       <summary>Toggle always on top</summary>

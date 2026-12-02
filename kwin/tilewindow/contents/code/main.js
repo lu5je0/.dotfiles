@@ -334,6 +334,20 @@ registerShortcut("TileWindow: Minimize", "TileWindow: Minimize", "Alt+M", functi
     client.minimized = true;
 });
 
+registerShortcut("TileWindow: Minimize Other Windows", "TileWindow: Minimize Other Windows", "Meta+Alt+M", function() {
+    const client = workspace.activeWindow;
+    if (!client || !client.normalWindow) return;
+
+    const desktop = workspace.currentDesktop;
+    const activity = workspace.currentActivity;
+    for (const win of workspace.windowList()) {
+        if (win === client || !win.normalWindow || !win.minimizable || win.minimized || win.fullScreen) continue;
+        if (!win.onAllDesktops && !win.desktops.includes(desktop)) continue;
+        if (win.activities.length && !win.activities.includes(activity)) continue;
+        win.minimized = true;
+    }
+});
+
 function getAdjacentDesktop(offset) {
     const desktops = workspace.desktops;
     if (desktops.length < 2)
