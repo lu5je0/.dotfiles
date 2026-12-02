@@ -261,13 +261,12 @@ hs.hotkey.bind({ "ctrl", "option" }, "I", size_focused_window('center_i'))
 hs.hotkey.bind({ "ctrl", "option" }, "K", size_focused_window('maximize'))
 hs.hotkey.bind({ "ctrl", "option" }, "M", function()
   local focused = hs.window.focusedWindow()
-  if not focused or not focused:isStandard() then
+  if not focused or not focused:isStandard() or not focused:screen() then
     return
   end
 
-  local focused_id = focused:id()
-  for _, win in ipairs(hs.window.visibleWindows()) do
-    if win:id() ~= focused_id and win:isStandard() and not win:isFullScreen() then
+  for _, win in ipairs(focused:otherWindowsSameScreen()) do
+    if win:isStandard() and not win:isFullScreen() then
       win:minimize()
     end
   end
