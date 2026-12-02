@@ -57,7 +57,7 @@ M.highlights = {
 
   { 'GitChangesAdd', { link = '@diff.plus', default = true } },
   { 'GitChangesModify', { link = 'WarningMsg', default = true } },
-  { 'GitChangesRename', { link = 'WarningMsg', default = true } },
+  { 'GitChangesRename', { link = 'GitChangesModify', default = true } },
   { 'GitChangesDelete', { link = '@diff.minus', default = true } },
   { 'GitChangesCopy', { link = 'Special', default = true } },
   { 'GitChangesType', { link = 'Type', default = true } },
@@ -68,7 +68,7 @@ M.highlights = {
 
   { 'GitFileStatusAdded', { link = '@diff.plus', default = true } },
   { 'GitFileStatusModified', { link = '@diff.delta', default = true } },
-  { 'GitFileStatusRenamed', { link = 'Special', default = true } },
+  { 'GitFileStatusRenamed', { link = 'GitFileStatusModified', default = true } },
   { 'GitFileStatusCopied', { link = '@diff.plus', default = true } },
   { 'GitFileStatusDeleted', { link = 'Comment', default = true } },
   { 'GitFileStatusUntracked', { link = '@diff.minus', default = true } },
