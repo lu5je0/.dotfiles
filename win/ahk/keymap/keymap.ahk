@@ -30,11 +30,16 @@ SetWinDelay -1
     WinMinimize "A"
 }
 
-; 最小化当前桌面的其他窗口
+; 最小化焦点窗口所在屏幕和桌面的其他窗口
 $#^m::
 {
     activeWindow := WinExist("A")
     if (!activeWindow || activeWindow = DllCall("GetShellWindow", "Ptr"))
+        return
+
+    monitorDefaultToNull := 0
+    activeMonitor := DllCall("MonitorFromWindow", "Ptr", activeWindow, "UInt", monitorDefaultToNull, "Ptr")
+    if (!activeMonitor)
         return
 
     activeOwner := DllCall("GetAncestor", "Ptr", activeWindow, "UInt", 3, "Ptr") ; GA_ROOTOWNER
@@ -42,6 +47,8 @@ $#^m::
     dwmwaCloaked := 14
     for hwnd in WinGetList() {
         if (hwnd = activeWindow || hwnd = activeOwner)
+            continue
+        if (DllCall("MonitorFromWindow", "Ptr", hwnd, "UInt", monitorDefaultToNull, "Ptr") != activeMonitor)
             continue
         target := "ahk_id " hwnd
         try {

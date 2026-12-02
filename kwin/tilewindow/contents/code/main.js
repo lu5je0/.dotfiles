@@ -336,12 +336,13 @@ registerShortcut("TileWindow: Minimize", "TileWindow: Minimize", "Alt+M", functi
 
 registerShortcut("TileWindow: Minimize Other Windows on Current Desktop", "TileWindow: Minimize Other Windows", "Ctrl+Meta+M", function() {
     const client = workspace.activeWindow;
-    if (!client || !client.normalWindow) return;
+    if (!client || !client.normalWindow || !client.output) return;
 
+    const output = client.output;
     const desktop = workspace.currentDesktop;
     const activity = workspace.currentActivity;
     for (const win of workspace.windowList()) {
-        if (win === client || !win.normalWindow || !win.minimizable || win.minimized || win.fullScreen) continue;
+        if (win === client || win.output !== output || !win.normalWindow || !win.minimizable || win.minimized || win.fullScreen) continue;
         if (!win.onAllDesktops && !win.desktops.includes(desktop)) continue;
         if (win.activities.length && !win.activities.includes(activity)) continue;
         win.minimized = true;

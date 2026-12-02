@@ -507,9 +507,8 @@ export default class TileWindowExtension extends Extension {
             const client = getTargetWindow();
             if (!client)
                 return;
-            const workspace = global.workspace_manager.get_active_workspace();
-            for (const win of workspace.list_windows()) {
-                if (win !== client && isNormal(win) && !win.minimized && !win.is_fullscreen() && win.can_minimize())
+            for (const win of listCandidates(client)) {
+                if (win.can_minimize())
                     win.minimize();
             }
         });
