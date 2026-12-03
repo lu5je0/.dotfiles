@@ -353,31 +353,6 @@ local plugins = {
     event = { 'InsertEnter', 'CmdlineEnter', 'CursorHold' },
   },
 
-  {
-    'stevearc/oil.nvim',
-    config = function()
-      require("oil").setup {
-        delete_to_trash = true,
-        buf_options = {
-          buflisted = true
-        },
-        columns = {},
-        float = {
-          border = "rounded",
-        },
-        use_default_keymaps = false,
-        keymaps = {
-          ["g?"] = "actions.show_help",
-          ["<CR>"] = "actions.select",
-          ["gs"] = "actions.change_sort",
-          ["g."] = "actions.toggle_hidden",
-          ["-"] = "actions.parent",
-        }
-      }
-    end,
-    cmd = 'Oil'
-  },
-
   -- {
   --   "smjonas/live-command.nvim",
   --   config = function()
