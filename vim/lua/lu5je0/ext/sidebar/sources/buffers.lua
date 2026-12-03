@@ -146,8 +146,11 @@ function M.setup_auto_refresh(group)
     callback = refresh,
   })
 
-  -- 'modified' toggles, via core/buffer-modified (0.12 and 0.13 differ; see that module).
-  require('lu5je0.core.buffer-modified').register(group, refresh)
+  vim.api.nvim_create_autocmd('OptionSet', {
+    group = group,
+    pattern = 'modified',
+    callback = refresh,
+  })
 end
 
 return M

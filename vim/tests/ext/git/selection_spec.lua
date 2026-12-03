@@ -69,7 +69,7 @@ local function child(kind, mode, via_files)
     vim.g.mapleader = ','
     vim.o.columns, vim.o.lines = 140, 36
     _G.saved_diff_prefs = { line_log_diff_mode = mode, line_log_diff_changes_only = false, sidebar_diff_mode = mode, sidebar_diff_changes_only = false }
-    package.loaded['lu5je0.misc.env-keeper'] = {
+    package.loaded['lu5je0.ext.env-keeper'] = {
       get = function(key, default)
         if saved_diff_prefs[key] ~= nil then return saved_diff_prefs[key] end
         return default

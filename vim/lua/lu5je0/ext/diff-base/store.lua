@@ -1,6 +1,6 @@
 local M = {}
 
-local uv = vim.uv or vim.loop
+local uv = vim.uv
 
 local function root_dir()
   return vim.fn.stdpath('data') .. '/diff_base'

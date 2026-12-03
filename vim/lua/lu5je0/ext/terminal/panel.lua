@@ -4,7 +4,7 @@ local M = {}
 local session = require('lu5je0.ext.terminal.session')
 local winbar = require('lu5je0.ext.terminal.winbar')
 
-local env = require('lu5je0.misc.env-keeper').keeper { terminal_direction = 'float' }
+local env = require('lu5je0.ext.env-keeper').keeper { terminal_direction = 'float' }
 local shell = { tabs = {} }
 local lazygit = { tabs = {}, cmd = { 'lazygit' } }
 local sizes = {}

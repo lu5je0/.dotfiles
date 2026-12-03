@@ -3,15 +3,16 @@
 ## 范围与维护
 
 - 适用于 `vim/`；修改子目录前阅读其中的 `AGENTS.md`，跨目录联动时同时阅读对应说明。
+- 运行环境最低为 Neovim 0.13。
 - 修改本文声明的结构、约束、加载方式或验证入口时同步更新本文，只记录当前行为和必要的设计原因。
 - 保持模块边界与懒加载方式，优先做最小改动；Lua 格式遵循 `stylua.toml`。
 - 涉及桥接协议、IME、剪贴板或二进制同步时，同时检查仓库根目录的 `module/tui-bridge/AGENTS.md`。
 
 ## 结构与装配
 
-- `lua/lu5je0/plugins.lua` 集中声明第三方插件、依赖、补丁与插件级配置；适配代码放在 `ext/`。
+- `lua/lu5je0/plugins.lua` 集中声明第三方插件、依赖、补丁与插件级配置；`ext/` 放本地扩展、独立工具与第三方插件适配。
 - `ext-config.lua` 声明本地扩展，由 `ext/loader.lua` 按 `keys`、`cmd`、`event` 代理首次加载并回放操作。
-- `core/` 放共享能力，`misc/` 放独立工具，`lang/` 放轻量函数；新功能通过明确的装配入口接入。
+- `core/` 放共享能力，`lang/` 放轻量函数；新功能通过明确的装配入口接入。
 - 文件类型定制放在 `ftplugin/`、`after/` 等运行时目录；LSP 修改同时检查 `lsp/` 和 `core/lsp.lua`。
 - `lib/` 的 native 资源按平台组织，通过 `core/native.lua` 解析；调整位置时检查外部消费脚本和构建同步逻辑。
 
@@ -39,6 +40,7 @@
 - 状态栏仅查询已加载的 navic / DiffBase，未命名 buffer 从 `winbar.state` 读取名称，避免重复 setup；navic 的 `LspAttach` 监听需使用独立 augroup，确保首次懒加载时事件能回放。
 - 修改窗口标签时先读 `lua/lu5je0/ext/winbar/AGENTS.md`；高亮、拖动、截断和关闭 buffer 的约束集中在该文件。
 - 调整 buffer 名称映射或 `core/buffers.lua` 时检查 sidebar、winbar、time-machine 的消费方。
+- Winbar 与 Sidebar Buffers 页各自通过 `OptionSet`（`pattern = 'modified'`）刷新修改标记，覆盖编辑和显式设置。此事件延迟派发，单独注册。
 
 ## 终端
 
@@ -48,9 +50,9 @@
 
 ## 平台与 TUI Bridge
 
-- 剪贴板入口为 `misc/clipboard/init.lua`：SSH 使用 OSC52，macOS 使用 FFI，WSL / Linux 桌面使用 native tui-bridge。
+- 剪贴板入口为 `ext/clipboard/init.lua`：SSH 使用 OSC52，macOS 使用 FFI，WSL / Linux 桌面使用 native tui-bridge。
 - tui-bridge 的 `+` 是 CLIPBOARD，仅在启动 / FocusGained 同步缓存；`*` 是 primary selection，每次实时读写、不得复用缓存。`core/clipboard.lua` 的 `M.set` 只写 `+`，避免覆盖外部鼠标选区。
-- IME 入口为 `misc/ime/init.lua`：macOS 使用 XkbSwitchLib，WSL / 非 SSH 的 Linux 桌面使用 tui-bridge；`TERM=xterm-kitty` 优先使用 OSC，未匹配环境和 Linux SSH 也回退 OSC。
+- IME 入口为 `ext/ime/init.lua`：macOS 使用 XkbSwitchLib，WSL / 非 SSH 的 Linux 桌面使用 tui-bridge；`TERM=xterm-kitty` 优先使用 OSC，未匹配环境和 Linux SSH 也回退 OSC。
 - IME 按模式、输入上下文和焦点/窗口事件同步，不监听手动切换；临时输入 UI 使用 `set_typing_context(name, active)`，避免 preview 切窗时误关 IME。
 - IME 在 `VimLeavePre` 无条件请求英文并停止后续状态同步：macOS / Linux / WSL 统一用 detached tui-bridge 单次请求；macOS 日常模式切换仍用 XkbSwitchLib。退出不等待切换结果、不安装依赖；macOS 与本地 kitty 在 IME setup 时异步准备 helper。OSC 向宿主发送 `normal`；kitty 必须先发送 `insert` 解除 IME bypass，再由本地异步后端切英文，SSH 下 kitty 只能解除 bypass，无法切换远端不可访问的宿主输入源。
 - OSC 在 tmux 中需包装为 passthrough 序列并加倍内层 ESC，依赖 `tmux/tmux.conf` 的 `allow-passthrough on`；`zsh/vi-im-switch.zsh` 使用相同包装。
@@ -68,7 +70,3 @@
 - 子进程测试隔离配置、状态、swap 和 shada；使用真实插件时禁用自动安装/更新，不修改插件工作树。
 - which-key 的首次触发测试使用 pty TUI + `--listen` / RPC，确保 `UIEnter` 和 `VeryLazy` 执行；鼠标与 winbar UI 测试的要求见局部说明。
 - 补丁验证同时检查声明、缓存生成和实际加载行为；平台改动需注明已验证和未验证的平台。
-
-## 临时兼容
-
-- `core/buffer-modified.lua` 在 0.12 同时注册 `BufModifiedSet`（自然编辑）和 `OptionSet modified`（显式设置），0.13 仅保留后者。winbar 和 sidebar 都必须通过它订阅，不能省略 modified 通知。运行环境切换到 0.13 正式版、`BufModifiedSet` 不再存在时，删除兼容层并将两处调用替换为独立的 `OptionSet` + `pattern = 'modified'` autocmd；该事件延迟派发，不能混入无需 pattern 的事件列表。

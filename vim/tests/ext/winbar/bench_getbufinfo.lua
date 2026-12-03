@@ -19,7 +19,7 @@ highlights.apply()
 local filenames = {
   'lua/lu5je0/ext/winbar/render.lua',
   'lua/lu5je0/ext/sidebar/window.lua',
-  'lua/lu5je0/misc/quit-prompt.lua',
+  'lua/lu5je0/ext/quit-prompt.lua',
   'lua/lu5je0/ext/winbar/config.lua',
   'lua/lu5je0/ext/winbar/state.lua',
   'lua/lu5je0/ext/winbar/init.lua',

@@ -108,7 +108,7 @@ local components = {
     function(args)
       local big_file = require('lu5je0.ext.big-file')
       if big_file.is_big_file(args.buf_id) then return nil end
-      local gps = require('lu5je0.misc.gps-path')
+      local gps = require('lu5je0.ext.gps-path')
       if not gps.is_available(args.buf_id) then return nil end
       local path = gps.path()
       if not path then return nil end

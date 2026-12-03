@@ -303,7 +303,7 @@ index 9428ce7..a7107b7 100644
              })
          end
 diff --git a/lua/ibl/utils.lua b/lua/ibl/utils.lua
-index 91f035f..fa49468 100644
+index 91f035f..a950a5f 100644
 --- a/lua/ibl/utils.lua
 +++ b/lua/ibl/utils.lua
 @@ -262,26 +262,31 @@ end
@@ -378,7 +378,7 @@ index 91f035f..fa49468 100644
          win = 0
          win_view = vim.fn.winsaveview()
          win_end = vim.fn.line "w$"
-@@ -379,47 +393,58 @@ end
+@@ -379,47 +393,55 @@ end
  
  ---@param bufnr number
  ---@param row number
@@ -453,15 +453,15 @@ index 91f035f..fa49468 100644
  ---@return boolean
 -M.has_empty_foldtext = function(bufnr)
 +M.has_empty_foldtext = function(bufnr, winid)
-     if vim.fn.has "nvim-0.10" == 0 then
-         return false
-     end
+-    if vim.fn.has "nvim-0.10" == 0 then
+-        return false
+-    end
 -    local win = M.get_win(bufnr)
 +    local win = winid or M.get_win(bufnr)
      if not win then
          return false
      end
-@@ -482,8 +507,9 @@ end
+@@ -482,8 +504,9 @@ end
  
  ---@param bufnr number
  ---@param config ibl.config
@@ -472,7 +472,7 @@ index 91f035f..fa49468 100644
      if not config.indent.repeat_linebreak then
          return false
      end
-@@ -491,7 +517,7 @@ M.has_repeat_indent = function(bufnr, config)
+@@ -491,7 +514,7 @@ M.has_repeat_indent = function(bufnr, config)
          return false
      end
  

@@ -40,7 +40,7 @@ local function schedule_recompute(bufnr)
   local s = M.state[bufnr]
   if not s then return end
   if s.timer then s.timer:stop(); s.timer:close(); s.timer = nil end
-  local timer = (vim.uv or vim.loop).new_timer()
+  local timer = vim.uv.new_timer()
   s.timer = timer
   timer:start(500, 0, vim.schedule_wrap(function()
     if s.timer == timer then

@@ -65,7 +65,7 @@ local function with_editor(test)
     rpc('nvim_ui_attach', 100, 40, {})
     eval([[
       package.loaded['lu5je0.ext.statusline'] = { setup = function() end }
-      package.loaded['lu5je0.misc.ime'] = { setup = function() end }
+      package.loaded['lu5je0.ext.ime'] = { setup = function() end }
       require('lu5je0.keymaps')
       require('lu5je0.ext-config')
       _G.origin = vim.api.nvim_get_current_win()

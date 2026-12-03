@@ -40,7 +40,7 @@ local function create_cached_component(component)
     __call = function(_, args)
       local buf_id = args.buf_id
       local cache = cached[buf_id]
-      local current_time = vim.loop.now()
+      local current_time = vim.uv.now()
       if current_time - cache.last_update > ttl then
         cache.value = func(args)
         cache.last_update = current_time
@@ -140,7 +140,7 @@ local function resolve_rule(rule)
 end
 
 local function create_statusline_timer(mills)
-  local timer = vim.loop.new_timer()
+  local timer = vim.uv.new_timer()
   timer:start(0, mills, vim.schedule_wrap(function()
     vim.cmd.redrawstatus()
   end))

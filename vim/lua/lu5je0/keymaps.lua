@@ -3,7 +3,7 @@ local keys_helper = require('lu5je0.core.keys')
 vim.g.mapleader = ','
 
 -- option toggle
-local option_toggler = require('lu5je0.misc.option-toggler')
+local option_toggler = require('lu5je0.ext.option-toggler')
 local default_opts = { silent = true }
 local function desc_opts(desc)
   return { silent = true, desc = desc }
@@ -224,20 +224,6 @@ vim.schedule(function()
     -- keys_helper.feedkey('^')
   end)
   
-  -- neovim
-  -- 据说在0.13修复，先注释
-  -- 修复按u之后，光标闪烁问题
-  -- set_n_map('u', function()
-  --   local output = vim.api.nvim_exec2('silent undo', { output = true }).output
-  --   vim.defer_fn(function()
-  --     if string.sub(output, 1, 1) == '\n' then
-  --       print(string.sub(output, 2))
-  --     else
-  --       print(output)
-  --     end
-  --   end, 10)
-  -- end)
-
   -- set_map('n', 'Q', "<cmd>execute 'normal @' .. reg_recorded()<CR>", remap_opts)
 
   set_map('i', '<S-Tab>', '<C-V><Tab>', default_opts)
@@ -404,7 +390,7 @@ vim.schedule(function()
   set_map('c', '<C-a>', '<C-b>', remap_opts)
 
   -- 系统剪切板粘贴。用字符串 RHS 的显式 `*` 寄存器：
-  --   - mac 上 `*` 与 `+` 等价；linux/wsl 上 `*` 是 PRIMARY（见 misc/clipboard/init.lua）。
+  --   - mac 上 `*` 与 `+` 等价；linux/wsl 上 `*` 是 PRIMARY（见 ext/clipboard/init.lua）。
   --   - multicursor 里显式寄存器是全局的，会在每个 cursor 重放；隐式
   --     `clipboard=unnamed/unnamedplus` 不会（只有 primary 生效），且 Lua 函数映射
   --     会打断级联，所以这里必须是字符串映射。

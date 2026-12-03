@@ -6,7 +6,7 @@ local function accept(cmp)
   else
     local result = cmp.select_and_accept()
     local item = cmp.get_selected_item()
-    require('lu5je0.misc.cmp-fix').fix_indent(item and item.label or nil)
+    require('lu5je0.ext.cmp-fix').fix_indent(item and item.label or nil)
     return result
   end
 end

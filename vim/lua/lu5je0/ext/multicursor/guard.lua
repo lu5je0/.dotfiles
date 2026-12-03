@@ -1,19 +1,11 @@
 -- 保存并还原批量编辑前的原生多光标会话。
 local M = {}
-local ok, mc = false, nil
-if vim.fn.exists('+follow') == 1 then
-  ok, mc = pcall(require, 'vim._core.mcursor')
-end
-M.supported = ok and type(mc.active) == 'function'
+local mc = require('vim._core.mcursor')
 
 local function report_error(err)
   if err then
     vim.notify(tostring(err), vim.log.levels.ERROR)
   end
-end
-
-M.preserve = function(action)
-  return action(report_error)
 end
 
 local cursor_edits = {}
@@ -33,10 +25,6 @@ function M.cancel(buf)
   if cursor_edits[buf] then
     cursor_edits[buf].cancelled = true
   end
-end
-
-if not M.supported then
-  return M
 end
 
 local ns = vim.api.nvim_create_namespace('nvim.multicursor')

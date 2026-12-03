@@ -40,7 +40,7 @@
 - `.github/workflows/build-tui-bridge.yml` 在推送 `tui-bridge-v<VERSION>` tag 时构建 macOS arm64、Windows x86_64、Linux x86_64/aarch64 二进制，全部通过版本检查后发布 GitHub Release；tag 必须与 `VERSION` 一致。手动运行分支 workflow 只构建，运行 tag 才发布。
 - Release 资产：`tui-bridge-macos-arm64`、`tui-bridge-linux-x86_64`、`tui-bridge-linux-aarch64`、`tui-bridge-windows-x86_64.exe`、`SHA256SUMS`。
 - Linux 在对应架构的 Ubuntu 22.04 runner 上原生构建；其他 glibc Linux 需提供上述动态库，NixOS 通过仓库已有的 `programs.nix-ld` 提供加载器与库。
-- Neovim 的 `misc/tui-bridge/installer.lua` 按 `VERSION` 下载固定 tag；WSL 选择 Windows 产物，Neovim 仅支持 macOS、Linux 与 WSL，均安装为 `~/.local/bin/tui-bridge`，不使用 `.exe` 安装后缀。
+- Neovim 的 `ext/tui-bridge/installer.lua` 按 `VERSION` 下载固定 tag；WSL 选择 Windows 产物，Neovim 仅支持 macOS、Linux 与 WSL，均安装为 `~/.local/bin/tui-bridge`，不使用 `.exe` 安装后缀。
 - 原生 Linux / macOS 的 Neovim 优先校验并使用 PATH 中的 helper（包括 Nix 安装）。存在 `/nix/store` 目录时禁止下载：缺失或版本不符仅提示通过 Nix 安装或更新，`:TuiBridgeInstall` 同样只检查；其他环境保留下载到 `~/.local/bin`，不修改包管理器目录。WSL 始终使用 Windows 产物；显式 `install_dir` 保持隔离，但不绕过 Nix 的下载限制。
 - Linux 的 `aarch64` / `arm64` 架构均选择 `linux-aarch64` 资产；WSL 仅支持 x86_64，不将 WSL ARM 误识别为原生 Linux ARM。
 - 仅启用需要 helper 的后端（含 macOS / 本地 kitty 的退出切换）、实际调用 bridge 或执行 `:TuiBridgeInstall` 时检查版本和安装；模块加载与退出均不触发下载。版本检查、下载、SHA256 校验与候选文件版本检查使用异步子进程。

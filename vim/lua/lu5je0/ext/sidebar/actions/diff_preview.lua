@@ -1,7 +1,7 @@
 local state = require('lu5je0.ext.sidebar.state')
 local config = require('lu5je0.ext.sidebar.config')
 local ui = require('lu5je0.core.ui')
-local env_keeper = require('lu5je0.misc.env-keeper')
+local env_keeper = require('lu5je0.ext.env-keeper')
 
 local M = {}
 local preview_winhighlight = 'Normal:Normal,NormalFloat:Normal,FloatBorder:Fg'
