@@ -373,13 +373,6 @@ ext_load({
   end,
 })
 
--- require('lu5je0.ext.dirbuf-hijack').setup()
--- ext_load({
---   name = 'oil-hijack',
---   config = function()
---     require('lu5je0.ext.oil-hijack').setup()
---   end,
--- })
 ext_load({
   name = 'fs-edit-hijack',
   config = function()
