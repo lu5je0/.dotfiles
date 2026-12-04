@@ -94,6 +94,30 @@
       },
       "models": [
         {
+          "id": "Qwen4-35B-A3B-UD-Q4_K_M-00001-of-00002",
+          "name": "Qwen4-35B-A3B UD-Q4_K_M (Vulkan, 256K)",
+          "reasoning": true,
+          "input": [
+            "text"
+          ],
+          "contextWindow": 262144,
+          "maxTokens": 65536,
+          "thinkingLevelMap": {
+            "minimal": "enable",
+            "low": "enable",
+            "medium": "enable",
+            "high": "enable",
+            "xhigh": "enable",
+            "max": "enable"
+          },
+          "cost": {
+            "input": 0,
+            "output": 0,
+            "cacheRead": 0,
+            "cacheWrite": 0
+          }
+        },
+        {
           "id": "Qwen3.6-35B-A3B-UD-Q4_K_M",
           "name": "Qwen3.6-35B-A3B-UD-Q4_K_M (Vulkan, 256K)",
           "reasoning": true,
