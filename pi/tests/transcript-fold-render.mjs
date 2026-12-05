@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * thinking-fold 的渲染回归检查。
+ * transcript-fold 的渲染回归检查。
  *
  * 为什么必须喂回真 pi-tui：transformer 的返回值会被 pi 再解析、再渲染、再折行一次，所以只有
  * 跑一遍真 `Markdown` 才能证明「每行都有竖线、没有超宽行、折叠体行数与预览一致、样式没被改写」。
@@ -9,7 +9,7 @@
  * 测试里拄第二份），再与 transformer 的输出逐行比对；哨兵串泄露、展开态与原始渲染的差异另用
  * 独立断言者。
  *
- * 用法：node pi/tests/thinking-fold-render.mjs
+ * 用法：node pi/tests/transcript-fold-render.mjs
  * SDK 包由 pi-sdk.mjs 定位；可用 PI_AGENT_PKG / PI_TUI_PATH 指定包目录。
  * token 标记用**零宽** ANSI，不能用可见字符：可见标记自己占宽度，会把贴近预算的行挤到折行。
  */
@@ -43,8 +43,8 @@ const theme = {
 	underline: mark("underline"),
 };
 const marksOf = (line) => Object.keys(MARK).filter((name) => line.includes(`\x1b[38;5;${MARK[name]}m`));
-const HEAD_ROWS = 2;
-const TAIL_ROWS = 3;
+const HEAD_ROWS = 1;
+const TAIL_ROWS = 2;
 // 终端宽度扫掠：窄到 12（每行都被折）到 200（整段都不折），折行边界在这中间才暴露
 const WIDTHS = [12, 16, 20, 24, 32, 40, 52, 61, 72, 80, 96, 100, 118, 120, 137, 160, 200];
 const LONG = (n) =>
@@ -155,7 +155,7 @@ function runTests({ Markdown, visibleWidth, stripTerminalSequences, truncateToWi
 		const expected = hidden > 0
 			? [...rows.slice(0, HEAD_ROWS), truncateToWidth(`… +${hidden} rows (ctrl+t)`, bodyWidth), ...rows.slice(-TAIL_ROWS)]
 			: rows;
-		assert.ok(body.length <= 6, `折叠体超出 6 行：${body.length}`);
+		assert.ok(body.length <= 4, `折叠体超出 4 行：${body.length}`);
 		assert.equal(body.length, expected.length, `真实预览 ${rows.length} 行，隐藏 ${Math.max(0, hidden)} 行`);
 		for (const [index, line] of body.entries()) {
 			const text = textOf(line);
@@ -176,7 +176,7 @@ function runTests({ Markdown, visibleWidth, stripTerminalSequences, truncateToWi
 	}
 
 	for (const code of CODE_ROW_CASES) {
-		const source = `正文一行。\n\n\`\`\`\`md\n${code}\n\`\`\`\`\n\n收尾一行。`;
+		const source = `\`\`\`\`md\n${code}\n\`\`\`\`\n\n正文一行。\n\n收尾一行。`;
 		check(`代码字面量 ${JSON.stringify(code)}`, () => {
 			const { markdown } = createThinking(source);
 			verify(source, 80, true, markdown);
@@ -303,8 +303,67 @@ function runMouseTests(agent, tui, install) {
 	console.log("thinking-fold-mouse: 真实 AssistantMessageComponent 点击、独立块、流式、全局切换、隐藏标签和 reload 全部通过");
 }
 
-await withPiExtensions(["thinking-fold.ts"], async ({ agent, tui, load }) => {
-	const { default: install, renderThinking, renderPreviewRows, FENCE_BORDER } = await load("thinking-fold.ts");
+function runToolTests(agent, tui, install) {
+	let resolver;
+	install({
+		registerToolRenderer: (value) => { resolver = value; },
+		registerMarkdownTransformer() {},
+		registerShortcut() {},
+		registerCommand() {},
+	});
+	const tool = (name, args, original) => new agent.ToolExecutionComponent(
+		name, name, args, {}, resolver(name, () => original), { requestRender() {} }, process.cwd(),
+	);
+	const lines = (component, width) => component.render(width).map(tui.stripTerminalSequences).map((line) => line.trim()).filter(Boolean);
+	const command = "printf 中文😀中文😀中文😀 tail\nprintf second";
+	const optionsSeen = [];
+	const result = { content: [{ type: "text", text: "first result" }, { type: "text", text: "second result" }] };
+	const bash = tool("bash", { command }, {
+		renderCall(args) {
+			assert.equal(args.command, command);
+			return new tui.Text(args.command, 0, 0);
+		},
+		renderResult(value, options, _theme, context) {
+			assert.equal(context.lastComponent !== undefined, optionsSeen.length === 1);
+			optionsSeen.push(options);
+			return new tui.Text(value.content.map((entry) => entry.text).join("\n"), 0, 0);
+		},
+	});
+	bash.updateResult(result, true);
+	assert.deepEqual(lines(bash, 80), [`$ ${command.split("\n")[0]}…`]);
+	for (const width of [1, 12, 21, 32]) {
+		const preview = lines(bash, width);
+		assert.equal(preview.length, 1);
+		assert.ok(preview[0].endsWith("…"));
+		assert.ok(tui.visibleWidth(preview[0]) <= width);
+	}
+	const styledTitle = /^\x1b\[38;[\d;]+m\x1b\[48;[\d;]+m([^\x1b]+)\x1b\[49m\x1b\[39m$/;
+	const coloredPreview = () => styledTitle.exec(bash.render(21)[1])?.[1].trim();
+	assert.equal(coloredPreview(), lines(bash, 21)[0]);
+	bash.setExpanded(true);
+	assert.deepEqual(lines(bash, 80), [...command.split("\n"), "first result", "second result"]);
+	bash.setExpanded(false);
+	bash.updateResult(result);
+	assert.deepEqual(optionsSeen, [{ expanded: true, isPartial: true }, { expanded: false, isPartial: false }]);
+	assert.deepEqual(lines(bash, 80), [`$ ${command.split("\n")[0]}…`]);
+	assert.equal(coloredPreview(), lines(bash, 21)[0]);
+
+	const custom = tool("web_search", { query: "test query" });
+	custom.updateResult(result);
+	assert.deepEqual(lines(custom, 80), ["web_search test query"]);
+	custom.setExpanded(true);
+	assert.deepEqual(lines(custom, 80).slice(-2), ["first result", "second result"]);
+	const short = tool("bash", { command: "pwd" });
+	short.updateResult(result);
+	const shortRow = short.render(80)[1];
+	assert.equal(styledTitle.exec(shortRow)?.[1], " $ pwd".padEnd(80));
+	assert.ok(shortRow.includes(tui.backgroundAnsi(tui.rgbColor(45, 45, 45), tui.getTerminalColorMode())));
+	console.log("transcript-fold-tools: 工具单行折叠、列宽截断、展开和流式收尾全部通过");
+}
+
+await withPiExtensions(["transcript-fold.ts"], async ({ agent, tui, load }) => {
+	const { default: install, renderThinking, renderPreviewRows, FENCE_BORDER } = await load("transcript-fold.ts");
 	runTests(tui, renderThinking, renderPreviewRows, FENCE_BORDER);
 	runMouseTests(agent, tui, install);
+	runToolTests(agent, tui, install);
 });

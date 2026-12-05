@@ -1,12 +1,12 @@
 /**
- * thinking-fold —— 把 thinking 折成 qoder 的样子（ctrl+t 切换）。
+ * transcript-fold：thinking 预览用 ctrl+t 切换，工具输出用 Pi 的 ctrl+o 切换。
  *
  * 折叠态输出：
  *
  *   **Thinking**
- *   │ 头 2 行
+ *   │ 头 1 行
  *   │ … +N rows (ctrl+t)
- *   │ 尾 3 行
+ *   │ 尾 2 行
  *
  * 做法：不自己折行。thinking markdown 先交给真 pi-tui `Markdown` 渲染成屏幕行
  * （renderPreviewRows），再切头尾、逐行包成引用块里的行内代码（literalRow）。
@@ -19,18 +19,18 @@
  * code span 后外层不再解析、不增行、不吞空白，里面已渲染的 ANSI 则原样保留。
  *
  * 已知限制：折叠态代码行用行内代码配色（codeBlock 被顶替），与展开态的代码块颜色不同；
- * 正文自带的标题/表格等块级结构会各自多占行，所以折叠高度不总是 6 行；`… +N rows` 按
+ * 正文自带的标题/表格等块级结构会各自多占行，所以折叠高度不总是 4 行；`… +N rows` 按
  * 「去掉围栏标记行」之后的行数算。原因与回归检查见同级 `AGENTS.md` 的 thinking 段。
  */
 
-import { AssistantMessageComponent, getMarkdownTheme, type ExtensionAPI, type ExtensionContext } from "@earendil-works/pi-coding-agent";
-import { type Container, Markdown, type MarkdownTheme, MouseRegion, stripTerminalSequences, truncateToWidth } from "@earendil-works/pi-tui";
+import { AssistantMessageComponent, getMarkdownTheme, type ExtensionAPI, type ExtensionContext, type Theme, type ThemeStyle, type ToolRenderContext } from "@earendil-works/pi-coding-agent";
+import { Box, type Component, type Container, Markdown, type MarkdownTheme, MouseRegion, replaceControlCharacters, rgbColor, stripTerminalSequences, Text, truncateToWidth } from "@earendil-works/pi-tui";
 
 const TOGGLE_KEY = "ctrl+t";
 const HEADER = "**Thinking**";
-/** 折叠保留的头/尾行数（qoder：2/3），总行数 ≤ 5 就不截 */
-const HEAD_ROWS = 2;
-const TAIL_ROWS = 3;
+/** 折叠保留的头/尾行数，总行数 ≤ 3 就不截。 */
+const HEAD_ROWS = 1;
+const TAIL_ROWS = 2;
 /** pi 的 blockquote 自己吃掉 2 列（quoteContentWidth = width - 2）*/
 const QUOTE_WIDTH = 2;
 /** 零宽空格：钉住 code span 两侧的填充空格，终端里不可见、宽度为 0 */
@@ -105,6 +105,93 @@ function refreshThinking(ctx: ExtensionContext): void {
 	ctx.ui.setHiddenThinkingLabel();
 }
 
+function cleanToolText(text: string): string {
+	return stripTerminalSequences(text).split(/\r?\n/).map(replaceControlCharacters).join("\n");
+}
+
+function toolTitle(name: string, args: unknown): string {
+	const values = args && typeof args === "object" ? args as Record<string, unknown> : {};
+	const parts = name === "bash"
+		? ["$", values.command]
+		: [name, values.pattern ?? values.query ?? values.command ?? values.tool ?? values.action, values.path ?? values.file_path ?? values.url];
+	const text = cleanToolText(parts.filter((part) => typeof part === "string" && part.length > 0).join(" "));
+	const newline = text.indexOf("\n");
+	return newline === -1 ? text : `${text.slice(0, newline).trimEnd()}…`;
+}
+
+function toolBackground({ isPartial, isError }: Pick<ToolRenderContext, "isPartial" | "isError">) {
+	return isPartial ? "toolPendingBg" : isError ? "toolErrorBg" : "toolSuccessBg";
+}
+
+const FOLDED_SUCCESS_BG = { dark: rgbColor(45, 45, 45), light: rgbColor(244, 244, 244) };
+
+function foldedToolTitle(title: string, theme: Theme, context: ToolRenderContext): Component {
+	const background = toolBackground(context);
+	const style: ThemeStyle = { fg: "toolTitle", bg: background === "toolSuccessBg" ? FOLDED_SUCCESS_BG[theme.appearance] : background };
+	return {
+		invalidate() {},
+		render(width) {
+			if (width <= 0) return [];
+			// Pi 的截断会在省略号前后插入 SGR reset，去掉后再统一上色。
+			const pad = width > 2 ? " " : "";
+			const preview = stripTerminalSequences(truncateToWidth(title, width - 2 * pad.length, "…", true));
+			return [theme.style(pad + preview + pad, style)];
+		},
+	};
+}
+
+function toolBox(component: Component, theme: Theme, context: ToolRenderContext, padding: number): Box {
+	const box = new Box(padding, 0, (line) => theme.bg(toolBackground(context), line));
+	box.addChild(component);
+	return box;
+}
+
+function registerToolFolding(pi: ExtensionAPI): void {
+	const originalCalls = new WeakMap<object, Component>();
+	const originalResults = new WeakMap<object, Component>();
+	const hidden: Component = { render: () => [], invalidate() {} };
+
+	pi.registerToolRenderer?.((name, next) => {
+		const original = next();
+		return {
+			renderShell: "self",
+			renderCall(args, theme, context) {
+				if (!context.expanded) return foldedToolTitle(toolTitle(name, args), theme, context);
+
+				if (original?.renderCall) {
+					const lastComponent = originalCalls.get(context.state);
+					const component = original.renderCall(args, theme, { ...context, lastComponent });
+					originalCalls.set(context.state, component);
+					return original.renderShell === "self" ? component : toolBox(component, theme, context, context.outputPad);
+				}
+
+				const title = theme.fg("toolTitle", theme.bold(name));
+				const argsText = JSON.stringify(args, null, 2);
+				const text = argsText && argsText !== "{}" ? `${title}\n${theme.fg("muted", cleanToolText(argsText))}` : title;
+				return toolBox(new Text(text, 0, 0), theme, context, context.outputPad);
+			},
+			renderResult(result, options, theme, context) {
+				const lastComponent = originalResults.get(context.state);
+				// 已展开过的流式渲染器也要收到最终结果，以便停止计时器等后台更新。
+				if (!options.expanded && (options.isPartial || !lastComponent)) return hidden;
+
+				if (original?.renderResult) {
+					const component = original.renderResult(result, options, theme, { ...context, lastComponent });
+					if (!options.expanded) {
+						originalResults.delete(context.state);
+						return hidden;
+					}
+					originalResults.set(context.state, component);
+					return original.renderShell === "self" ? component : toolBox(component, theme, context, context.outputPad);
+				}
+
+				const text = result.content.flatMap((item) => item.type === "text" ? [item.text] : []).join("\n");
+				return text ? toolBox(new Text(theme.fg("toolOutput", cleanToolText(text)), 0, 0), theme, context, context.outputPad) : hidden;
+			},
+		};
+	});
+}
+
 // SDK 没有 thinking 点击钩子。只接管 assistant 内的 MouseRegion；Symbol 保存原方法，
 // /reload 时替换补丁而不叠加。依赖 pi 1.4 的 contentContainer / MouseRegion.child 结构。
 const ORIGINAL_UPDATE = Symbol.for("dotfiles.thinking-fold.updateContent");
@@ -141,6 +228,7 @@ function installMouseFolding(getFolded: () => boolean, renderWithFolded: (folded
 }
 
 export default function (pi: ExtensionAPI) {
+	registerToolFolding(pi);
 	let folded = true;
 	let renderingFolded: boolean | undefined;
 	const clearMouseOverrides = installMouseFolding(() => folded, (localFolded, render) => {
