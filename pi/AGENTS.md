@@ -5,7 +5,7 @@ pi（coding agent）的用户级配置目录：`~/.pi/agent/`。本目录由 `sc
 ## 部署方式
 
 - 子目录（如 `extensions/`）→ symlink 到 `~/.pi/agent/<name>`（整目录链接，实时生效）
-- `models.json` → symlink（pi 只读它，不写）
+- `models.json` 由 `~/Projects/llm-tui/` 管理，Pi 通过 `~/.pi/agent/models.json` 软链接读取。
 - `simple-perm.json` → symlink（`simple-perm` 扩展只读它，不写）
 - `keybindings.json` → symlink，使用当前键位 id；`thinking-fold` 的 ctrl+t 冲突处理见下文
 - `settings.jsonc` → 解析注释与尾逗号后**合并**到 `~/.pi/agent/settings.json`，因为该文件 pi 会自己写入运行时键；读取使用本目录的零依赖 `jsonc.py`
@@ -187,21 +187,7 @@ pi 默认没有命令超时；扩展使用其 `killProcessTree` 超时路径结�
 
 ## models.json（provider/model override）
 
-用 symlink 管理，pi 通过 `ModelConfig.load()` 只读此文件。运行时文件按父目录定位：
-
-- `models-store.json` = `dirname(modelsPath)/models-store.json` → 落在 `~/.pi/agent/`，**不经过** symlink
-- `commandcode-models.json` = `join(getAgentDir(), "...")` → 同上
-
-两者都按目录拼接，不是按 symlink 解析，所以不会反向污染 dotfiles。
-
-升级/换机行为（`link_file` 逻辑）：
-
-| 本机状态 | 动作 |
-|---|---|
-| 无文件 | 建立 symlink |
-| 已是 symlink | skip |
-| 真实文件且与 dotfiles **相同** | 删掉换成 symlink（不丢内容） |
-| 真实文件且与 dotfiles **不同** | 报 conflict 并保留，不覆盖 |
+在 `~/Projects/llm-tui/models.json` 修改模型配置。`models-store.json` 和 `commandcode-models.json` 仍由 Pi 写入 `~/.pi/agent/`。
 
 ## 不要纳入版本控制
 
