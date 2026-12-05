@@ -21,6 +21,7 @@
  * Linux 需要 PATH 里有 bwrap（bubblewrap），macOS 用系统自带的 /usr/bin/sandbox-exec。
  */
 
+import { setPromptSection } from "./lib/prompt-section.ts";
 import { spawnSync } from "node:child_process";
 import { constants, existsSync, lstatSync, readFileSync, realpathSync, statSync, writeFileSync } from "node:fs";
 import { access, mkdir, readFile, writeFile } from "node:fs/promises";
@@ -1018,9 +1019,7 @@ export default function (pi: ExtensionAPI) {
 	};
 
 	pi.on("before_agent_start", (event, ctx) => {
-		const section = writeBoundarySection(ctx);
-		if (section) event.systemPromptOptions.sections.write_boundaries = section;
-		else delete event.systemPromptOptions.sections.write_boundaries;
+		return setPromptSection(event, "write_boundaries", writeBoundarySection(ctx));
 	});
 
 	const switchMode = (next: Mode, ctx: ExtensionContext) => {

@@ -43,7 +43,7 @@ await withPiExtensions(["simple-perm.ts"], async ({ agent, load, sandbox }) => {
 		isProjectTrusted: () => trusted,
 		sessionManager: { getEntries: () => [{ type: "custom", customType: "perm-mode", data: { mode: "ask" } }] },
 		ui: {
-			theme: { fg: (_color, text) => text },
+			theme: { fg: (_color, text) => text, getColorMode: () => "truecolor" },
 			setStatus: (_id, label) => { mode = label; },
 			notify: (text) => notices.push(text),
 			select: async () => { selectCalls++; return selected; },
@@ -61,6 +61,13 @@ await withPiExtensions(["simple-perm.ts"], async ({ agent, load, sandbox }) => {
 	trusted = true;
 	start();
 	assert.ok(boundary().includes(allowed));
+	const legacy = { systemPrompt: "base", systemPromptOptions: {} };
+	assert.match(hooks.get("before_agent_start")(legacy, ctx).systemPrompt, /<write_boundaries>\nsimple-perm ro：/);
+	flag = "yolo";
+	start();
+	assert.equal(hooks.get("before_agent_start")(legacy, ctx), undefined);
+	flag = "ro";
+	start();
 
 	// 真实 Pi write/edit 定义：用已经规范化的目标进行授权，正常新建/编辑语义不变。
 	const write = tools.get("write");

@@ -116,6 +116,7 @@ pi 默认没有命令超时；扩展使用其 `killProcessTree` 超时路径结�
 - 边界：仅处理 `bash`；`bg_run` 由后台任务面板管理，用户 `!` 命令由用户控制
 - `before_agent_start` 往 `systemPromptOptions.sections.bash_timeout` 写一行事实（各档秒数 +
   上界），说明当前超时设置
+- Pi Web 自带的旧 SDK 没有结构化提示段。两个扩展在这种环境下通过 hook 返回带对应标签的完整系统提示。
 - `bash-timeout` 不注册 footer chip。
 - 测试：`node pi/tests/bash-timeout-pick.mjs`（选档、幂等、配置解析/clamp，零依赖）、
   `node pi/tests/bash-timeout-smoke.mjs`（真 SDK 载入扩展，验注入/clamp/非 bash 工具不受影响/
