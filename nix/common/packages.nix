@@ -24,6 +24,7 @@
     file
     cmake
     gcc
+    tree
     ncdu
     eza
     dnsutils
