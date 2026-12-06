@@ -3,8 +3,20 @@
 {
   imports = [ ./gnome-xwayland-scaling ];
 
-  # Xbox 蓝牙手柄使用带震动指令节流的 xpadneo，保留默认震动强度。
+  # 让 Wine/Proton 可以使用内核提供的 Windows 线程同步机制。
+  boot.kernelModules = [ "ntsync" ];
+
   hardware.xpadneo.enable = true;
+
+  # 可选：让 xpadneo 使用两次震动写入之间等待 20 ms 的发送方式。
+  # boot.extraModprobeConfig = ''
+  #   options hid_xpadneo force_disable_hogp=1
+  # '';
+
+  # 可选：禁用 Intel AX211 蓝牙 USB 设备的自动休眠。
+  # services.udev.extraRules = ''
+  #   ACTION=="add|bind", SUBSYSTEM=="usb", ENV{DEVTYPE}=="usb_device", ATTR{idVendor}=="8087", ATTR{idProduct}=="0033", ATTR{power/control}="on"
+  # '';
 
   programs.steam = {
     enable = true;

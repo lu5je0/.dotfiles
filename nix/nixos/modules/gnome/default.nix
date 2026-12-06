@@ -68,10 +68,8 @@ in
     enableDefaultPath = false;
     serviceConfig = {
       OOMPolicy = "continue";
-      # 保护 Shell 免受内核 OOM 终止；不影响 systemd-oomd 的 cgroup 选择。
+      # 降低 GNOME Shell 被选为 OOM 目标的风险。
       OOMScoreAdjust = -1000;
-      # 同一用户层级的 oomd 监控跳过 Shell；根级或 user.slice 监控可能因所有权不同而忽略。
-      ManagedOOMPreference = "omit";
     };
   };
 
