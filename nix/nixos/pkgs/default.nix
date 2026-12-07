@@ -27,4 +27,5 @@ in
   trzsz-go = pkgs.callPackage (commonPkgs + "/trzsz-go") { };
   wechat = pkgs.callPackage ./wechat { };
   wps = pkgs.wpsoffice-cn;
+  yahei = pkgs.vista-fonts-chs;
 }
