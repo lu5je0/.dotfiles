@@ -14,22 +14,30 @@ function M.build_display_lines(result)
   local lines = {}
   local hls = {}
 
-  local function add_line(text, hl)
+  local function add_line(text, hl, col_start)
     table.insert(lines, text)
     if hl then
-      table.insert(hls, { row = #lines - 1, col_start = 0, col_end = -1, hl = hl })
+      table.insert(hls, { row = #lines - 1, col_start = col_start or 0, col_end = -1, hl = hl })
     end
   end
 
   local engine = result.engine or ''
+  if engine ~= '' then
+    add_line('[' .. engine .. ']', 'Identifier')
+  end
+
+  if result.pinyin then
+    for _, entry in ipairs(result.pinyin) do
+      local phonetic = entry.phonetic ~= '' and entry.phonetic or '—'
+      add_line(entry.char .. ' [' .. phonetic .. ']', 'Function', #entry.char + 1)
+    end
+    return lines, hls
+  end
+
   local phonetic = result.phonetic or ''
   local translation = trim(result.translation or '')
   local definition = trim(result.definition or '')
   local exchange = trim(result.exchange or '')
-
-  if engine ~= '' then
-    add_line('[' .. engine .. ']', 'Identifier')
-  end
   add_line('[' .. phonetic .. ']', 'Function')
 
   add_line('中文释义：', 'Title')

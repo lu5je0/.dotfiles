@@ -132,6 +132,12 @@ def print_result(result):
     if engine:
         print('[{}]'.format(engine))
 
+    if 'pinyin' in result:
+        for entry in result['pinyin']:
+            phonetic = color(entry['phonetic'] or '—', color_pattern.BLUE_PATTERN)
+            print(f"{entry['char']} [{phonetic}]")
+        return
+
     print('[{}]'.format(color(result.get('phonetic', ''), color_pattern.BLUE_PATTERN)))
     print('中文释义：')
     print(color(result.get('translation', ''), color_pattern.GREEN_PATTERN))

@@ -3,7 +3,8 @@
 Word translator CLI.
 
 Default behavior:
-- Query `hanzi` first for a single Chinese character, only after `wd --init`.
+- Query `hanzi` first for input made entirely of Chinese characters, after `wd --init`.
+  A single character shows its dictionary entry. Longer input shows each character and all its recorded readings on a separate line, with `—` for missing readings.
 - Query `stardict` first (offline), only after `wd --init`.
 - Fallback to `google` translator (online).
 
@@ -11,6 +12,7 @@ Default behavior:
 
 ```bash
 wd hello
+wd 银行业
 wd --say-only hello
 wd --no-say hello
 wd --json --no-say hello
@@ -59,6 +61,8 @@ uses `spd-say`. Windows uses `wsay`, and macOS uses `say -v Alex`. Use
 ```json
 {"ok": true, "result": {"word": "hello", "translation": "你好", "definition": "...", "phonetic": "həˈləʊ", "exchange": "", "engine": "stardict"}}
 ```
+
+For a multi-character `hanzi` result, `pinyin` contains ordered `{"char": "银", "phonetic": "yín"}` entries. Each entry uses ` / ` between readings and an empty string for missing readings.
 
 `wd --init` downloads the local dictionary dependencies into `XDG_DATA_HOME/wd` (default: `~/.local/share/wd`):
 

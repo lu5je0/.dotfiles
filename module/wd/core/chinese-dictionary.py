@@ -1,12 +1,19 @@
 import json
 import os
 import re
+import unicodedata
 
 from paths import hanzi_detail_path
 
 
-def is_single_hanzi(text: str) -> bool:
-    return bool(text) and len(text) == 1 and re.match(r'^[\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff]$', text)
+RECORD_START = re.compile(r'^\s*\{\s*"char"\s*:\s*"(.)"')
+SINGLE_HANZI = re.compile(r'[\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff]')
+
+
+def is_hanzi(char: str) -> bool:
+    return char == '〇' or unicodedata.name(char, '').startswith((
+        'CJK UNIFIED IDEOGRAPH-', 'CJK COMPATIBILITY IDEOGRAPH-',
+    ))
 
 
 class ChineseDictionaryEngine(object):
@@ -21,20 +28,31 @@ class ChineseDictionaryEngine(object):
     def is_available(self):
         return os.path.exists(self.detail_path) and os.path.getsize(self.detail_path) > 0
 
-    def _find_record(self, path: str, char: str):
-        needle = '"char" : "{}"'.format(char)
-        try:
-            with open(path, 'r', encoding='utf-8') as f:
-                for line in f:
-                    if needle not in line:
-                        continue
-                    line = line.strip()
-                    if line.endswith(','):
-                        line = line[:-1]
-                    return json.loads(line)
-        except Exception:
-            return None
-        return None
+    def _find_records(self, word: str):
+        pending = set(word)
+        records = {}
+        with open(self.detail_path, 'r', encoding='utf-8') as f:
+            for line in f:
+                match = RECORD_START.match(line)
+                if not match or match[1] not in pending:
+                    continue
+                char = match[1]
+                try:
+                    records[char] = json.loads(line.rstrip().rstrip(','))
+                except json.JSONDecodeError:
+                    continue
+                pending.remove(char)
+                if not pending:
+                    break
+        return records
+
+    def _format_phonetic(self, detail_record):
+        readings = [
+            pronunciation['pinyin']
+            for pronunciation in detail_record.get('pronunciations', [])
+            if pronunciation.get('pinyin')
+        ]
+        return ' / '.join(dict.fromkeys(readings))
 
     def _format_translation(self, detail_record):
         if not detail_record:
@@ -120,33 +138,35 @@ class ChineseDictionaryEngine(object):
         return '\n'.join(meta)
 
     def query(self, word: str):
-        if not is_single_hanzi(word):
+        if not word or not self.is_available():
+            return None
+        if len(word) == 1:
+            if not SINGLE_HANZI.fullmatch(word):
+                return None
+        elif not all(is_hanzi(char) for char in word):
             return None
 
-        if not self.is_available():
-            return None
-
-        detail_record = self._find_record(self.detail_path, word)
-        if not detail_record:
-            return None
-
-        pinyin_list = []
-        for pronunciation in detail_record.get('pronunciations', []):
-            pinyin = pronunciation.get('pinyin')
-            if pinyin:
-                pinyin_list.append(pinyin)
-
-        translation = self._format_translation(detail_record)
-        definition = self._format_definition(detail_record)
-
-        return {
+        records = self._find_records(word)
+        result = {
             'word': word,
-            'translation': translation,
-            'definition': definition,
-            'phonetic': ' / '.join(dict.fromkeys(pinyin_list)),
+            'translation': '',
+            'definition': '',
+            'phonetic': '',
             'exchange': '',
             'engine': self.name,
         }
+        if len(word) > 1:
+            phonetics = {char: self._format_phonetic(record) for char, record in records.items()}
+            result['pinyin'] = [{'char': char, 'phonetic': phonetics.get(char, '')} for char in word]
+            return result
+
+        detail_record = records.get(word)
+        if not detail_record:
+            return None
+        result['phonetic'] = self._format_phonetic(detail_record)
+        result['translation'] = self._format_translation(detail_record)
+        result['definition'] = self._format_definition(detail_record)
+        return result
 
 
 def create_engine():
