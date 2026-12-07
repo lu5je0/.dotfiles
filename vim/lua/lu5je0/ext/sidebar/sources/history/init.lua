@@ -653,7 +653,7 @@ local function show_selected(visual)
     commits[#commits + 1] = vim.deepcopy(by_key[key])
   end
   local opts = require('lu5je0.ext.git.common.net-diff').project(commits, h.repo_root)
-  local keeper = require('lu5je0.misc.env-keeper')
+  local keeper = require('lu5je0.ext.env-keeper')
   opts.mode = require('lu5je0.ext.sidebar.actions.diff_preview').get_mode()
   opts.changes_only = keeper.get('sidebar_diff_changes_only', false)
   require('lu5je0.ext.git.common.selected-diff').open(opts)

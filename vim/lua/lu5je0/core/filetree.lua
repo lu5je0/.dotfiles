@@ -23,7 +23,7 @@ function M.setup()
   end, { force = true })
 
   vim.api.nvim_create_user_command('TimeMachine', function()
-    M.open_path(require('lu5je0.misc.time-machine').get_path(), { print_path = true })
+    M.open_path(require('lu5je0.ext.time-machine').get_path(), { print_path = true })
   end, { force = true })
 end
 

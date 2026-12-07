@@ -101,6 +101,7 @@ local function new_tab_state(tabpage)
       histories = {},          -- undo / redo stacks by worktree root
       _last_git_root = nil,
       stash_jobs = {},
+      refresh_timer = nil,
       stash_folds = { pending = false, expand_dirs = nil },
       _is_loading = false,
       _first_located = false,   -- first <leader>gs entry on this tabpage parks on the first changed file
@@ -176,6 +177,7 @@ local function new_tab_state(tabpage)
       win_single = nil,
       buf_single = nil,
       refresh = nil,
+      check_worktree = nil,
       on_close = nil,
     },
   }

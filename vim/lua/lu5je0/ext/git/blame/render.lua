@@ -36,15 +36,11 @@ local function format_blame_text(text, max_width)
 end
 
 function M.redraw(bufnr, topline, botline)
-  if fn.has('nvim-0.10') == 1 then
-    api.nvim__redraw({
-      buf = bufnr,
-      range = topline and { topline, botline or topline } or nil,
-      statuscolumn = true,
-    })
-    return
-  end
-  vim.cmd('redrawstatus')
+  api.nvim__redraw({
+    buf = bufnr,
+    range = topline and { topline, botline or topline } or nil,
+    statuscolumn = true,
+  })
 end
 
 -- statuscol.nvim segment text callback. Hot path: must stay allocation-light.

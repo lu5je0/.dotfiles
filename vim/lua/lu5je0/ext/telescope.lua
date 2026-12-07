@@ -206,7 +206,7 @@ local function restore_last_search(group)
 end
 
 local function configure_ime_context(group, bufnr)
-  local ime = require('lu5je0.misc.ime')
+  local ime = require('lu5je0.ext.ime')
   local name = 'telescope:' .. bufnr
   ime.set_typing_context(name, true)
 

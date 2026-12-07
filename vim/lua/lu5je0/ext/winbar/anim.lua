@@ -36,7 +36,7 @@ end
 
 local function ensure_timer()
   if timer then return end
-  timer = (vim.uv or vim.loop).new_timer()
+  timer = vim.uv.new_timer()
   timer:start(STEP_MS, STEP_MS, vim.schedule_wrap(M.tick))
 end
 

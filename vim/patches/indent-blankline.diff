@@ -1,5 +1,5 @@
 diff --git a/lua/ibl/autocmds.lua b/lua/ibl/autocmds.lua
-index 65696ef..fdc10b6 100644
+index 55f2e00..a9f4797 100644
 --- a/lua/ibl/autocmds.lua
 +++ b/lua/ibl/autocmds.lua
 @@ -4,7 +4,6 @@ local M = {}
@@ -10,7 +10,15 @@ index 65696ef..fdc10b6 100644
  
      vim.api.nvim_create_autocmd("VimEnter", {
          group = group,
-@@ -38,15 +37,7 @@ M.setup = function()
+@@ -31,7 +30,6 @@ M.setup = function()
+         group = group,
+         pattern = "*",
+         callback = function(opts)
+-            buffer_leftcol[opts.buf] = nil
+             ibl.clear_buffer_state(opts.buf)
+         end,
+     })
+@@ -46,15 +44,7 @@ M.setup = function()
          group = group,
          pattern = "*",
          callback = function(opts)
@@ -28,24 +36,17 @@ index 65696ef..fdc10b6 100644
      })
      vim.api.nvim_create_autocmd("ColorScheme", {
 diff --git a/lua/ibl/init.lua b/lua/ibl/init.lua
-index 9428ce7..a7107b7 100644
+index a7736a3..b5ea1f2 100644
 --- a/lua/ibl/init.lua
 +++ b/lua/ibl/init.lua
-@@ -14,9 +14,31 @@ local M = {}
+@@ -14,8 +14,22 @@ local M = {}
  
  M.initialized = false
  
 ----@type table<number, { scope: TSNode?, left_offset: number, top_offset: number, tick: number }>
-+---@type table<string, { scope: TSNode?, top_offset: number, tick: number }>
- local global_buffer_state = {}
- 
-+---@param bufnr number
-+---@param winid number
-+---@return string
-+local get_state_key = (function()
-+    local cache = {}
-+    return function(bufnr, winid) local keys = cache[bufnr] or {}; cache[bufnr] = keys; keys[winid] = keys[winid] or (bufnr .. ":" .. winid); return keys[winid] end
-+end)()
+-local global_buffer_state = {}
++---@type table<number, table<number, number>>
++local window_ticks_by_buffer = {}
 +
 +local redraw_scheduled = false
 +local request_redraw = function()
@@ -60,21 +61,15 @@ index 9428ce7..a7107b7 100644
 +        end
 +    end)
 +end
-+
+ 
  ---@param bufnr number
  local clear_buffer = function(bufnr)
-     vt.clear_buffer(bufnr)
-@@ -24,15 +46,30 @@ local clear_buffer = function(bufnr)
+@@ -24,13 +38,18 @@ local clear_buffer = function(bufnr)
      for _, fn in pairs(hooks.get(bufnr, hooks.type.CLEAR)) do
          fn(bufnr)
      end
 -    global_buffer_state[bufnr] = nil
-+    local prefix = bufnr .. ":"
-+    for key, _ in pairs(global_buffer_state) do
-+        if key:sub(1, #prefix) == prefix then
-+            global_buffer_state[key] = nil
-+        end
-+    end
++    window_ticks_by_buffer[bufnr] = nil
  end
  
  ---@param config ibl.config.full
@@ -86,20 +81,11 @@ index 9428ce7..a7107b7 100644
 +
      if not config.enabled then
 -        for bufnr, _ in pairs(global_buffer_state) do
--            if not conf.get_config(bufnr).enabled then
--                clear_buffer(bufnr)
-+        local seen = {}
-+        for key, _ in pairs(global_buffer_state) do
-+            local bufnr = tonumber((key:match "^(%d+):"))
-+            if bufnr and not seen[bufnr] then
-+                seen[bufnr] = true
-+                if not conf.get_config(bufnr).enabled then
-+                    clear_buffer(bufnr)
-+                end
++        for bufnr, _ in pairs(window_ticks_by_buffer) do
+             if not conf.get_config(bufnr).enabled then
+                 clear_buffer(bufnr)
              end
-         end
-     end
-@@ -40,6 +77,18 @@ local setup = function(config)
+@@ -40,6 +59,18 @@ local setup = function(config)
      inlay_hints.setup()
      highlights.setup()
      autocmds.setup()
@@ -118,7 +104,7 @@ index 9428ce7..a7107b7 100644
      M.initialized = true
      M.refresh_all()
  end
-@@ -96,11 +145,7 @@ end
+@@ -96,11 +127,7 @@ end
  
  --- Refreshes indent-blankline in all buffers
  M.refresh_all = function()
@@ -131,7 +117,16 @@ index 9428ce7..a7107b7 100644
  end
  
  local debounced_refresh = setmetatable({
-@@ -148,14 +193,26 @@ end
+@@ -164,7 +191,7 @@ M.clear_buffer_state = function(bufnr)
+         timer:close()
+     end
+ 
+-    global_buffer_state[bufnr] = nil
++    window_ticks_by_buffer[bufnr] = nil
+     inlay_hints.clear_buffer_state(bufnr)
+     conf.clear_buffer_config(bufnr)
+ end
+@@ -173,14 +200,26 @@ end
  ---
  --- Only use this directly if you know what you are doing, consider `debounced_refresh` instead
  ---@param bufnr number
@@ -161,7 +156,7 @@ index 9428ce7..a7107b7 100644
          return
      end
  
-@@ -163,12 +220,17 @@ M.refresh = function(bufnr)
+@@ -188,12 +227,17 @@ M.refresh = function(bufnr)
          pairs(hooks.get(bufnr, hooks.type.ACTIVE) --[=[@as ibl.hooks.cb.active[]]=])
      do
          if not fn(bufnr) then
@@ -181,7 +176,7 @@ index 9428ce7..a7107b7 100644
      if top_offset > win_end then
          return
      end
-@@ -207,34 +269,27 @@ M.refresh = function(bufnr)
+@@ -232,38 +276,26 @@ M.refresh = function(bufnr)
          shiftwidth = vim.api.nvim_get_option_value("shiftwidth", { buf = bufnr }),
          smart_indent_cap = config.indent.smart_indent_cap,
      }
@@ -200,28 +195,60 @@ index 9428ce7..a7107b7 100644
      local empty_line_counter = 0
  
 -    local buffer_state = global_buffer_state[bufnr]
-+    local state_key = get_state_key(bufnr, winid or 0)
-+    local buffer_state = global_buffer_state[state_key]
-         or {
-             scope = nil,
+-        or {
+-            scope = nil,
 -            left_offset = -1,
-             top_offset = -1,
-             tick = 0,
-         }
- 
+-            top_offset = -1,
+-            tick = 0,
+-        }
+-
 -    local same_scope = (scope and scope:id()) == (buffer_state.scope and buffer_state.scope:id())
 -
 -    if not same_scope then
 -        inlay_hints.clear_buffer(bufnr)
--    end
++    local window_ticks = window_ticks_by_buffer[bufnr]
++    if not window_ticks then
++        window_ticks = {}
++        window_ticks_by_buffer[bufnr] = window_ticks
+     end
 -
 -    global_buffer_state[bufnr] = {
 -        left_offset = left_offset,
-+    global_buffer_state[state_key] = {
-         top_offset = top_offset,
-         scope = scope,
-         tick = buffer_state.tick + 1,
-@@ -308,28 +363,26 @@ M.refresh = function(bufnr)
+-        top_offset = top_offset,
+-        scope = scope,
+-        tick = buffer_state.tick + 1,
+-    }
++    local window = winid or 0
++    local tick = window_ticks[window] or 0
++    window_ticks[window] = tick + 1
+ 
+     local scope_col_start_single = -1
+     local scope_row_start, scope_col_start, scope_row_end, scope_col_end = -1, -1, -1, -1
+@@ -284,7 +316,7 @@ M.refresh = function(bufnr)
+     for i, line in ipairs(lines) do
+         local row = i + offset
+         for _, fn in pairs(skip_line_hooks) do
+-            if fn(buffer_state.tick, bufnr, row - 1, line) then
++            if fn(tick, bufnr, row - 1, line) then
+                 line_skipped[i] = true
+                 break
+             end
+@@ -314,7 +346,7 @@ M.refresh = function(bufnr)
+         for _, fn in
+             pairs(hooks.get(bufnr, hooks.type.WHITESPACE) --[=[@as ibl.hooks.cb.whitespace[]]=])
+         do
+-            whitespace_tbl = fn(buffer_state.tick, bufnr, scope_row - 1, whitespace_tbl)
++            whitespace_tbl = fn(tick, bufnr, scope_row - 1, whitespace_tbl)
+         end
+ 
+         -- calculate the scope index
+@@ -326,34 +358,31 @@ M.refresh = function(bufnr)
+         for _, fn in
+             pairs(hooks.get(bufnr, hooks.type.SCOPE_HIGHLIGHT) --[=[@as ibl.hooks.cb.scope_highlight[]]=])
+         do
+-            scope_index = fn(buffer_state.tick, bufnr, scope, scope_index)
++            scope_index = fn(tick, bufnr, scope, scope_index)
+         end
      end
  
      -- Repeat indent virtual text on wrapped lines when 'breakindent' is set.
@@ -237,7 +264,8 @@ index 9428ce7..a7107b7 100644
          end
  
          local whitespace = utils.get_whitespace(line)
--        local foldclosed = utils.get_foldclosed(bufnr, row)
+-        -- folds are only checked for the current buffer, skip the lookup otherwise
+-        local foldclosed = is_current_buffer and utils.get_foldclosed(bufnr, row) or -1
 -        if is_current_buffer and foldclosed == row and not has_empty_foldtext then
 -            local foldtext = utils.get_foldtextresult(bufnr, row)
 +        local foldclosed = utils.get_foldclosed(bufnr, row, winid)
@@ -256,7 +284,16 @@ index 9428ce7..a7107b7 100644
              goto continue
          end
  
-@@ -435,9 +488,6 @@ M.refresh = function(bufnr)
+@@ -435,7 +464,7 @@ M.refresh = function(bufnr)
+         for _, fn in
+             pairs(hooks.get(bufnr, hooks.type.WHITESPACE) --[=[@as ibl.hooks.cb.whitespace[]]=])
+         do
+-            whitespace_tbl = fn(buffer_state.tick, bufnr, row - 1, whitespace_tbl)
++            whitespace_tbl = fn(tick, bufnr, row - 1, whitespace_tbl)
+         end
+ 
+         last_whitespace_tbl = whitespace_tbl
+@@ -456,9 +485,6 @@ M.refresh = function(bufnr)
              scope_col_start_single
          )
  
@@ -266,7 +303,7 @@ index 9428ce7..a7107b7 100644
          -- Show exact scope
          local scope_col_start_draw = #whitespace
          local scope_show_end_cond = #whitespace_tbl > scope_col_start_single
-@@ -453,9 +503,12 @@ M.refresh = function(bufnr)
+@@ -474,9 +500,12 @@ M.refresh = function(bufnr)
                  end_col = #line,
                  hl_group = scope_hl.underline,
                  priority = config.scope.priority,
@@ -280,7 +317,7 @@ index 9428ce7..a7107b7 100644
          end
  
          -- Scope end
-@@ -464,9 +517,12 @@ M.refresh = function(bufnr)
+@@ -485,15 +514,18 @@ M.refresh = function(bufnr)
                  end_col = scope_col_end,
                  hl_group = scope_hl.underline,
                  priority = config.scope.priority,
@@ -294,7 +331,14 @@ index 9428ce7..a7107b7 100644
          end
  
          for _, fn in
-@@ -483,6 +539,7 @@ M.refresh = function(bufnr)
+             pairs(hooks.get(bufnr, hooks.type.VIRTUAL_TEXT) --[=[@as ibl.hooks.cb.virtual_text[]]=])
+         do
+-            virt_text = fn(buffer_state.tick, bufnr, row - 1, virt_text)
++            virt_text = fn(tick, bufnr, row - 1, virt_text)
+         end
+ 
+         -- Fix horizontal scroll
+@@ -508,6 +540,7 @@ M.refresh = function(bufnr)
                  virt_text_repeat_linebreak = repeat_indent or nil,
                  hl_mode = "combine",
                  priority = config.indent.priority,
@@ -303,58 +347,36 @@ index 9428ce7..a7107b7 100644
              })
          end
 diff --git a/lua/ibl/utils.lua b/lua/ibl/utils.lua
-index 91f035f..fa49468 100644
+index e6d7fd4..86b3a3b 100644
 --- a/lua/ibl/utils.lua
 +++ b/lua/ibl/utils.lua
-@@ -262,26 +262,31 @@ end
- ---@field tab_char_end string?
+@@ -265,14 +265,19 @@ end
+ ---@field leadtab_char_end string?
  
  ---@param bufnr number
 +---@param winid number?
  ---@return ibl.listchars
 -M.get_listchars = function(bufnr)
+-    ---@type vim.api.keyset.option
+-    local opts = { win = 0 }
+-    if bufnr ~= vim.api.nvim_get_current_buf() then
+-        local win = M.get_win(bufnr)
+-        opts = win and { win = win } or { scope = "global" }
 +M.get_listchars = function(bufnr, winid)
-     local listchars
--    ---@diagnostic disable-next-line
--    local list = vim.opt.list:get()
--    if list then
--        listchars = vim.opt.listchars:get()
-+    local list
 +    local win = winid
 +    if not win then
 +        if bufnr == vim.api.nvim_get_current_buf() then
-+            ---@diagnostic disable-next-line
-+            list = vim.opt.list:get()
-+            if list then
-+                listchars = vim.opt.listchars:get()
-+            end
++            win = 0
 +        else
 +            win = M.get_win(bufnr)
 +        end
      end
++    ---@type vim.api.keyset.option
++    local opts = win and { win = win } or { scope = "global" }
  
--    if bufnr ~= vim.api.nvim_get_current_buf() then
--        local win = M.get_win(bufnr)
--        if win then
--            list = vim.api.nvim_get_option_value("list", { win = win })
--            if list then
--                local raw_value = vim.api.nvim_get_option_value("listchars", { win = win })
--                listchars = {}
--                for _, key_value_str in ipairs(M.split(raw_value, ",")) do
--                    local key, value = unpack(M.split(key_value_str, ":"))
--                    listchars[vim.trim(key)] = value
--                end
-+    if win then
-+        list = vim.api.nvim_get_option_value("list", { win = win })
-+        if list then
-+            local raw_value = vim.api.nvim_get_option_value("listchars", { win = win })
-+            listchars = {}
-+            for key, value in raw_value:gmatch("([^:,]+):([^,]*)") do
-+                listchars[vim.trim(key)] = value
-             end
-         end
-     end
-@@ -348,12 +353,21 @@ M.has_end = function(line)
+     local list = vim.api.nvim_get_option_value("list", opts)
+     if list then
+@@ -354,12 +359,21 @@ M.has_end = function(line)
  end
  
  ---@param bufnr number
@@ -378,7 +400,7 @@ index 91f035f..fa49468 100644
          win = 0
          win_view = vim.fn.winsaveview()
          win_end = vim.fn.line "w$"
-@@ -379,47 +393,58 @@ end
+@@ -385,47 +399,55 @@ end
  
  ---@param bufnr number
  ---@param row number
@@ -423,6 +445,14 @@ index 91f035f..fa49468 100644
 +M.get_foldtextresult = function(bufnr, row, winid)
 +    local win = winid
 +    if not win and bufnr == vim.api.nvim_get_current_buf() then
++        return vim.fn.foldtextresult(row) or ""
++    end
++
++    win = win or M.get_win(bufnr)
++    if not win then
++        return ""
++    end
++    if win == vim.api.nvim_get_current_win() then
          return vim.fn.foldtextresult(row) or ""
 -    else
 -        local win = M.get_win(bufnr)
@@ -434,14 +464,6 @@ index 91f035f..fa49468 100644
 -            return vim.fn.foldtextresult(row) or ""
 -        end)
      end
-+
-+    win = win or M.get_win(bufnr)
-+    if not win then
-+        return ""
-+    end
-+    if win == vim.api.nvim_get_current_win() then
-+        return vim.fn.foldtextresult(row) or ""
-+    end
 +    return vim.api.nvim_win_call(win, function()
 +        ---@diagnostic disable-next-line: redundant-return-value
 +        return vim.fn.foldtextresult(row) or ""
@@ -452,16 +474,16 @@ index 91f035f..fa49468 100644
 +---@param winid number?
  ---@return boolean
 -M.has_empty_foldtext = function(bufnr)
-+M.has_empty_foldtext = function(bufnr, winid)
-     if vim.fn.has "nvim-0.10" == 0 then
-         return false
-     end
+-    if vim.fn.has "nvim-0.10" == 0 then
+-        return false
+-    end
 -    local win = M.get_win(bufnr)
++M.has_empty_foldtext = function(bufnr, winid)
 +    local win = winid or M.get_win(bufnr)
      if not win then
          return false
      end
-@@ -482,8 +507,9 @@ end
+@@ -508,8 +530,9 @@ end
  
  ---@param bufnr number
  ---@param config ibl.config
@@ -472,7 +494,7 @@ index 91f035f..fa49468 100644
      if not config.indent.repeat_linebreak then
          return false
      end
-@@ -491,7 +517,7 @@ M.has_repeat_indent = function(bufnr, config)
+@@ -517,7 +540,7 @@ M.has_repeat_indent = function(bufnr, config)
          return false
      end
  

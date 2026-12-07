@@ -1,11 +1,7 @@
 -- multicursor 原生按键适配测试（仅 Neovim 0.13+）。
 -- Usage: cd vim && nvim --headless -u NONE -l tests/ext/multicursor/keys_spec.lua
 --
--- 通过原生模块和 follow 选项探测能力；新版 nightly 不再提供 nvim_mcursor。
--- 不支持原生 multicursor 时 SKIP（退出码 0）。
--- 所以要在 0.13+ 下跑整套测试才能覆盖这里：NVIM_TEST_BIN 不能把 0.12 的外层“升级”成可跑，
--- 因为 0.12 的 rpcrequest 对着 0.13 子进程会挂死（native RPC 不兼容）。
--- NVIM_TEST_BIN 仅在「外层已是 0.13、想指定另一个 0.13 二进制」时有用。
+-- NVIM_TEST_BIN 可指定子进程使用的 Neovim 0.13 二进制。
 --
 -- 为什么用 RPC 子进程而不是直接在当前 nvim 内测：
 --   multicursor 的 CmdAtom / follow-mode 只在「真实按键」路径上才被捕获，
@@ -20,13 +16,6 @@ local function nvim_bin()
 end
 
 local rtp = vim.fn.fnamemodify(debug.getinfo(1, 'S').source:sub(2), ':p:h:h:h:h')
-vim.opt.rtp:append(rtp)
-
-if not require('lu5je0.ext.multicursor').supported then
-  assert(vim.fn.exists('+follow') == 0, 'native multicursor was incorrectly disabled')
-  print('SKIP: native multicursor is unavailable in this Neovim build')
-  os.exit(0)
-end
 
 local chan = vim.fn.jobstart({ nvim_bin(), '--embed', '--headless', '-u', 'NONE', '-i', 'NONE', '-n', '--cmd', 'set rtp+=' .. rtp }, { rpc = true })
 if chan <= 0 then

@@ -17,11 +17,27 @@ ext_load({
   end,
 })
 
+ext_load({
+  name = 'terminal',
+  config = function()
+    require('lu5je0.ext.terminal').setup()
+  end,
+  keys = {
+    { '<D-i>', mode = { 'n', 'i', 't' } },
+    { '<M-i>', mode = { 'n', 'i', 't', 'x' } },
+    { '<C-}>', mode = { 'n', 'i', 't' }, count = true },
+    { '<leader>go', mode = { 'n' } },
+  },
+  cmd = { 'ToggleTerm', 'TermExec' },
+  command_options = { count = 0, nargs = '?' },
+  event = { 'TermOpen' },
+})
+
 -- clipboard
 ext_load({
   name = 'clipboard',
   config = function()
-    require('lu5je0.misc.clipboard').setup()
+    require('lu5je0.ext.clipboard').setup()
   end,
   event = { 'ExtVeryLazy' },
   keys = {
@@ -65,7 +81,7 @@ ext_load({
   name = 'ime',
   config = function()
     if vim.fn.has('gui') == 0 then
-      require('lu5je0.misc.ime').setup()
+      require('lu5je0.ext.ime').setup()
     end
   end,
   event = { 'InsertEnter', 'CursorHold', 'ExtVeryLazy' },
@@ -78,7 +94,7 @@ ext_load({
 ext_load({
   name = 'json-helper',
   config = function()
-    require('lu5je0.misc.json-helper').setup()
+    require('lu5je0.ext.json-helper').setup()
   end,
   cmd = { 'Json', 'JsonCompress', 'JsonExtract', 'JsonCopyPath', 'JsonFormat', 'JsonSortByKey', 'Jq', 'JsonFixNonStringKey' }
 })
@@ -87,7 +103,7 @@ ext_load({
 ext_load({
   name = 'junkfile',
   config = function()
-    require('lu5je0.misc.junkfile').setup()
+    require('lu5je0.ext.junkfile').setup()
   end,
   cmd = { 'JunkFileNew', 'JunkFileSaveAs' }
 })
@@ -96,7 +112,7 @@ ext_load({
 ext_load({
   name = 'formatter',
   config = function()
-    local formatter = require('lu5je0.misc.formatter.formatter')
+    local formatter = require('lu5je0.ext.formatter.formatter')
     formatter.setup {
       format_priority = {
         [{ 'javascript' }] = { formatter.FORMAT_TOOL_TYPE.LSP, formatter.FORMAT_TOOL_TYPE.EXTERNAL },
@@ -184,7 +200,7 @@ ext_load({
 ext_load({
   name = 'var-naming-converter',
   config = function()
-    require('lu5je0.misc.var-naming-converter').key_mapping()
+    require('lu5je0.ext.var-naming-converter').key_mapping()
   end,
   keys = {
     { mode = { 'x', 'n' }, '<leader>cn' },
@@ -195,8 +211,8 @@ ext_load({
 ext_load({
   name = 'code-runner',
   config = function()
-    require('lu5je0.misc.code-runner').key_mapping()
-    require('lu5je0.misc.code-runner').create_command()
+    require('lu5je0.ext.code-runner').key_mapping()
+    require('lu5je0.ext.code-runner').create_command()
   end,
   keys = {
     { mode = { 'n' }, '<leader>rr' },
@@ -209,7 +225,7 @@ ext_load({
 ext_load({
   name = 'quit-prompt',
   config = function()
-    require('lu5je0.misc.quit-prompt').setup()
+    require('lu5je0.ext.quit-prompt').setup()
   end,
   keys = {
     { mode = { 'n' }, '<leader>q' },
@@ -220,7 +236,7 @@ ext_load({
 ext_load({
   name = 'redir',
   config = function()
-    require('lu5je0.misc.redir')
+    require('lu5je0.ext.redir')
   end,
   cmd = { 'Redir' },
   complete = true,
@@ -229,7 +245,7 @@ ext_load({
 ext_load({
   name = 'base64',
   config = function()
-    require('lu5je0.misc.base64').create_command()
+    require('lu5je0.ext.base64').create_command()
   end,
   cmd = { 'Base64Decode', 'Base64Encode' }
 })
@@ -237,7 +253,7 @@ ext_load({
 ext_load({
   name = 'gmt',
   config = function()
-    require('lu5je0.misc.gmt').create_command()
+    require('lu5je0.ext.gmt').create_command()
   end,
   cmd = { 'TimestampToggle' }
 })
@@ -245,7 +261,7 @@ ext_load({
 ext_load({
   name = 'timestamp',
   config = function()
-    require('lu5je0.misc.timestamp').setup()
+    require('lu5je0.ext.timestamp').setup()
   end,
   cmd = { 'TimestampModify', 'TimestampShow', 'TimestampReplaceAll' }
 })
@@ -253,7 +269,7 @@ ext_load({
 ext_load({
   name = 'set-operation',
   config = function()
-    require('lu5je0.misc.set-operation').setup()
+    require('lu5je0.ext.set-operation').setup()
   end,
   cmd = { 'SetOperation' }
 })
@@ -261,7 +277,7 @@ ext_load({
 ext_load({
   name = 'line-tools',
   config = function()
-    require('lu5je0.misc.line-tools').setup()
+    require('lu5je0.ext.line-tools').setup()
   end,
   cmd = { 'KeepLines', 'DelLines', 'KeepMatchs' }
 })
@@ -279,7 +295,7 @@ ext_load({
 ext_load({
   name = 'calculator',
   config = function()
-    require('lu5je0.misc.calculator').setup()
+    require('lu5je0.ext.calculator').setup()
   end,
   keys = {
     { mode = { 'n' }, '<leader>a' },
@@ -290,7 +306,7 @@ ext_load({
 ext_load({
   name = 'translator',
   config = function()
-    require('lu5je0.misc.translator').setup({
+    require('lu5je0.ext.translator').setup({
       width = 50
     })
   end,
@@ -347,21 +363,6 @@ ext_load({
   cmd = { 'GitStatusLog' }
 })
 
--- lazy_load({
---   config = function()
---     require('lu5je0.ext.plugins_helper').load_plugin('nvim-ufo')
---   end,
---   keys = {
---     { mode = { 'n' }, 'zc' },
---     { mode = { 'n' }, 'zo' },
---     { mode = { 'n' }, 'zM' },
---     { mode = { 'n' }, 'zR' },
---     { mode = { 'n' }, 'zl' },
---     defer = 60,
---   },
---   event = { 'CursorHold' }
--- })
-
 -- snippets
 -- require('lu5je0.core.snippets').setup()
 
@@ -372,13 +373,6 @@ ext_load({
   end,
 })
 
--- require('lu5je0.misc.dirbuf-hijack').setup()
--- ext_load({
---   name = 'oil-hijack',
---   config = function()
---     require('lu5je0.misc.oil-hijack').setup()
---   end,
--- })
 ext_load({
   name = 'fs-edit-hijack',
   config = function()
@@ -402,7 +396,7 @@ ext_load({
 ext_load({
   name = 'time-machine',
   config = function()
-    require('lu5je0.misc.time-machine').setup()
+    require('lu5je0.ext.time-machine').setup()
   end,
   event = { 'ExtVeryLazy' },
 })

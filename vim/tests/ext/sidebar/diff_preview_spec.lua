@@ -113,7 +113,7 @@ end)
 
 local fixture = vim.fn.tempname() .. '-diff-preview'
 local previous_cwd = vim.fn.getcwd()
-local env_keeper = require('lu5je0.misc.env-keeper')
+local env_keeper = require('lu5je0.ext.env-keeper')
 local original_get, original_set = env_keeper.get, env_keeper.set
 local original_system, original_readfile = vim.system, vim.fn.readfile
 local fetch_count = 0
@@ -291,7 +291,7 @@ r.run('real d, c and Space input does not wait for longer mappings or timeoutlen
     vim.g.mapleader = ','
     preview.toggle_follow = function() vim.g.last_toggle = 'follow_preview' end
     vim.keymap.set('n', '<Space><Space>', function() error('global double Space must not run') end)
-    local keeper = require('lu5je0.misc.env-keeper')
+    local keeper = require('lu5je0.ext.env-keeper')
     keeper.get = function(_, default) return default end
     keeper.set = function(key) vim.g.last_toggle = key end
     state.buf = vim.api.nvim_get_current_buf()

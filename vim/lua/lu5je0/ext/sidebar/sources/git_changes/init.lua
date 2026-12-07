@@ -12,6 +12,7 @@ local locate_mod = require('lu5je0.ext.sidebar.sources.git_changes.locate')
 local git_status = require('lu5je0.ext.sidebar.git_status')
 
 local M = { preview_kind = 'diff' }
+local REFRESH_INTERVAL_MS = 1000
 
 -- ── status → highlight tables ───────────────────────────
 
@@ -234,6 +235,11 @@ end
 
 function M.leave(ctx)
   local ts = ctx.state.git_changes
+  if ts.refresh_timer then
+    ts.refresh_timer:stop()
+    ts.refresh_timer:close()
+    ts.refresh_timer = nil
+  end
   ts.stash_folds.pending = false
   for request in pairs(ts.stash_jobs) do
     if request.job then
@@ -502,7 +508,7 @@ local function restore_target(target)
     if item.node._is_stash then ref = item.node.stash_ref end
     if section == target.section and ref == target.ref and view.item_has_path(item, target.path) then
       vim.api.nvim_win_set_cursor(state.win, { i, 0 })
-      return
+      return i
     end
   end
 end
@@ -511,7 +517,35 @@ local function render_keep_cursor()
   local item = view.current_item(state.git_changes.display_items)
   local target = item and cursor_target(item)
   M.render()
-  if target then restore_target(target) end
+  if target then return restore_target(target) end
+end
+
+function M.enter(ctx)
+  M.render()
+  local ts = ctx.state
+  if ts.git_changes.refresh_timer then return end
+
+  local timer = vim.uv.new_timer()
+  ts.git_changes.refresh_timer = timer
+  timer:start(REFRESH_INTERVAL_MS, REFRESH_INTERVAL_MS, vim.schedule_wrap(function()
+    if ts.git_changes.refresh_timer ~= timer or not lifecycle.is_current(ctx) then return end
+    require('lu5je0.ext.sidebar.actions.diff_preview').check_worktree()
+    if ts.git_status.running or ts.git_status.timer then return end
+
+    git_status.refresh_for(ctx.tabpage, function(success, changed)
+      if not success or not changed or not lifecycle.is_current(ctx) then return end
+      local preview = ts.preview
+      local follows_cursor = preview.active and preview.line == vim.api.nvim_win_get_cursor(ts.win)[1]
+      local line = render_keep_cursor()
+      if follows_cursor then
+        if line then
+          preview.line = line
+        else
+          require('lu5je0.ext.sidebar.actions.preview').stop_for(ts)
+        end
+      end
+    end)
+  end))
 end
 
 local function expand_stash(entry)

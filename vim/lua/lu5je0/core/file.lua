@@ -25,7 +25,7 @@ end
 
 function M.save_buffer()
   local bufname = vim.api.nvim_buf_get_name(0)
-  if vim.startswith(bufname, 'oil') or vim.startswith(bufname, 'zipfile') then
+  if vim.startswith(bufname, 'zipfile') then
     vim.cmd(':w')
     return
   end

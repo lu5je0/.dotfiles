@@ -4,7 +4,7 @@ local root = vim.fn.fnamemodify(debug.getinfo(1, 'S').source:sub(2), ':p:h:h:h:h
 vim.opt.runtimepath:prepend(root .. '/vim')
 local h = dofile(root .. '/vim/tests/ext/sidebar/helpers.lua')
 local r = h.make_runner()
-package.loaded['lu5je0.misc.env-keeper'] = {
+package.loaded['lu5je0.ext.env-keeper'] = {
   get = function(_, default)
     return default
   end,

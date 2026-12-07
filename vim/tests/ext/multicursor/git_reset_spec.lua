@@ -1,11 +1,6 @@
 -- Real-key regressions: edit with native multicursors, then reset through the actual Git/DiffBase mappings.
 -- Usage: cd vim && nvim --headless -u NONE -i NONE -n -l tests/ext/multicursor/git_reset_spec.lua
 local rtp = vim.fn.fnamemodify(debug.getinfo(1, 'S').source:sub(2), ':p:h:h:h:h')
-vim.opt.rtp:append(rtp)
-if not require('lu5je0.ext.multicursor').supported then
-  print('SKIP: native multicursor is unavailable in this Neovim build')
-  os.exit(0)
-end
 
 local plugin = vim.fn.stdpath('data') .. '/lazy/gitsigns.nvim'
 local children, repos = {}, {}

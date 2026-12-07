@@ -35,6 +35,10 @@ await withPiExtensions(["bash-timeout.ts"], async ({ load, sandbox }) => {
 	const sections = {};
 	hooks.get("before_agent_start")({ systemPromptOptions: { sections } });
 	assert.match(sections.bash_timeout, /60 秒.*21600 秒/);
+	const legacy = { systemPrompt: "base", systemPromptOptions: {} };
+	const result = hooks.get("before_agent_start")(legacy);
+	assert.match(result.systemPrompt, /^base\n\n<bash_timeout>[\s\S]*60 秒[\s\S]*<\/bash_timeout>$/);
+	assert.deepEqual(legacy.systemPromptOptions, {});
 	assert.notEqual(globalThis.__piFooterProviders?.has("bash-timeout"), true);
 	console.log("bash-timeout-smoke: 全部通过");
 });

@@ -1,7 +1,7 @@
 local blob_store = require('lu5je0.ext.git.line-log.blob-store')
 local core = require('lu5je0.ext.git.line-log.core')
 local ui = require('lu5je0.ext.git.line-log.ui')
-local env_keeper = require('lu5je0.misc.env-keeper')
+local env_keeper = require('lu5je0.ext.env-keeper')
 local config = require('lu5je0.ext.git.config')
 
 local M = {}

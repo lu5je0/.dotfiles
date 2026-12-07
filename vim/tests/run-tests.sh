@@ -7,7 +7,7 @@ cd -- "${SCRIPT_DIR}/.."
 
 run_spec() {
   case "$1" in
-    "${SCRIPT_DIR}/misc/cron-parser_spec.lua")
+    "${SCRIPT_DIR}/ext/cron-parser_spec.lua")
       DOTFILES_ROOT="${DOTFILES_ROOT}" TZ=UTC luajit "$1"
       ;;
     *)

@@ -82,7 +82,7 @@
   正常退出/异常（`main()` 的 `finally` + `atexit`）、`SIGTERM`/`SIGHUP`/`SIGQUIT`、
   `SIGTSTP` 挂起（挂起期间 shell 要能用，`SIGCONT` 后重新关闸）。
   修改入口与退出流程时保留这些恢复路径。
-- **IME 协议字节一致性**：`zsh/vi-im-switch.zsh`、nvim 的 `misc/ime/osc/backend.lua`、
+- **IME 协议字节一致性**：`zsh/vi-im-switch.zsh`、nvim 的 `ext/ime/osc/backend.lua`、
   `kitty/tabpick.py`、`wezterm/tabpick.py` 使用相同的 base64 序列，kitty 在 `vt-parser.c` 中直接匹配。
   规则见 kitty fork 的
   `AGENTS.md`「特性：按 window 彻底禁用输入法」。

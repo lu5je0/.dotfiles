@@ -1,14 +1,28 @@
-{ ... }:
+{ config, lib, ... }:
 
 {
-  systemd.oomd = {
-    enable = true;
-    # 使用 NixOS 内建的压力监控，覆盖系统服务、SSH 登录会话和用户服务。
-    # 模块默认压力阈值为 80%，持续时间沿用 systemd 默认的 30 秒。
-    enableSystemSlice = true;
-    enableUserSlices = true;
-  };
+  systemd.oomd.enable = false;
 
-  # 全局 swap 兜底：内存和 swap 使用率都超过默认的 90% 时选择 cgroup 终止。
-  systemd.slices."-".sliceConfig.ManagedOOMSwap = "kill";
+  services.earlyoom = {
+    enable = true;
+    extraArgs = lib.optionals config.services.desktopManager.gnome.enable [
+      "--ignore"
+      # earlyoom 匹配内核进程名，Nix 包装的进程名可能带点并被截断。
+      (
+        "^("
+        + lib.concatStringsSep "|" [
+          "gdm(-session-wor|-wayland-ses|-x-session)?"
+          "[.]?gnome-shell(-wr|-cal?)?"
+          "[.]?gnome-session(-[bcis]?)?"
+          "[.]?gnome-keyring(-d?)?"
+          "[.]?gnome-remote-de?"
+          "[.]org[.]gnome[.](Shel|Scre)"
+          "[.]?gsd-[a-z0-9-]+"
+          "[.]?mutter(-x11-fram?)?"
+          "Xwayland"
+        ]
+        + ")$"
+      )
+    ];
+  };
 }

@@ -185,7 +185,7 @@ Git Changes tab 由 `lua/lu5je0/ext/sidebar/` 提供。`<leader>gs` 打开/定�
 - 无外部插件依赖
 - 需要 git 命令行工具
 - `lua/lu5je0/ext/statuscol.lua` 在自定义 segment 中渲染 blame 并把右键事件路由到 blame 模块；本模块不反向依赖 statuscol
-- History、Changes 和 line-log 的窗口均使用全行 cursorline，与 NvimTree 一致
+- History、Changes 和 line-log 的窗口均使用全行 cursorline
 
 ## 懒加载
 

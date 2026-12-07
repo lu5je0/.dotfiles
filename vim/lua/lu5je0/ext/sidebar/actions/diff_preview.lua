@@ -1,7 +1,7 @@
 local state = require('lu5je0.ext.sidebar.state')
 local config = require('lu5je0.ext.sidebar.config')
 local ui = require('lu5je0.core.ui')
-local env_keeper = require('lu5je0.misc.env-keeper')
+local env_keeper = require('lu5je0.ext.env-keeper')
 
 local M = {}
 local preview_winhighlight = 'Normal:Normal,NormalFloat:Normal,FloatBorder:Fg'
@@ -18,23 +18,34 @@ local function bytes_look_binary(data)
 end
 
 local function read_worktree(abs_path, max_bytes)
-  if vim.fn.filereadable(abs_path) ~= 1 then
-    return { lines = {}, kind = 'missing' }
-  end
   local stat = vim.uv.fs_stat(abs_path)
+  if vim.fn.filereadable(abs_path) ~= 1 then
+    return { lines = {}, kind = 'missing' }, stat
+  end
   if stat and stat.size and stat.size > max_bytes then
-    return { lines = { string.format('[file too large: %d bytes, limit %d]', stat.size, max_bytes) }, kind = 'too_large' }
+    local message = string.format('[file too large: %d bytes, limit %d]', stat.size, max_bytes)
+    return { lines = { message }, kind = 'too_large' }, stat
   end
   local fd = vim.uv.fs_open(abs_path, 'r', 438)
   if not fd then
-    return { lines = {}, kind = 'missing' }
+    return { lines = {}, kind = 'missing' }, stat
   end
   local probe = vim.uv.fs_read(fd, 8192, 0)
   vim.uv.fs_close(fd)
   if bytes_look_binary(probe) then
-    return { lines = { '[binary file]' }, kind = 'binary' }
+    return { lines = { '[binary file]' }, kind = 'binary' }, stat
   end
-  return { lines = vim.fn.readfile(abs_path), kind = 'text' }
+  local ok, lines = pcall(vim.fn.readfile, abs_path)
+  if not ok then
+    return { lines = {}, kind = 'missing' }, stat
+  end
+  return { lines = lines, kind = 'text' }, stat
+end
+
+local function worktree_version(stat)
+  if stat then
+    return { stat.dev, stat.ino, stat.size, stat.mtime, stat.ctime }
+  end
 end
 
 local function git_show_to_lines(spec, max_bytes, cb, cwd)
@@ -183,6 +194,7 @@ local function close_for(ts)
   d.win_single = nil
   d.buf_single = nil
   d.refresh = nil
+  d.check_worktree = nil
   for _, win in pairs(windows) do
     if vim.api.nvim_win_is_valid(win) then
       vim.api.nvim_win_close(win, true)
@@ -211,6 +223,11 @@ function M.refresh()
   end
   d.refresh()
   return true
+end
+
+function M.check_worktree()
+  local check = dp().check_worktree
+  if check then check() end
 end
 
 -- ── mode (single | dual) ───────────────────────────────────────────────
@@ -259,6 +276,8 @@ function M.show(item, on_state_change)
   local pending = targets.left_title:find('HEAD') and 3 or 2
   local left_data, right_data, head_short
   local unified_sources
+  local right_version
+  local checking_worktree = false
   local rendered = false
   local content_shown = false
   local timeout_timer
@@ -470,7 +489,29 @@ function M.show(item, on_state_change)
     end
   end
 
-  local function render_preview()
+  local render_preview
+  local function check_worktree()
+    if not rendered or checking_worktree then return end
+    checking_worktree = true
+    vim.uv.fs_stat(targets.right.path, vim.schedule_wrap(function(err, stat)
+      checking_worktree = false
+      if generation ~= d.generation or vim.api.nvim_get_current_tabpage() ~= tabpage
+        or ts.active_tab_idx ~= source_idx then return end
+      if err and err:sub(1, 6) ~= 'ENOENT' and err:sub(1, 7) ~= 'ENOTDIR' then return end
+      if vim.deep_equal(right_version, worktree_version(stat)) then return end
+
+      right_data, stat = read_worktree(targets.right.path, max_bytes)
+      right_version = worktree_version(stat)
+      unified_sources = nil
+      if d.buf_right then
+        local ft = vim.filetype.match({ filename = node.abs_path })
+        set_buffer_content(d.buf_right, right_data.lines, right_data.kind == 'text' and ft or '')
+      end
+      render_preview()
+    end))
+  end
+
+  render_preview = function()
     if generation ~= dp(ts).generation or vim.api.nvim_get_current_tabpage() ~= tabpage or ts.active_tab_idx ~= source_idx then return end
     local d = dp(ts)
     local single = M.get_mode() == 'single'
@@ -506,6 +547,7 @@ function M.show(item, on_state_change)
       content_shown = true
     end
     d.refresh = render_preview
+    d.check_worktree = targets.right.kind == 'worktree' and check_worktree or nil
     if on_state_change then on_state_change('diff') end
     if restore_focus then
       vim.api.nvim_set_current_win(d.win_single or d.win_left)
@@ -574,8 +616,9 @@ function M.show(item, on_state_change)
     pending = pending - 1
     maybe_render()
   end, cwd)
-  fetch_source(targets.right, max_bytes, function(data)
+  fetch_source(targets.right, max_bytes, function(data, stat)
     right_data = data
+    right_version = worktree_version(stat)
     pending = pending - 1
     maybe_render()
   end, cwd)

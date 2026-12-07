@@ -5,7 +5,7 @@ local config = require('lu5je0.ext.sidebar.config')
 local folds = require('lu5je0.ext.sidebar.folds')
 local source_base = require('lu5je0.ext.sidebar.source_base')
 local view = require('lu5je0.ext.sidebar.view')
-local env_keeper = require('lu5je0.misc.env-keeper')
+local env_keeper = require('lu5je0.ext.env-keeper')
 
 local M = {}
 

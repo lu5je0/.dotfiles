@@ -16,31 +16,15 @@
 --   ]C / [C  跳下 / 上一个 cursor
 --   g CTRL-A 每个 cursor 插入递增数字
 --
--- 通过原生模块和 follow 选项探测支持；新版 nightly 已移除 nvim_mcursor API。
-
 local M = {}
 local cursor_guard = require('lu5je0.ext.multicursor.guard')
-M.supported = cursor_guard.supported
-
--- 不支持时（0.12）也导出 setup，让 ext-config 可以无条件调用。
-M.setup = function() end
-
-if not M.supported then
-  return M
-end
-
 local mc = require('vim._core.mcursor')
 local ns = vim.api.nvim_create_namespace('nvim.multicursor')
 local session_patterns = {} ---@type table<integer, string>
 
 --- @param pos integer[] {row_1based, col_0based}
 local function add_cursor(pos)
-  if type(vim.api.nvim_mcursor) == 'function' then
-    -- 兼容仍提供该接口的早期 0.13 nightly。
-    vim.api.nvim_mcursor(0, pos)
-  else
-    vim.api.nvim_buf_set_extmark(0, ns, pos[1] - 1, pos[2], {})
-  end
+  vim.api.nvim_buf_set_extmark(0, ns, pos[1] - 1, pos[2], {})
 end
 
 local function clear_session_state(buf)

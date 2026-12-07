@@ -1,7 +1,7 @@
 # Multicursor
 
 - `init.lua` 注册按键并管理会话，`guard.lua` 保护批量编辑，`gitsigns.lua` 和 `diff-base.lua` 提供 Git 恢复映射的适配。
-- `ext-config.lua` 在启动时初始化多光标。能力探测统一使用 `require('lu5je0.ext.multicursor').supported`，以兼容原生 API 不同的 0.13 nightly。
+- `ext-config.lua` 在启动时初始化多光标。通过 `nvim.multicursor` 命名空间的 extmark 添加光标。
 - 原生 cursor 使用 normal-mode 语义；`<C-n>`、`<M-n>`、`\A` 完成后开启 follow。添加或移动 cursor 的主体必须 `vim.schedule` 出 typed CmdAtom，避免 LHS replay 级联；移动 primary 前用 `2q=` 关闭 follow，完成后用 `1q=` 恢复。
 - `<C-n>` 连按复用首次 pattern，`<C-n>` / `\A` 同时写入 `@/` 和 `session_patterns`；保留整词边界，不能随光标变化重新取词。
 - x-mode 回调通过 `vim.fn.mode()` 判断选区类型，不能依赖此时为空的 `visualmode()`；退出选区后显式使用左上角位置。

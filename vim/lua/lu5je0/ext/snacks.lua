@@ -246,7 +246,7 @@ local function patch_snacks_image_convert_cache()
   convert_mod.convert = function(opts)
     local instance = orig_convert(opts)
     if instance and instance.steps and instance.src then
-      local uv = vim.uv or vim.loop
+      local uv = vim.uv
       local src_stat = uv.fs_stat(instance.src)
       if src_stat then
         for _, step in ipairs(instance.steps) do

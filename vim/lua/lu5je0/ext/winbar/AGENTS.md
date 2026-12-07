@@ -9,12 +9,11 @@
 ```
 ext/winbar/
 ├── init.lua        -- 入口：setup()，导出 buffer_name_map
-├── config.lua      -- 选项、offsets 表、keymap 注册（setup_keymaps 延迟到 vim.schedule）
+├── config.lua      -- 选项、keymap 注册（setup_keymaps 延迟到 vim.schedule）
 ├── highlights.lua  -- 动态颜色推导（derive_colors → apply）
 ├── state.lua       -- buffer 名称、全局/per-window 顺序、pick 与拖动状态
 ├── naming.lua      -- Untitled-N gap-fill 命名分配器
 ├── render.lua      -- winbar 字符串、截断、鼠标点击区域与动画布局
-├── offsets.lua     -- 检测左侧 sidebar 窗口，生成 offset 填充块
 ├── actions.lua     -- cycle / go_to_ordinal / close_left / close_right / close_others
 ├── drag.lua        -- 拖动重排：LeftDrag/LeftRelease expr 映射 + 列命中 + move
 ├── canvas.lua      -- 单元格画布：解析 segment markup → cells，可重叠/裁剪落位再序列化
@@ -24,15 +23,12 @@ ext/winbar/
 └── autocmds.lua    -- 单 augroup 'winbar'，事件触发 debounced refresh
 ```
 
-`ext/bufferline.lua` 是兼容 shim：`require + setup()` + 返回模块。
-
 ## 架构约定
 
 - **颜色动态推导**：`highlights.apply()` 从当前 colorscheme 的 `Normal`、`Comment`、`String`、`TabLineSel`、`DiagnosticError`、`WinSeparator` 读取颜色，经 `shade()` 计算后设置所有 `BufferLine*` 高亮组。`ColorScheme` autocmd 重新应用。
 - **Devicon 组合高亮**：`render.lua` 为每个文件 icon 创建 `BufferLineIcon_<iconHl>_<tabHl>` 组（icon fg + tab bg）。`ColorScheme` 时通过 `clear_icon_hl_cache()` 清除缓存。
 - **Truncation**：放不下时从两侧平衡裁剪，当前 buffer 始终保留。左/右显示 ` N <arrow> ` 标记。
 - **Tab 页指示器**：多 tabpage 时右对齐显示可点击的 tab 编号。
-- **Offset**：扫描 tabpage 左侧窗口，按 filetype 匹配 `config.offsets`，手动空格填充居中，末尾追加 `█` separator。宽度 = `win_width + 1`（含 window separator 列）。
 - **装配**：`ext-config.lua` 通过 `ext_load` 加载；setup 同步执行 `highlights.apply`、注册 autocmd 并设置 winbar；`commands` 和 `config.setup_keymaps` 延迟到 `vim.schedule`。
 - **拖动重排**（Chrome 风格）：`render.lua` 每次渲染把可见 tab 的列区间写入 `state.tab_regions[win]`（`wincol` 1-based，含 truncation 标记与 partial 宽度）。左键点击经 click region `_click` 记录 `state.drag = {buf, win}`。`drag.lua` 用 expr 映射 `<LeftDrag>`/`<LeftRelease>`：有会话时消费事件并按 `getmousepos().wincol` 命中目标 ordinal，`move` 重排后 `redrawstatus!`；无会话时返回原键透传，保留鼠标划选。顺序落点：单窗口单 tabpage 写 `state.buf_order`（`util.ordered_valid` 持久化，`get_buf_list` 复用，故键盘 `cycle`/`go_to_ordinal` 也遵循），否则写 `state.win_bufs[win]`。
   - **拖动阶段**：`<LeftDrag>` 实时（`on_drag`）：鼠标在起始窗口内则重排；一旦移入**另一个 normal 窗口**即实时跨窗口移动，目标窗口显示该 buf 并 `set_current_win` 过去。若被移走的是源窗口**最后一个** tab（且非 tabpage 唯一窗口），不立即关窗，而是标记 `state.pending_close_win`：该窗口 `build_winbar` 短路返回空 tab 栏（保留窗口本身），直到 `<LeftRelease>`（`finish_drag`）才 `close_pending` 真正关掉。所有 buffer/窗口变更都 `vim.schedule` 出 expr 上下文（避免 textlock）；关窗前清空 `state.win_bufs[src]` 以免 `WinClosed` autocmd 把 buf 重分配回来。
@@ -69,7 +65,6 @@ ext/winbar/
 
 - 新增/修改高亮组：在 `highlights.apply()` 的 `groups` 表内操作，不要散落到其他文件。
 - 改动 buffer 列表逻辑：确认 `core/buffers.lua` 的消费方（sidebar、time-machine）不受影响。
-- 改动 offset 逻辑：确认 sidebar 的 foldcolumn/signcolumn 宽度是否影响对齐。
 - 改动 truncation 或 tab 指示器宽度计算时，两处必须同步（`tab_section_w` 估算 + 实际渲染）。
 - **关闭范围**：`<leader>to` 从 `core/buffers.valid_buffers()` 关闭全局其他 buffer；`<leader>th` / `<leader>tl` 按
   `util.get_buf_list()` 关闭当前窗口列表中的左侧 / 右侧 buffer。拖动、`cycle`、`go_to_ordinal` 使用窗口列表。
@@ -77,7 +72,7 @@ ext/winbar/
   `displayed_elsewhere` 检查所有 tabpage 的实际窗口，不以 `state.win_bufs` 的记录判断可见性。
   删除当前窗口的 buffer 前先切换到相邻 buffer；跳过时通过 `vim.notify` 说明原因。
 - 拖动/跨窗口移动后必须用 `redrawstatus!`（带 `!`）：不带 `!` 只重画当前窗口的 winbar，源窗口会残留旧 tab，直到切回该窗口才更新。
-- `modified` 标记刷新通过 `core/buffer-modified.lua` 订阅，兼容约定见 `vim/AGENTS.md` 的「临时兼容」。
+- 通过 `OptionSet`（`pattern = 'modified'`）刷新标签上的修改标记。
 - 显式 `:set modified` 需要主动刷新标签；内置重画只覆盖显示该 buffer 的窗口。
 
 ## 测试

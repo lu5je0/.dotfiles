@@ -88,9 +88,7 @@ local plugins = {
       vim.cmd.colorscheme('edge')
       vim.api.nvim_set_hl(0, "Folded", { fg = '#282c34', bg = '#5c6370' })
       vim.api.nvim_set_hl(0, "MatchParen", { fg = '#ffef28', bg = '#414550'})
-      
-      vim.g.edge_loaded_file_types = { 'NvimTree' }
-      
+
       -- 设置 statusline 默认色
       vim.api.nvim_set_hl(0, 'StatusLine', { fg = '#c5cdd9', bg = '#212328' })
       -- 非当前状态栏
@@ -231,13 +229,6 @@ local plugins = {
   --   },
   -- },
   -- {
-  --   'numToStr/Comment.nvim',
-  --   config = function()
-  --     require('lu5je0.ext.comment').setup()
-  --   end,
-  --   keys = { { mode = 'x', 'gc' }, { mode = 'n', 'gc' }, { mode = 'n', 'gcc' }, { mode = 'n', 'gC' } }
-  -- },
-  -- {
   --   'tpope/vim-commentary',
   --   keys = { { mode = 'x', 'gc' }, { mode = 'n', 'gc' }, { mode = 'n', 'gcc' } }
   -- },
@@ -248,14 +239,6 @@ local plugins = {
   --   end,
   --   keys = { { mode = 'x', 'gc' }, { mode = 'n', 'gc' }, { mode = 'n', 'gcc' } }
   -- },
-  {
-    'akinsho/toggleterm.nvim',
-    branch = 'main',
-    config = function()
-      require('lu5je0.ext.terminal').setup()
-    end,
-    keys = { { mode = { 'i', 'n' }, '<m-i>' }, { mode = { 'i', 'n' }, '<d-i>' }, { mode = { 'n' }, '<leader>go' } }
-  },
   {
     'dstein64/vim-startuptime',
     init = function()
@@ -324,60 +307,6 @@ local plugins = {
   },
 
   {
-    'dstein64/nvim-scrollview',
-    config = function()
-      require('lu5je0.ext.scrollview').setup()
-    end,
-    keys = { { '<leader><tab>', mode = 'n', nowait = true, desc = 'Toggle scrollview' } }
-  },
-
-  -- {
-  --   'lewis6991/satellite.nvim',
-  --   config = function()
-  --     require('lu5je0.ext.satellite').setup()
-  --   end,
-  --   event = { 'WinScrolled' }
-  -- },
-
-  -- nvim-cmp
-  -- {
-  --   {
-  --     'hrsh7th/nvim-cmp',
-  --     config = function()
-  --       require('lu5je0.ext.cmp')
-  --     end,
-  --     dependencies = {
-  --       -- 'hrsh7th/cmp-cmdline',
-  --       'windwp/nvim-autopairs',
-  --       'saadparwaiz1/cmp_luasnip',
-  --       'hrsh7th/cmp-buffer',
-  --       'hrsh7th/cmp-path',
-  --       {
-  --         'L3MON4D3/LuaSnip',
-  --         config = function()
-  --           require('lu5je0.ext.luasnip').setup()
-  --         end
-  --       },
-  --       -- {
-  --       --   "garymjr/nvim-snippets",
-  --       --   config = function()
-  --       --     require('snippets').setup({
-  --       --       search_paths = { vim.fn.stdpath('config') .. '/snippets/vsnip' },
-  --       --       create_autocmd = true,
-  --       --       create_cmp_source = true
-  --       --     })
-  --       --   end
-  --       -- }
-  --     },
-  --     event = 'InsertEnter',
-  --   },
-  --   {
-  --     'hrsh7th/cmp-nvim-lsp',
-  --     event = 'LspAttach'
-  --   },
-  -- },
-
-  {
     'saghen/blink.cmp',
     -- optional: provides snippets for the snippet source
     dependencies = {
@@ -423,46 +352,6 @@ local plugins = {
     -- opts_extend = { "sources.default" },
     event = { 'InsertEnter', 'CmdlineEnter', 'CursorHold' },
   },
-
-  {
-    'stevearc/oil.nvim',
-    config = function()
-      require("oil").setup {
-        delete_to_trash = true,
-        buf_options = {
-          buflisted = true
-        },
-        columns = {},
-        float = {
-          border = "rounded",
-        },
-        use_default_keymaps = false,
-        keymaps = {
-          ["g?"] = "actions.show_help",
-          ["<CR>"] = "actions.select",
-          ["gs"] = "actions.change_sort",
-          ["g."] = "actions.toggle_hidden",
-          ["-"] = "actions.parent",
-        }
-      }
-    end,
-    cmd = 'Oil'
-  },
-
-  -- c070ee849bfedb2ed778f60419a1eae8c8544be8
-  -- {
-  --   'kevinhwang91/nvim-ufo',
-  --   dependencies = {
-  --     'kevinhwang91/promise-async',
-  --   },
-  --   config = function()
-  --     require('lu5je0.ext.nvim-ufo')
-  --   end,
-  --   lazy = true
-  --   -- event = 'VeryLazy'
-  --   -- cmd = 'FoldTextToggle',
-  --   -- keys = { 'zf', 'zo', 'za', 'zc', 'zM', 'zR' }
-  -- },
 
   -- {
   --   "smjonas/live-command.nvim",
@@ -525,7 +414,7 @@ local plugins = {
           config = function()
             require('lu5je0.core.lsp').setup()
             vim.api.nvim_create_user_command('LspInfo', function()
-              require('lu5je0.misc.lsp-info').open()
+              require('lu5je0.ext.lsp-info').open()
             end, { desc = 'Show LSP information for the current buffer' })
           end,
         },
@@ -755,14 +644,6 @@ local plugins = {
       require('lu5je0.ext.statuscol').setup()
     end,
     event = 'VeryLazy'
-  },
-
-  {
-    "folke/edgy.nvim",
-    event = "VeryLazy",
-    config = function()
-      require("lu5je0.ext.edgy").setup()
-    end
   },
 
   -- {

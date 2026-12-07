@@ -1,7 +1,7 @@
-local encode_command_creater = require('lu5je0.misc.encode-command-creater')
+local encode_command_creater = require('lu5je0.ext.encode-command-creater')
 
 vim.api.nvim_create_user_command('TuiBridgeInstall', function()
-  require('lu5je0.misc.tui-bridge.installer').install()
+  require('lu5je0.ext.tui-bridge.installer').install()
 end, {})
 
 local starts_with_complete = function(words)
@@ -27,7 +27,7 @@ vim.api.nvim_create_user_command('Sum', function(args)
 end, { force = true, nargs = 0, range = true })
 
 vim.api.nvim_create_user_command('CronParser', function(t)
-  require('lu5je0.misc.cron-parser').parse_line(t.fargs[1])
+  require('lu5je0.ext.cron-parser').parse_line(t.fargs[1])
 end, { force = true, nargs = '*', range = true })
 
 vim.api.nvim_create_user_command('QrCodeEncode', function()
@@ -57,7 +57,7 @@ end, {
 })
 
 vim.api.nvim_create_user_command('CurlConvert', function(t)
-  require('lu5je0.misc.curlconverter').convert(t.fargs[1])
+  require('lu5je0.ext.curlconverter').convert(t.fargs[1])
 end, {
   force = true,
   complete = starts_with_complete({ 'ansible', 'cfml', 'clojure', 'csharp', 'dart',
@@ -68,7 +68,7 @@ end, {
 })
 
 vim.api.nvim_create_user_command('TimeMachineReadUndo', function()
-  require('lu5je0.misc.time-machine').read_undo()
+  require('lu5je0.ext.time-machine').read_undo()
 end, { force = true })
 
 vim.api.nvim_create_user_command('FileEncodingReload', function(t)
@@ -84,7 +84,7 @@ vim.api.nvim_create_user_command('FileEncodingConvertForce', function(t)
   vim.cmd('silent! %s/\r$//')
 end, { force = true, nargs = 1, complete = starts_with_complete({ 'utf8', 'gbk', 'gb2312', 'gb18030', 'utf16' }) })
 
--- require('lu5je0.misc.code-runner').create_command()
+-- require('lu5je0.ext.code-runner').create_command()
 
 encode_command_creater.create_encode_command('InlineToArray', function(lines)
   return table.concat(vim.split(lines, '\n'), ',')

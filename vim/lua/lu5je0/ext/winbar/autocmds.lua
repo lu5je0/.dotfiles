@@ -22,13 +22,14 @@ end
 
 local function set_winbar(win)
   if not vim.api.nvim_win_is_valid(win) then return end
+  local buf = vim.api.nvim_win_get_buf(win)
+  if vim.w[win].terminal_winbar == buf then return end
   local cfg = vim.api.nvim_win_get_config(win)
   if cfg.relative and cfg.relative ~= '' then
     if vim.wo[win].winbar ~= '' then vim.wo[win].winbar = '' end
     return
   end
   if not is_normal_win(win) then
-    local buf = vim.api.nvim_win_get_buf(win)
     local ft = vim.bo[buf].filetype
     local bt = vim.bo[buf].buftype
     local props = { filetype = ft, buftype = bt }
@@ -83,11 +84,12 @@ function M.setup(group)
     callback = refresh,
   })
 
-  -- 'modified' toggles, via core/buffer-modified (0.12 and 0.13 differ; see that module).
-  -- Needed because `:set modified` does not go through Neovim's winbar redraw, and because
-  -- the winbar renders every listed buffer while the builtin redraw only covers windows
-  -- showing the changed buffer.
-  require('lu5je0.core.buffer-modified').register(group, refresh)
+  -- The winbar can display modified markers for buffers outside the windows redrawn by Neovim.
+  vim.api.nvim_create_autocmd('OptionSet', {
+    group = group,
+    pattern = 'modified',
+    callback = refresh,
+  })
 
   vim.api.nvim_create_autocmd({ 'BufEnter', 'BufWinEnter' }, {
     group = group,

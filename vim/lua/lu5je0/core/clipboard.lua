@@ -25,10 +25,7 @@ function M.set(text, regtype)
   -- In plain SSH TUI mode this config syncs yanks via TextYankPost, but this
   -- helper is not a real yank, so push over OSC52 explicitly.
   if not copied_to_provider and vim.fn.has('ssh_client') == 1 then
-    local ok, osc52 = pcall(require, 'vim.ui.clipboard.osc52')
-    if ok then
-      osc52.copy('+')(lines, regtype)
-    end
+    require('vim.ui.clipboard.osc52').copy('+')(lines, regtype)
   end
 end
 

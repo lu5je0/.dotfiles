@@ -1,7 +1,7 @@
 # Sidebar 工作指引
 
 ## 适用范围
-- `vim/lua/lu5je0/ext/sidebar/` 下的自定义树形侧边栏插件，替代 nvim-tree。
+- `vim/lua/lu5je0/ext/sidebar/` 下的自定义树形侧边栏插件。
 - 顶部 winbar 默认依次显示 Files、Changes、Symbols；History / Buffers 是临时页签，快捷键打开后显示，关闭 Sidebar 后移除。左右键仅遍历可见页签，每次最多显示三个。
 
 ## 目录结构
@@ -13,7 +13,7 @@ sidebar/
 ├── state.lua          -- per-tab 状态（metatable 按 tabpage 隔离），new_tab_state() 是 schema 单一来源
 ├── lifecycle.lua      -- source enter / leave / locate / dispose，异步归属与统一关闭清理
 ├── git_status.lua     -- 单次异步 git status，按 tab 更新 Files/Git Changes 缓存并合并刷新请求
-├── watcher.lua        -- 展开目录/Git 元数据 fs_event 与资源释放（无定时轮询）
+├── watcher.lua        -- 展开目录/Git 元数据 fs_event 与资源释放
 ├── window.lua         -- 窗口生命周期、guicursor
 ├── full_name.lua      -- 长文件名浮窗（CursorMoved/WinScrolled 触发）
 ├── tabs.lua           -- winbar 渲染、tab 切换
@@ -23,7 +23,7 @@ sidebar/
 ├── autocmds.lua       -- 集中注册到 `sidebar` augroup（DirChanged / TabEnter+TabClosed / WinClosed /
 │                          ColorScheme / BufWritePost+FileChangedShellPost+FocusGained / BufEnter+LspAttach /
 │                          buffers source 自动刷新：BufAdd+BufDelete+BufWipeout /
-│                          core.buffer-modified 注册的 'modified' 事件）
+│                          OptionSet modified）
 ├── render.lua         -- 纯渲染引擎：tree → lines/items/highlights/virt_texts
 ├── view.lua           -- buffer/window 写入：flush / open_node / close_node / restore_cursor
 ├── source_base.lua    -- Source 基类：build / render_opts / decorate / post_flush / open / close
@@ -83,7 +83,7 @@ Git 操作由 `ext/git/common/git-ops.lua` 管理日志、撤销和重做，`ind
 - 初始化路径统一走 `init.init_sidebar`，不在各入口函数重复。
 - 关闭 Sidebar 前按 source 保存完整窗口视图（含鼠标滚动后的 `topline`），重新打开时在 source 渲染后恢复；对已打开窗口执行 focus 不回放旧视图，定位入口仍以定位目标为准。
 - 所有 sidebar autocmd 都进 `sidebar` augroup（`autocmds.lua` 集中注册），在 `setup` 时 `clear = true` 以防重复。
-- Buffers source 通过 `core/buffer-modified.lua` 订阅 `modified` 变化，兼容约定见 `vim/AGENTS.md` 的「临时兼容」。
+- Buffers source 通过 `OptionSet`（`pattern = 'modified'`）刷新修改标记。
 
 - 生命周期只经 `lifecycle` 分派：Sidebar 打开、切 source 和切回 Neovim tab 时 enter；离开时先使 context 失效，再关闭预览并调用 source.leave。实际窗口关闭成功后，显式关闭与外部 WinClosed 共用 close（再释放 watcher / Git 状态查询并重置临时页签）；E444 等关闭失败必须保留窗口归属、context 和资源；Neovim tab 销毁经 dispose 清理全部已加载 source，清理 hook 必须可重复调用。`config.tabs[].transient` 定义临时页，显示状态保存在 per-tab `visible_tabs`，不改动稳定的 source 索引。`config.tabs[].width` 可指定默认宽度，各页宽度在 `tab_widths` 中记忆；History 默认 50 列，窗口过小时限制为屏幕的 60%。
 
@@ -128,9 +128,10 @@ Git 操作由 `ext/git/common/git-ops.lua` 管理日志、撤销和重做，`ind
 - 修改 render、CursorMoved 或高频 autocmd 时检查热路径开销；有明显性能影响时说明验证结果。
 - 所有 Git 状态触发统一调用 `git_status.lua`，由它执行一次 `git status` 并分发给 Files 与 Git Changes；不要在 source 或 autocmd 中另起查询。
 - Git 查询使用 `--no-optional-locks` 避免自身写 index 触发监听回路；每个 tabpage 最多一个在途查询，查询期间的刷新请求合并为后续补查，不按时间窗口丢弃事件。
-- `watcher.lua` 监听已展开目录与实际 gitdir（支持 worktree、无 index 的新仓库），只做事件防抖，不做定时轮询。刷新只扫描缓存树的展开目录，目录结构和 Git 输出均未变化时不重画。
+- `watcher.lua` 监听 Files 已展开目录与实际 gitdir（支持 worktree、无 index 的新仓库）。Files 刷新只扫描缓存树的展开目录，目录结构和 Git 输出均未变化时不重画。
 - 打开 sidebar、切 source、返回 tabpage、FocusGained 和文件保存/重载时补刷；FocusGained 同时同步监听，覆盖离焦期间新建 Git 仓库的情况。DirChanged 重绑监听、重扫复用的根节点。WinClosed/TabClosed 释放监听与防抖定时器并作废旧查询回调。
-- 未展开目录的外部修改可能没有 fs_event，需等 FocusGained、切页、保存或手动 `r` 才更新，没有周期刷新时限；关闭 sidebar 不查询，其他 tabpage/source 保留的文件/index 监听仍可能触发查询。
+- Changes 在当前 Neovim tabpage 可见时每秒通过共享队列异步刷新一次。已有查询时跳过本轮，状态变化时保留光标对应的条目。打开的工作树 diff 只在文件元数据变化时重读。切页、换目录或关闭时释放该定时器。
+- Git 状态查询遵循仓库的 `core.fsmonitor` 配置。其他 tabpage/source 保留的文件/index 监听仍可触发查询，Files 未展开目录可在 FocusGained、切页或手动操作时补刷。
 - Files 的 Git 状态键相对仓库根目录，不是 cwd；折叠目录再次展开时需重扫，不能依赖折叠期间已停止的监听。
 - 查询使用 `--ignored=matching`，避免递归输出被忽略目录中的每个文件；Files 的忽略标记需继承最近的 ignored 祖先，不能仅查当前路径。
 - devicons 使用缓存，fullname popup 复用 buffer/window，suffix 使用 `right_align` virt_text。
@@ -140,7 +141,7 @@ Git 操作由 `ext/git/common/git-ops.lua` 管理日志、撤销和重做，`ind
 
 - `core/filetree.lua` 的 `Plugins` / `SwapFiles` / `TimeMachine` 命令经 `ext-config.lua` 的 sidebar 条目首次加载，在 `setup()` 后注册；通过 `open_tab(files, { no_toggle = true, focus = false })` 展示目标目录并保留调用窗口焦点。
 - `ext-config.lua` 的 sidebar 条目声明懒加载触发键；新增或修改全局快捷键时同步维护其 `keys` 列表。
-- `ext/bufferline.lua`、`ext/statusline/`、`ext/statuscol.lua`：Sidebar filetype 注册。Files 和 History 的筛选浮窗通过窗口变量 `statusline_parent` 沿用 Sidebar 的全局状态栏。
+- `ext/statusline/` 和 `ext/statuscol.lua` 按 Sidebar filetype 配置显示。Files 和 History 的筛选浮窗通过窗口变量 `statusline_parent` 沿用 Sidebar 的全局状态栏。
 
 ## 测试
 
@@ -155,6 +156,7 @@ Git 操作由 `ext/git/common/git-ops.lua` 管理日志、撤销和重做，`ind
   - `fs_edit_spec.lua` / `fs_edit_e2e_spec.lua` — 文件编辑模型和真实文件系统操作
   - `parser_spec.lua` — 独立 Git fixture 下的 `files_to_tree_nodes`、`git_root` 缓存自失效（同 cwd 出现嵌套仓库 / worktree、根标记删除后回退父仓库）
   - `git_changes_spec.lua` — git_changes section 分类、restore_cursor 行为
+  - `git_changes_refresh_spec.lua` — 深层文件外部新增与修改、预览原地重读、定时器释放
   - `git_ops_spec.lua` — 真实 git 仓库下的 stage/discard/undo
 - 新增 spec 时把测试基础设施统一从 `tests/ext/sidebar/helpers.lua` 拿（`make_runner` / `eq` / `dump` / `color`），不要再各自重复定义。
 - 测试公开依赖的稳定 API：

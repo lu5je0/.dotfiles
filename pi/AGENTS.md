@@ -5,9 +5,9 @@ pi（coding agent）的用户级配置目录：`~/.pi/agent/`。本目录由 `sc
 ## 部署方式
 
 - 子目录（如 `extensions/`）→ symlink 到 `~/.pi/agent/<name>`（整目录链接，实时生效）
-- `models.json` → symlink（pi 只读它，不写）
+- `models.json` 由 `~/Projects/llm-tui/` 管理，Pi 通过 `~/.pi/agent/models.json` 软链接读取。
 - `simple-perm.json` → symlink（`simple-perm` 扩展只读它，不写）
-- `keybindings.json` → symlink，使用当前键位 id；`thinking-fold` 的 ctrl+t 冲突处理见下文
+- `keybindings.json` → symlink，使用当前键位 id；`transcript-fold` 的 ctrl+t 冲突处理见下文
 - `settings.jsonc` → 解析注释与尾逗号后**合并**到 `~/.pi/agent/settings.json`，因为该文件 pi 会自己写入运行时键；读取使用本目录的零依赖 `jsonc.py`
 
 ## settings.json 的所有权划分
@@ -116,15 +116,18 @@ pi 默认没有命令超时；扩展使用其 `killProcessTree` 超时路径结�
 - 边界：仅处理 `bash`；`bg_run` 由后台任务面板管理，用户 `!` 命令由用户控制
 - `before_agent_start` 往 `systemPromptOptions.sections.bash_timeout` 写一行事实（各档秒数 +
   上界），说明当前超时设置
+- Pi Web 自带的旧 SDK 没有结构化提示段。两个扩展在这种环境下通过 hook 返回带对应标签的完整系统提示。
 - `bash-timeout` 不注册 footer chip。
 - 测试：`node pi/tests/bash-timeout-pick.mjs`（选档、幂等、配置解析/clamp，零依赖）、
   `node pi/tests/bash-timeout-smoke.mjs`（真 SDK 载入扩展，验注入/clamp/非 bash 工具不受影响/
   prompt 段/不注册 footer chip）。需要真实 SDK 的测试统一用 `pi/tests/pi-sdk.mjs` 定位当前 `pi` 可执行文件对应的包（Nix/npm 布局），也可用 `PI_AGENT_PKG` / `PI_TUI_PATH` 指定包目录。
 
-## thinking 折叠（thinking-fold）
+## 对话折叠（transcript-fold）
 
-`extensions/thinking-fold.ts`：`**Thinking**` 标题 + 每行 `│ ` 侧栏；折叠时只留头 2 行 +
-`… +N rows (ctrl+t)` + 尾 3 行（≤5 行不截）。
+`extensions/transcript-fold.ts` 负责 thinking 和工具调用的显示。
+
+- 工具调用折叠时只显示一行标题，底色铺满终端列宽。成功行按主题明暗使用接近背景的灰色，标题和 `…` 使用同一主题前景色。`ctrl+o` 展开后调用工具原有的渲染器，无自定义渲染器时显示参数和结果文本。Pi 自己绘制的内联图片仍可显示。
+- Thinking 显示 `**Thinking**` 标题和每行 `│ ` 侧栏；折叠时只留头 1 行 + `… +N rows (ctrl+t)` + 尾 2 行（≤3 行不截）。
 
 - **先渲染再切片**：thinking markdown 交给 pi-tui `Markdown` 渲染成屏幕行
   （`renderPreviewRows`），然后只做两件事——切头尾、逐行包成行内代码（`literalRow`）。
@@ -149,7 +152,7 @@ pi 默认没有命令超时；扩展使用其 `killProcessTree` 超时路径结�
   `contentContainer` / `MouseRegion.child` 结构，升级时跑鼠标回归检查。原方法用 `Symbol.for` 保存，
   `/reload` 替换包装而不叠加。
 - 已知限制：折叠态代码行是行内代码配色（`codeBlock` 被顶替），与展开态代码块颜色不同；正文自带的
-  标题/表格等块级结构会各自多占行，所以折叠高度不总是 6 行；`… +N rows` 按「去掉围栏标记行」
+  标题/表格等块级结构会各自多占行，所以折叠高度不总是 4 行；`… +N rows` 按「去掉围栏标记行」
   之后的行数算；样式只能借 pi 的 markdown 主题（竖线走 `quoteBorder`，正文走 thinkingText），
   侧栏和标题不能独立指定颜色。
 - 切换后用 `ctx.ui.setHiddenThinkingLabel()` 使 pi 重建 thinking 的 Markdown 组件（pi-tui 的
@@ -159,7 +162,7 @@ pi 默认没有命令超时；扩展使用其 `killProcessTree` 超时路径结�
   `RESERVED_KEYBINDINGS_FOR_EXTENSION_CONFLICTS` 里，扩展注册同键会被直接拒绝。所以
   `keybindings.json` 里 `app.thinking.toggle` 改绑 `ctrl+shift+t`，并清掉 `/tree` 里也占 ctrl+t 的
   `app.tree.filter.noTools`（不清会多一行启动告警）。`/fold` 命令等价于按 `ctrl+t`
-- 回归检查：`node pi/tests/thinking-fold-render.mjs` —— 把 transformer 的输出喂回**真** pi-tui 的
+- 回归检查：`node pi/tests/transcript-fold-render.mjs` —— 把 transformer 的输出喂回**真** pi-tui 的
   `Markdown`；期望行直接调扩展导出的 `renderPreviewRows`（预览行只有这一份口径），逐行核对竖线、
   内容、`+N`、codeSpan 载体、ANSI 样式集、无超宽行，另加一条独立断言「输出里不得残留哨兵串」；
   展开态要求与原始渲染逐行一致，覆盖不同宽度、代码字面量、样式、逐字符流式、fold 切换与缓存失效。
@@ -187,21 +190,7 @@ pi 默认没有命令超时；扩展使用其 `killProcessTree` 超时路径结�
 
 ## models.json（provider/model override）
 
-用 symlink 管理，pi 通过 `ModelConfig.load()` 只读此文件。运行时文件按父目录定位：
-
-- `models-store.json` = `dirname(modelsPath)/models-store.json` → 落在 `~/.pi/agent/`，**不经过** symlink
-- `commandcode-models.json` = `join(getAgentDir(), "...")` → 同上
-
-两者都按目录拼接，不是按 symlink 解析，所以不会反向污染 dotfiles。
-
-升级/换机行为（`link_file` 逻辑）：
-
-| 本机状态 | 动作 |
-|---|---|
-| 无文件 | 建立 symlink |
-| 已是 symlink | skip |
-| 真实文件且与 dotfiles **相同** | 删掉换成 symlink（不丢内容） |
-| 真实文件且与 dotfiles **不同** | 报 conflict 并保留，不覆盖 |
+在 `~/Projects/llm-tui/models.json` 修改模型配置。`models-store.json` 和 `commandcode-models.json` 仍由 Pi 写入 `~/.pi/agent/`。
 
 ## 不要纳入版本控制
 

@@ -21,6 +21,7 @@
  * legit 的长编译；用户自己敲的 `!` 命令也不管（人在等，随时 ctrl+c）。
  */
 
+import { setPromptSection } from "./lib/prompt-section.ts";
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { getAgentDir, type ExtensionAPI, type ExtensionUIContext } from "@earendil-works/pi-coding-agent";
@@ -70,10 +71,10 @@ export default function (pi: ExtensionAPI) {
 	 * 只陈述事实，不写「不要重试」那类指令。
 	 */
 	pi.on("before_agent_start", (event) => {
-		event.systemPromptOptions.sections.bash_timeout =
+		return setPromptSection(event, "bash_timeout",
 			`bash 工具默认超时 ${config.defaultSeconds} 秒（构建/安装/测试类 ${config.longSeconds} 秒，` +
 			`交互式/常驻类 ${config.shortSeconds} 秒，显式 timeout 也会被压到 ${config.maxSeconds} 秒以内）；` +
-			"超时会终止整棵进程树。";
+			"超时会终止整棵进程树。");
 	});
 
 	pi.on("tool_call", (event) => {
