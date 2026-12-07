@@ -24,6 +24,7 @@ in
   show-desktop-corner = pkgs.callPackage ./show-desktop-corner { };
   terminal-browser = pkgs.callPackage ./terminal-browser { };
   tilewindow = pkgs.callPackage ./tilewindow { };
+  trzsz-go = pkgs.callPackage (commonPkgs + "/trzsz-go") { };
   wechat = pkgs.callPackage ./wechat { };
   wps = pkgs.wpsoffice-cn;
 }

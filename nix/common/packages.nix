@@ -21,6 +21,7 @@
     killall
     fd
     tmux
+    (pkgs.callPackage ./pkgs/trzsz-go { })
     trzsz-ssh
     file
     cmake
