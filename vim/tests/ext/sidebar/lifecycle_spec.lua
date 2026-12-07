@@ -453,6 +453,19 @@ run('closing the Files filter prompt or leaving Files cleans up its resources', 
   r.assert_truthy(not vim.api.nvim_buf_is_valid(buf))
 end)
 
+run('Space in Files strips CRLF from the preview and preserves literal carriage returns', function()
+  local path = fixture .. '/crlf.txt'
+  vim.fn.writefile({ 'first\r', 'literal\rreturn\r', 'last\r' }, path, 'b')
+  open('files')
+  require('lu5je0.ext.sidebar.sources.files').find_file(path)
+  vim.api.nvim_feedkeys(' ', 'xt', false)
+  vim.fn.delete(path)
+
+  local popup = assert(require('lu5je0.core.ui').current_popup, 'Space must open a file preview')
+  local buf = vim.api.nvim_win_get_buf(popup.winid)
+  r.assert_eq(vim.api.nvim_buf_get_lines(buf, 0, -1, false), { 'first', 'literal\rreturn', 'last\r' })
+end)
+
 run('History preview reopening ignores old BufLeave and switching releases the float', function()
   state.history.loaded = true
   state.history.commits = { { hash = 'abcdef1', short_hash = 'abcdef1', author = 'Test', date = '2026-01-01', message = 'fixture', parents = '', files = {} } }

@@ -220,6 +220,10 @@ function M.preview(file_path, on_close)
     vim.bo[bufnr].filetype = ''
   else
     local lines = vim.fn.readfile(file_path, 'b')
+    -- Binary-mode readfile keeps an empty final item when the file ends in LF.
+    for i = 1, #lines - 1 do
+      lines[i] = lines[i]:gsub('\r$', '')
+    end
     vim.api.nvim_buf_set_lines(bufnr, 0, -1, false, lines)
     local ft = vim.filetype.match({ filename = file_path }) or ''
     vim.bo[bufnr].filetype = ft
