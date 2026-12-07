@@ -57,7 +57,7 @@
         "app": "kitty",
         "screen": "external",
         "size": {
-          "center_i": { "w": 1497, "h": 993 },
+          "center_i": { "w": 1497, "h": 991 },
           "center_j": { "w": 1023, "h": 863 }
         }
       },
@@ -110,7 +110,7 @@
     "common": [
       {
         "size": {
-          "center_i": { "w": { "ratio": 0.9 }, "h": { "ratio": 1 } },
+          "center_i": { "w": { "ratio": 0.92 }, "h": { "ratio": 1 } },
           "center_j": { "w": { "ratio": 0.65 }, "h": { "ratio": 0.85 } },
           "maximize": { "w": { "ratio": 1 }, "h": { "ratio": 1 } },
           "halfleft": { "w": { "ratio": 0.5 }, "h": { "ratio": 1 } },
