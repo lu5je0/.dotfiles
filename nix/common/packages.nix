@@ -21,6 +21,7 @@
     killall
     fd
     tmux
+    trzsz-ssh
     file
     cmake
     gcc
