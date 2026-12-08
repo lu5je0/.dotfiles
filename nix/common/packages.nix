@@ -56,6 +56,7 @@
     cargo
     gnumake
     pkgsUnstable.neovim
+    imagemagick
     pkgsUnstable.pi-coding-agent
     rustc
     jq

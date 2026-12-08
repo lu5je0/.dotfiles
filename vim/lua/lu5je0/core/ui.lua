@@ -1,4 +1,5 @@
 local M = {}
+local image_preview = require('lu5je0.core.image-preview')
 local preview_close_keys = { 'q', '<Esc>' }
 
 M.current_popup = nil
@@ -14,6 +15,7 @@ end
 
 local function reset_popup_state()
   local popup = M.current_popup
+  if popup and popup.images then popup.images.clear() end
   if popup and popup.keymap_buf then
     for _, key in ipairs(preview_close_keys) do
       pcall(vim.keymap.del, 'n', key, { buffer = popup.keymap_buf })
@@ -175,7 +177,7 @@ function M.close_current_popup()
 end
 
 -- A caller with an on_close callback manages the popup lifetime itself.
-function M.preview(file_path, on_close, size)
+function M.preview(file_path, on_close, size, neighbors)
   local bufnr = get_or_create_preview_buf()
   local winid = ensure_preview_window(bufnr, on_close, size)
 
@@ -189,12 +191,17 @@ function M.preview(file_path, on_close, size)
   end
 
   clear_image(bufnr)
-
-  if image_supported(file_path) then
+  local popup = M.current_popup
+  local native_image = image_preview.supports(file_path)
+  if not popup.images and (native_image or (neighbors and #neighbors > 0)) then
+    popup.images = image_preview.new(winid, bufnr)
+  end
+  if not native_image and popup.images then popup.images.update(nil, neighbors) end
+  if native_image or image_supported(file_path) then
     vim.bo[bufnr].modifiable = true
     vim.api.nvim_buf_set_lines(bufnr, 0, -1, false, {})
     vim.bo[bufnr].modifiable = false
-    vim.bo[bufnr].filetype = 'image'
+    vim.bo[bufnr].filetype = native_image and '' or 'image'
 
     if vim.api.nvim_win_is_valid(winid) then
       set_winopt(winid, 'number', false)
@@ -207,9 +214,13 @@ function M.preview(file_path, on_close, size)
       pcall(vim.api.nvim_win_set_cursor, winid, { 1, 0 })
     end
 
-    pcall(function()
-      Snacks.image.buf.attach(bufnr, { src = file_path })
-    end)
+    if native_image then
+      popup.images.update(file_path, neighbors)
+    else
+      pcall(function()
+        Snacks.image.buf.attach(bufnr, { src = file_path })
+      end)
+    end
 
     return M.current_popup
   end

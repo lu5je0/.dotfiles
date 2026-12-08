@@ -2,6 +2,7 @@ local state = require('lu5je0.ext.sidebar.state')
 local lifecycle = require('lu5je0.ext.sidebar.lifecycle')
 local config = require('lu5je0.ext.sidebar.config')
 local ui = require('lu5je0.core.ui')
+local image_preview = require('lu5je0.core.image-preview')
 local diff_preview = require('lu5je0.ext.sidebar.actions.diff_preview')
 local text_preview = require('lu5je0.ext.sidebar.actions.text_preview')
 
@@ -15,6 +16,25 @@ local function get_preview_item(ctx, source, line)
   if item and item.node and item.node.type ~= 'directory' then
     return item
   end
+end
+
+local function nearby_images(ctx)
+  local p = ctx.state.preview
+  if not p.follow then return end
+  local items = ctx.state[config.tabs[ctx.idx].id].display_items
+  local paths = {}
+  for _, step in ipairs({ -1, 1 }) do
+    local row = p.line + step
+    while items[row] do
+      local node = items[row].node
+      if node and node.type ~= 'directory' and node.abs_path and image_preview.supports(node.abs_path) then
+        paths[#paths + 1] = node.abs_path
+        break
+      end
+      row = row + step
+    end
+  end
+  return paths
 end
 
 local function unwatch_position(p)
@@ -88,7 +108,7 @@ local function show_preview(ctx, item, kind)
       end
     end)
   else
-    ui.preview(item.node.abs_path, on_close, config.preview)
+    ui.preview(item.node.abs_path, on_close, config.preview, nearby_images(ctx))
   end
 end
 
@@ -186,6 +206,10 @@ local function toggle(follow, enter)
   if p.active and p.line == line then
     if follow and not p.follow then
       p.follow = true
+      if p.type == 'file' then
+        local item, kind = preview_target(ctx, line)
+        if kind == 'file' then show_preview(ctx, item, kind) end
+      end
     elseif follow or (not focus_preview(ctx.state) and not enter) then
       M.stop_for(ctx.state)
     end

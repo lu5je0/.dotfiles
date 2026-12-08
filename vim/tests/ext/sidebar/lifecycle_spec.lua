@@ -12,6 +12,7 @@ package.loaded['lu5je0.ext.env-keeper'] = {
 }
 
 local pending, requests = {}, {}
+local image_jobs = {}
 local copied_text
 package.loaded['lu5je0.core.clipboard'] = { set = function(value) copied_text = value end }
 local original_system = vim.system
@@ -22,7 +23,12 @@ vim.system = function(args, opts, callback)
       task.killed = true
     end,
   }
-  if args[2] == 'stash' then
+  if args[1] == 'magick' or args[1] == 'cat' then
+    job.is_closing = function() return task.killed end
+    local name = vim.fs.basename(args[2])
+    image_jobs[name] = image_jobs[name] or {}
+    table.insert(image_jobs[name], task)
+  elseif args[2] == 'stash' then
     pending[#pending + 1] = task
   else
     vim.schedule(function()
@@ -464,6 +470,48 @@ run('Space in Files strips CRLF from the preview and preserves literal carriage 
   local popup = assert(require('lu5je0.core.ui').current_popup, 'Space must open a file preview')
   local buf = vim.api.nvim_win_get_buf(popup.winid)
   r.assert_eq(vim.api.nvim_buf_get_lines(buf, 0, -1, false), { 'first', 'literal\rreturn', 'last\r' })
+end)
+
+run('follow preview reuses neighboring images and cancels obsolete conversions', function()
+  local files = { '1.png', '2.png', '2.txt', '3.png', '4.png' }
+  for _, name in ipairs(files) do vim.fn.writefile({}, fixture .. '/' .. name) end
+  open('files')
+  local rows = {}
+  for row, item in ipairs(state.files.display_items) do
+    if item.node then rows[item.node.name] = row end
+  end
+  local function move(name)
+    vim.api.nvim_win_set_cursor(state.win, { assert(rows[name]), 0 })
+    vim.api.nvim_exec_autocmds('CursorMoved', { buffer = state.buf })
+  end
+  local preview = require('lu5je0.ext.sidebar.actions.preview')
+  move('2.png')
+  preview.toggle()
+  r.assert_eq(vim.tbl_count(image_jobs), 1)
+  preview.toggle_follow()
+  r.assert_eq(vim.tbl_count(image_jobs), 3)
+  r.assert_eq(#image_jobs['2.png'], 1)
+  local first = image_jobs['1.png'][1]
+  local third = image_jobs['3.png'][1]
+  move('2.txt')
+  r.assert_truthy(first.killed)
+  move('3.png')
+  r.assert_eq(#image_jobs['3.png'], 1)
+  r.assert_truthy(not third.killed)
+  local png = vim.base64.decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a6ioAAAAASUVORK5CYII=')
+  third.callback({ code = 0, stdout = png })
+  drain()
+  move('4.png')
+  move('3.png')
+  r.assert_eq(#image_jobs['3.png'], 1)
+  vim.fn.writefile({ 'changed' }, fixture .. '/3.png')
+  move('4.png')
+  r.assert_eq(#image_jobs['3.png'], 2)
+  preview.stop()
+  r.assert_truthy(image_jobs['3.png'][2].killed and image_jobs['4.png'][1].killed)
+  first.callback({ code = 0, stdout = png })
+  drain()
+  r.assert_eq(require('lu5je0.core.ui').current_popup, nil)
 end)
 
 run('History preview reopening ignores old BufLeave and switching releases the float', function()
