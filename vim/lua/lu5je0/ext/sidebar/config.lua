@@ -82,6 +82,25 @@ M.highlights = {
   { 'GitFileStatusConflict', { link = 'ErrorMsg', default = true } },
 }
 
+M.window_highlights = {
+  WinBarNC = { link = 'WinBar' },
+}
+
+M.history_graph = {
+  -- Tig repeats these seven lane colors in bold for lanes 7–13.
+  -- fg is the fallback when the theme has no matching terminal color.
+  lanes = {
+    { ctermfg = 5, fg = '#cd00cd' },
+    { ctermfg = 3, fg = '#cdcd00' },
+    { ctermfg = 6, fg = '#00cdcd' },
+    { ctermfg = 2, fg = '#00cd00' },
+    { fg = 'fg' },
+    { ctermfg = 7, fg = '#e5e5e5' },
+    { ctermfg = 1, fg = '#cd0000' },
+  },
+  commit = { ctermfg = 4, fg = '#0000ee' },
+}
+
 M.files = {
   git_directory_glyphs = {
     changed = '●',

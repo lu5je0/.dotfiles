@@ -107,7 +107,7 @@ Git 操作由 `ext/git/common/git-ops.lua` 管理日志、撤销和重做，`ind
 
 ## 高亮约定
 
-- 全部 highlight 集中在 `config.highlights` 表（包括 `Sidebar*`、`GitChanges*`、`GitFileStatus*`），由 `init.setup` → `highlights.apply()` 应用。
+- 配色只在 `config.lua` 定义。`highlights.apply()` 注册 `config.highlights` 和 `config.history_graph`，`window.lua` 将 `config.window_highlights` 应用到 Sidebar 窗口专用命名空间。
 - Files 和 History 的筛选行与输入浮窗使用 `NormalFloat` 底色，整行高亮与光标位置无关。
 - Diff 浮窗的单栏和双栏均使用直角边框，窗口底色跟随编辑区的 `Normal`。
 - 单栏 diff 复用 `git/common/unified-diff-highlight.lua` 的行背景和源码语法高亮。

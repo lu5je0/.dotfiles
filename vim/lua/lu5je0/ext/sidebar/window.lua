@@ -5,7 +5,9 @@ local tabs = require('lu5je0.ext.sidebar.tabs')
 local M = {}
 
 local win_hl_ns = vim.api.nvim_create_namespace('sidebar_win_hl')
-vim.api.nvim_set_hl(win_hl_ns, 'WinBarNC', { link = 'WinBar' })
+for group, hl in pairs(config.window_highlights) do
+  vim.api.nvim_set_hl(win_hl_ns, group, hl)
+end
 
 function M.create_buf()
   if state:is_buf_valid() then
