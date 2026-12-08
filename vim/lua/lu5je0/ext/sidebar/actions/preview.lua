@@ -18,12 +18,12 @@ local function get_preview_item(ctx, source, line)
   end
 end
 
-local function nearby_images(ctx)
+local function nearby_images(ctx, path)
   local p = ctx.state.preview
-  if not p.follow then return end
+  if not p.follow and not (vim.env.SSH_CONNECTION and image_preview.can_preload(path)) then return end
   local items = ctx.state[config.tabs[ctx.idx].id].display_items
   local paths = {}
-  for _, step in ipairs({ -1, 1 }) do
+  for _, step in ipairs(p.follow and { -1, 1 } or { 1 }) do
     local row = p.line + step
     while items[row] do
       local node = items[row].node
@@ -108,7 +108,8 @@ local function show_preview(ctx, item, kind)
       end
     end)
   else
-    ui.preview(item.node.abs_path, on_close, config.preview, nearby_images(ctx))
+    local path = item.node.abs_path
+    ui.preview(path, on_close, config.preview, nearby_images(ctx, path), not p.follow)
   end
 end
 

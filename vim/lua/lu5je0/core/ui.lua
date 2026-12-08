@@ -156,7 +156,7 @@ function M.close_current_popup()
 end
 
 -- A caller with an on_close callback manages the popup lifetime itself.
-function M.preview(file_path, on_close, size, neighbors)
+function M.preview(file_path, on_close, size, neighbors, defer_neighbors)
   local bufnr = get_or_create_preview_buf()
   local winid = ensure_preview_window(bufnr, on_close, size)
 
@@ -192,7 +192,7 @@ function M.preview(file_path, on_close, size, neighbors)
       pcall(vim.api.nvim_win_set_cursor, winid, { 1, 0 })
     end
 
-    popup.images.update(file_path, neighbors)
+    popup.images.update(file_path, neighbors, defer_neighbors)
 
     return M.current_popup
   end

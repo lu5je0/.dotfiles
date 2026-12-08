@@ -23,9 +23,9 @@ vim.system = function(args, opts, callback)
       task.killed = true
     end,
   }
-  if args[1] == 'magick' or args[1] == 'cat' then
+  if args[1] == 'magick' or args[1] == 'head' then
     job.is_closing = function() return task.killed end
-    local name = vim.fs.basename(args[2])
+    local name = vim.fs.basename(args[1] == 'magick' and args[2] or args[4])
     image_jobs[name] = image_jobs[name] or {}
     table.insert(image_jobs[name], task)
   elseif args[2] == 'stash' then
@@ -523,6 +523,82 @@ run('follow preview reuses neighboring images and cancels obsolete conversions',
   first.callback({ code = 0, stdout = png })
   drain()
   r.assert_eq(require('lu5je0.core.ui').current_popup, nil)
+end)
+
+run('Space reuses a converted image after closing and invalidates replaced files', function()
+  local name = 'cached.png'
+  local path = fixture .. '/' .. name
+  vim.fn.writefile({}, path)
+  open('files')
+  require('lu5je0.ext.sidebar.sources.files').find_file(path)
+  local preview = require('lu5je0.ext.sidebar.actions.preview')
+  local executable = vim.fn.executable
+  vim.fn.executable = function(cmd)
+    return cmd == 'magick' and 1 or executable(cmd)
+  end
+  vim.api.nvim_feedkeys(' ', 'xt', false)
+  vim.fn.executable = executable
+  local jobs = assert(image_jobs[name])
+  local png = vim.base64.decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a6ioAAAAASUVORK5CYII=')
+  jobs[1].callback({ code = 0, stdout = png })
+  drain()
+  preview.stop()
+  vim.api.nvim_feedkeys(' ', 'xt', false)
+  r.assert_eq(#jobs, 1)
+  preview.stop()
+  vim.fn.writefile({ 'replacement' }, path)
+  vim.api.nvim_feedkeys(' ', 'xt', false)
+  r.assert_eq(#jobs, 2)
+end)
+
+run('missing ImageMagick keeps a large PNG out of the terminal', function()
+  local name = 'large.png'
+  local path = fixture .. '/' .. name
+  local fd = assert(vim.uv.fs_open(path, 'w', 420))
+  assert(vim.uv.fs_ftruncate(fd, 1024 * 1024 + 1))
+  assert(vim.uv.fs_close(fd))
+  open('files')
+  require('lu5je0.ext.sidebar.sources.files').find_file(path)
+  local executable = vim.fn.executable
+  vim.fn.executable = function(cmd)
+    return cmd == 'magick' and 0 or executable(cmd)
+  end
+  vim.api.nvim_feedkeys(' ', 'xt', false)
+  vim.fn.executable = executable
+  r.assert_eq(image_jobs[name], nil)
+  local buf = require('lu5je0.core.ui').get_preview_buf()
+  r.assert_truthy(vim.api.nvim_buf_get_lines(buf, 0, 1, false)[1]:find('magick', 1, true))
+end)
+
+run('large PNG Space previews over SSH warm the next row after displaying the current one', function()
+  local first, next_name = 'remote-1.png', 'remote-2.png'
+  local header = '\137PNG\r\n\26\n\0\0\0\13IHDR' .. string.char(0, 0, 15, 0, 0, 0, 8, 112)
+  for _, name in ipairs { first, next_name } do
+    local fd = assert(vim.uv.fs_open(fixture .. '/' .. name, 'w', 420))
+    assert(vim.uv.fs_write(fd, header, 0))
+    assert(vim.uv.fs_ftruncate(fd, 9 * 1024 * 1024))
+    assert(vim.uv.fs_close(fd))
+  end
+
+  open('files')
+  require('lu5je0.ext.sidebar.sources.files').find_file(fixture .. '/' .. first)
+  local executable, ssh = vim.fn.executable, vim.env.SSH_CONNECTION
+  vim.env.SSH_CONNECTION = 'fixture'
+  vim.fn.executable = function(cmd)
+    return cmd == 'magick' and 1 or executable(cmd)
+  end
+  vim.api.nvim_feedkeys(' ', 'xt', false)
+  local first_job = image_jobs[first] and image_jobs[first][1]
+  local next_before_display = image_jobs[next_name]
+  if first_job then first_job.callback({ code = 0, stdout = header }) end
+  drain()
+  vim.fn.executable, vim.env.SSH_CONNECTION = executable, ssh
+
+  r.assert_truthy(first_job)
+  local width, height = first_job.args[5]:match('^(%d+)x(%d+)>$')
+  r.assert_truthy(tonumber(width) <= 640 and tonumber(height) <= 640)
+  r.assert_eq(next_before_display, nil)
+  r.assert_truthy(image_jobs[next_name] and not image_jobs[next_name][1].killed)
 end)
 
 run('History preview reopening ignores old BufLeave and switching releases the float', function()
