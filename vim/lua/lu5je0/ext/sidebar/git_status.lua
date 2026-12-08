@@ -1,5 +1,5 @@
 local state = require('lu5je0.ext.sidebar.state')
-local config = require('lu5je0.ext.sidebar.config')
+local tabs = require('lu5je0.ext.sidebar.tabs')
 local files_git = require('lu5je0.ext.sidebar.sources.files.git')
 local git_changes_parser = require('lu5je0.ext.sidebar.sources.git_changes.parser')
 
@@ -92,9 +92,9 @@ function M.render_active(tabpage)
   if vim.api.nvim_get_current_tabpage() ~= tabpage then return end
   if not state:is_open() then return end
 
-  if state.active_tab_idx == config.tab_idx('files') then
+  if state.active_tab_idx == tabs.index_of('files') then
     require('lu5je0.ext.sidebar.sources.files').render()
-  elseif state.active_tab_idx == config.tab_idx('git_changes') then
+  elseif state.active_tab_idx == tabs.index_of('git_changes') then
     require('lu5je0.ext.sidebar.sources.git_changes').render()
   end
 end

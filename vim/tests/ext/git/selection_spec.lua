@@ -620,7 +620,7 @@ run('History merge loading cancels on page leave and resumes all parents with em
   c.feed('l')
   c.q([[
     local tabs=require('lu5je0.ext.sidebar.tabs')
-    tabs.switch_to(require('lu5je0.ext.sidebar.config').tab_idx('files'))
+    tabs.switch_to(require('lu5je0.ext.sidebar.tabs').index_of('files'))
     assert(merge_killed)
     vim.system=original_system
     late_merge_callback({code=0,stdout='M\0stale.txt\0'})
@@ -628,7 +628,7 @@ run('History merge loading cancels on page leave and resumes all parents with em
   c.q([[
     assert(not merge_fixture.parent_diffs[1].loaded, 'canceled callback must not publish changes')
     assert(#merge_fixture.parent_diffs[1].files==0)
-    require('lu5je0.ext.sidebar.tabs').switch_to(require('lu5je0.ext.sidebar.config').tab_idx('history'))
+    require('lu5je0.ext.sidebar.tabs').switch_to(require('lu5je0.ext.sidebar.tabs').index_of('history'))
   ]])
   c.wait([[return merge_fixture.parent_diffs[3].loaded]])
   c.q([[
@@ -887,7 +887,7 @@ run('History hosts the project tree, isolates page mappings and restores selecti
   c.q([[
     local s = require('lu5je0.ext.sidebar.state')
     assert(s.win == log_win and s.buf == log_buf)
-    assert(s.active_tab_idx == require('lu5je0.ext.sidebar.config').tab_idx('history'))
+    assert(s.active_tab_idx == require('lu5je0.ext.sidebar.tabs').index_of('history'))
     assert(vim.bo[log_buf].filetype == 'Sidebar')
     assert(vim.api.nvim_win_get_height(log_win) == vim.api.nvim_win_get_height(1000))
     assert(vim.api.nvim_win_get_width(log_win) == 50)
@@ -907,7 +907,7 @@ run('History hosts the project tree, isolates page mappings and restores selecti
     assert(vim.api.nvim_buf_get_name(vim.api.nvim_win_get_buf(1000)):find('renamed.txt',1,true))
     require('lu5je0.ext.sidebar.actions.diff_preview').toggle_mode()
     require('lu5je0.ext.sidebar.actions.preview').refresh()
-    require('lu5je0.ext.sidebar.tabs').switch_to(require('lu5je0.ext.sidebar.config').tab_idx('buffers'))
+    require('lu5je0.ext.sidebar.tabs').switch_to(require('lu5je0.ext.sidebar.tabs').index_of('buffers'))
     assert(s.diff_preview.win_single == nil and s.diff_preview.win_left == nil)
     assert(vim.fn.maparg('d','n') == '')
     _G.buffers_text = vim.api.nvim_buf_get_lines(s.buf,0,-1,false)
@@ -919,7 +919,7 @@ run('History hosts the project tree, isolates page mappings and restores selecti
     local s = require('lu5je0.ext.sidebar.state')
     assert(vim.deep_equal(buffers_text,vim.api.nvim_buf_get_lines(s.buf,0,-1,false)))
     assert(#vim.api.nvim_buf_get_extmarks(s.buf,vim.api.nvim_create_namespace('git_commit_selection'),0,-1,{})==0)
-    require('lu5je0.ext.sidebar.tabs').switch_to(require('lu5je0.ext.sidebar.config').tab_idx('history'))
+    require('lu5je0.ext.sidebar.tabs').switch_to(require('lu5je0.ext.sidebar.tabs').index_of('history'))
     assert(vim.tbl_count(s.history.selected_commits)==1)
     assert(#vim.api.nvim_buf_get_extmarks(s.buf,vim.api.nvim_create_namespace('git_commit_selection'),0,-1,{})==1)
   ]])
@@ -1248,7 +1248,7 @@ run('Space previews close on row changes, Leader-Space follows, and both close o
     c.q([[
       local name = ...
       local s = require('lu5je0.ext.sidebar.state')
-      require('lu5je0.ext.sidebar').open_tab(require('lu5je0.ext.sidebar.config').tab_idx(name), { no_toggle = true })
+      require('lu5je0.ext.sidebar').open_tab(require('lu5je0.ext.sidebar.tabs').index_of(name), { no_toggle = true })
       function preview_win()
         if name == 'git_changes' then return s.diff_preview.win_single end
         local popup = require('lu5je0.core.ui').current_popup
@@ -1341,7 +1341,7 @@ run('History commit Space previews details and follows Sidebar lifecycle', funct
   c.q([[
     local s=require('lu5je0.ext.sidebar.state')
     _G.details_buf=s.preview.text_buf
-    require('lu5je0.ext.sidebar.tabs').switch_to(require('lu5je0.ext.sidebar.config').tab_idx('files'))
+    require('lu5je0.ext.sidebar.tabs').switch_to(require('lu5je0.ext.sidebar.tabs').index_of('files'))
     assert(s.preview.text_win==nil and not vim.api.nvim_buf_is_valid(details_buf), 'switching page must release details')
   ]])
   c.feed(',gl<Space>q')
@@ -1469,40 +1469,38 @@ end)
 run('Files Changes Symbols are default tabs while History and Buffers are transient', function()
   local c = child('project')
   c.q([[
-    local cfg=require('lu5je0.ext.sidebar.config')
     local tabs=require('lu5je0.ext.sidebar.tabs')
-    assert(vim.deep_equal(vim.list_slice(tabs.visible_indices(),1,3),{cfg.tab_idx('files'),cfg.tab_idx('git_changes'),cfg.tab_idx('symbols')}))
-    assert(not vim.tbl_contains(tabs.visible_indices(),cfg.tab_idx('buffers')))
+    assert(vim.deep_equal(vim.list_slice(tabs.visible_indices(),1,3),{tabs.index_of('files'),tabs.index_of('git_changes'),tabs.index_of('symbols')}))
+    assert(not vim.tbl_contains(tabs.visible_indices(),tabs.index_of('buffers')))
     tabs.next_tab()
-    assert(require('lu5je0.ext.sidebar.state').active_tab_idx==cfg.tab_idx('files'))
+    assert(require('lu5je0.ext.sidebar.state').active_tab_idx==tabs.index_of('files'))
     tabs.prev_tab()
-    assert(require('lu5je0.ext.sidebar.state').active_tab_idx==cfg.tab_idx('history'))
+    assert(require('lu5je0.ext.sidebar.state').active_tab_idx==tabs.index_of('history'))
   ]])
   c.feed(',gs')
   c.q([[
-    local cfg=require('lu5je0.ext.sidebar.config')
-    assert(require('lu5je0.ext.sidebar.state').active_tab_idx==cfg.tab_idx('git_changes'))
-    assert(vim.tbl_contains(require('lu5je0.ext.sidebar.tabs').visible_indices(),cfg.tab_idx('git_changes')))
+    local tabs=require('lu5je0.ext.sidebar.tabs')
+    assert(require('lu5je0.ext.sidebar.state').active_tab_idx==tabs.index_of('git_changes'))
+    assert(vim.tbl_contains(require('lu5je0.ext.sidebar.tabs').visible_indices(),tabs.index_of('git_changes')))
   ]])
   c.feed('q,fb')
   c.q([[
-    local cfg=require('lu5je0.ext.sidebar.config')
     local tabs=require('lu5je0.ext.sidebar.tabs')
-    assert(require('lu5je0.ext.sidebar.state').active_tab_idx==cfg.tab_idx('buffers'))
-    assert(vim.tbl_contains(tabs.visible_indices(),cfg.tab_idx('buffers')))
-    assert(vim.deep_equal(vim.list_slice(tabs.visible_indices(),1,3),{cfg.tab_idx('files'),cfg.tab_idx('git_changes'),cfg.tab_idx('symbols')}))
+    assert(require('lu5je0.ext.sidebar.state').active_tab_idx==tabs.index_of('buffers'))
+    assert(vim.tbl_contains(tabs.visible_indices(),tabs.index_of('buffers')))
+    assert(vim.deep_equal(vim.list_slice(tabs.visible_indices(),1,3),{tabs.index_of('files'),tabs.index_of('git_changes'),tabs.index_of('symbols')}))
   ]])
   c.feed('q')
   c.q([[
-    local cfg=require('lu5je0.ext.sidebar.config')
-    assert(vim.deep_equal(require('lu5je0.ext.sidebar.tabs').visible_indices(),{cfg.tab_idx('files'),cfg.tab_idx('git_changes'),cfg.tab_idx('symbols')}))
+    local tabs=require('lu5je0.ext.sidebar.tabs')
+    assert(vim.deep_equal(require('lu5je0.ext.sidebar.tabs').visible_indices(),{tabs.index_of('files'),tabs.index_of('git_changes'),tabs.index_of('symbols')}))
   ]])
   c.feed(',gl')
   c.q([[
-    local cfg=require('lu5je0.ext.sidebar.config')
+    local tabs=require('lu5je0.ext.sidebar.tabs')
     local indices=require('lu5je0.ext.sidebar.tabs').visible_indices()
-    assert(not vim.tbl_contains(indices,cfg.tab_idx('buffers')))
-    assert(vim.tbl_contains(indices,cfg.tab_idx('git_changes')))
+    assert(not vim.tbl_contains(indices,tabs.index_of('buffers')))
+    assert(vim.tbl_contains(indices,tabs.index_of('git_changes')))
   ]])
   c.stop()
 end)

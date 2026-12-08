@@ -1,7 +1,7 @@
 -- Git Changes source (Changes / Staged / Unstaged / Untracked).
 local state = require('lu5je0.ext.sidebar.state')
 local lifecycle = require('lu5je0.ext.sidebar.lifecycle')
-local config = require('lu5je0.ext.sidebar.config')
+local tabs = require('lu5je0.ext.sidebar.tabs')
 local folds = require('lu5je0.ext.sidebar.folds')
 local source_base = require('lu5je0.ext.sidebar.source_base')
 local render = require('lu5je0.ext.sidebar.render')
@@ -280,7 +280,7 @@ local function load_stash_list(callback)
 end
 
 function M.reload_stash_list(after)
-  if state:is_open() and state.active_tab_idx == config.tab_idx('git_changes') then
+  if state:is_open() and state.active_tab_idx == tabs.index_of('git_changes') then
     load_stash_list(function()
       M.render()
       if after then
@@ -652,8 +652,7 @@ function M.keymaps()
         vim.notify('File deleted', vim.log.levels.WARN)
         return
       end
-      local tabs = require('lu5je0.ext.sidebar.tabs')
-      tabs.switch_to(config.tab_idx('files'))
+      tabs.switch_to(tabs.index_of('files'))
       local files = require('lu5je0.ext.sidebar.sources.files')
       files.find_file(path)
       vim.cmd('normal! zz')

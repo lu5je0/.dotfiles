@@ -5,6 +5,15 @@ local M = {}
 
 M.max_visible = 3
 
+function M.index_of(id)
+  for i, tab in ipairs(config.tabs) do
+    if tab.id == id then
+      return i
+    end
+  end
+  return nil
+end
+
 function M.visible_indices(ts)
   ts = ts or state.tab()
   local indices = {}
@@ -26,7 +35,8 @@ function M.apply_width()
   if not state:is_open() then return end
   local idx = state.active_tab_idx
   local width = state.tab_widths[idx] or config.tabs[idx].width or state.width
-  vim.api.nvim_win_set_width(state.win, math.min(width, math.floor(vim.o.columns * 0.6)))
+  local max_percent = math.max(60, config.expanded_width_percent)
+  vim.api.nvim_win_set_width(state.win, math.min(width, math.floor(vim.o.columns * max_percent / 100)))
 end
 
 function M.reset_transient(ts)

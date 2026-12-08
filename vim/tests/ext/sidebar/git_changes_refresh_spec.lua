@@ -6,7 +6,7 @@ local r = h.make_runner()
 
 local git_changes = require('lu5je0.ext.sidebar.sources.git_changes')
 local sidebar = require('lu5je0.ext.sidebar')
-local config = require('lu5je0.ext.sidebar.config')
+local tabs = require('lu5je0.ext.sidebar.tabs')
 local state = require('lu5je0.ext.sidebar.state')
 local preview = require('lu5je0.ext.sidebar.actions.preview')
 local original_tab = vim.api.nvim_get_current_tabpage()
@@ -44,7 +44,7 @@ r.run('Changes picks up external additions and edits while visible', function()
 
   vim.cmd.tabnew()
   vim.cmd.tcd(fixture)
-  sidebar.locate_in_tab(config.tab_idx('git_changes'))
+  sidebar.locate_in_tab(tabs.index_of('git_changes'))
   local ts = state.tab()
   local function idle()
     return ts.git_status.stdout ~= nil and not ts.git_status.running and not ts.git_status.timer
@@ -88,17 +88,17 @@ r.run('Changes picks up external additions and edits while visible', function()
   assert((ts.diff_preview.win_single or ts.diff_preview.win_right) == preview_win, 'refresh reopened the diff')
 
   local timer = ts.git_changes.refresh_timer
-  sidebar.open_tab(config.tab_idx('files'))
+  sidebar.open_tab(tabs.index_of('files'))
   assert(timer:is_closing() and not ts.git_changes.refresh_timer, 'leaving Changes kept its timer')
   wait_for(idle, 'Git status did not settle after switching pages')
   local before = queries
   assert(not vim.wait(1300, function() return queries > before end, 20), 'Changes kept querying from Files')
   assert(ts._index_watcher and ts._index_watcher:is_active(), 'switching pages released the Git metadata watch')
 
-  sidebar.open_tab(config.tab_idx('git_changes'))
+  sidebar.open_tab(tabs.index_of('git_changes'))
   timer = ts.git_changes.refresh_timer
   assert(timer and timer:is_active(), 'returning to Changes did not restart the timer')
-  sidebar.open_tab(config.tab_idx('git_changes'), { no_toggle = true })
+  sidebar.open_tab(tabs.index_of('git_changes'), { no_toggle = true })
   assert(ts.git_changes.refresh_timer == timer, 'entering the same Changes page started another timer')
   vim.api.nvim_set_current_tabpage(original_tab)
   assert(timer:is_closing() and not ts.git_changes.refresh_timer, 'leaving the Neovim tab kept the Changes timer')

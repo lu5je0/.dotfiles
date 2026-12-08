@@ -44,7 +44,7 @@ vim.lsp.buf_request = function(buf, _, _, callback)
 end
 
 local state = require('lu5je0.ext.sidebar.state')
-local config = require('lu5je0.ext.sidebar.config')
+local tabs = require('lu5je0.ext.sidebar.tabs')
 local sidebar = require('lu5je0.ext.sidebar')
 local lifecycle = require('lu5je0.ext.sidebar.lifecycle')
 local symbols = require('lu5je0.ext.sidebar.sources.symbols')
@@ -63,7 +63,7 @@ local function text()
   return vim.api.nvim_buf_get_lines(state.buf, 0, -1, false)
 end
 local function open(id, opts)
-  sidebar.open_tab(config.tab_idx(id), vim.tbl_extend('force', { no_toggle = true }, opts or {}))
+  sidebar.open_tab(tabs.index_of(id), vim.tbl_extend('force', { no_toggle = true }, opts or {}))
 end
 local function result(name)
   return { { name = name, kind = 12, range = { start = { line = 0, character = 0 }, ['end'] = { line = 1, character = 0 } } } }
@@ -123,14 +123,14 @@ run('Symbols uses the shared fold keys and keeps them scoped to tree tabs', func
 end)
 
 run('source locate dispatch preserves Files, Buffers and Symbols targets', function(source_win)
-  sidebar.locate_in_tab(config.tab_idx('files'))
+  sidebar.locate_in_tab(tabs.index_of('files'))
   r.assert_eq(state.files.display_items[vim.api.nvim_win_get_cursor(state.win)[1]].node.abs_path, fixture .. '/demo.txt')
   vim.api.nvim_set_current_win(source_win)
-  sidebar.locate_in_tab(config.tab_idx('buffers'))
+  sidebar.locate_in_tab(tabs.index_of('buffers'))
   local item = state.buffers.display_items[vim.api.nvim_win_get_cursor(state.win)[1]]
   r.assert_eq(item.node.buf, vim.api.nvim_win_get_buf(source_win))
   vim.api.nvim_set_current_win(source_win)
-  sidebar.locate_in_tab(config.tab_idx('symbols'))
+  sidebar.locate_in_tab(tabs.index_of('symbols'))
   requests[#requests].callback(nil, result('located'))
   drain()
   r.assert_eq(state.symbols.nodes[1].name, 'located')
@@ -172,7 +172,7 @@ for _, cached in ipairs { false, true } do
       r.assert_truthy(table.concat(text(), '\n'):find('demo.txt', 1, true))
       if locate then
         vim.api.nvim_set_current_win(source_win)
-        sidebar.locate_in_tab(config.tab_idx('symbols'))
+        sidebar.locate_in_tab(tabs.index_of('symbols'))
       else
         open('symbols', { source_win = source_win })
       end
@@ -253,7 +253,7 @@ run('Changes and Files act on the last directory in a compressed path', function
   check_yanks()
   state.files.compress_dirs = true
   vim.cmd.normal(vim.api.nvim_replace_termcodes('<leader>fe', true, false, true))
-  r.assert_eq(state.active_tab_idx, config.tab_idx('files'))
+  r.assert_eq(state.active_tab_idx, tabs.index_of('files'))
   check_yanks()
   local files = require('lu5je0.ext.sidebar.sources.files')
   vim.api.nvim_win_set_cursor(state.win, { 1, 0 })

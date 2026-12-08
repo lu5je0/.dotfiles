@@ -3,6 +3,13 @@ local M = {}
 M.filetype = 'Sidebar'
 
 M.default_width = 33
+M.expanded_width_percent = 50 -- Sidebar width after pressing Z.
+
+-- Space preview dimensions as percentages of the editor. Short text uses fewer rows.
+M.preview = {
+  width_percent = 95,
+  height_percent = 85,
+}
 
 -- diff_preview shows a placeholder instead of loading file content larger
 -- than this many bytes (per side), to keep the UI responsive on huge files.
@@ -147,34 +154,5 @@ M.symbols = {
   },
   treesitter_filetypes = { 'markdown', 'xml', 'yaml', 'bash' },
 }
-
-function M.tab_idx(id)
-  for i, tab in ipairs(M.tabs) do
-    if tab.id == id then
-      return i
-    end
-  end
-  return nil
-end
-
-function M.apply_highlights()
-  for _, hl in ipairs(M.highlights) do
-    vim.api.nvim_set_hl(0, hl[1], hl[2])
-  end
-  -- Tig's palette-0..13: seven ANSI colors, followed by their bold forms.
-  local palette = { 5, 3, 6, 2, -1, 7, 1 }
-  local fallback = { [1] = '#cd0000', [2] = '#00cd00', [3] = '#cdcd00', [4] = '#0000ee', [5] = '#cd00cd', [6] = '#00cdcd', [7] = '#e5e5e5' }
-  local normal = vim.api.nvim_get_hl(0, { name = 'Normal', link = false }).fg
-  for i = 0, 13 do
-    local color = palette[i % 7 + 1]
-    vim.api.nvim_set_hl(0, 'SidebarHistoryGraph' .. i, {
-      fg = color == -1 and normal or (vim.g['terminal_color_' .. color] or fallback[color]),
-      ctermfg = color ~= -1 and color or nil, bold = i >= 7, default = true,
-    })
-  end
-  vim.api.nvim_set_hl(0, 'SidebarHistoryGraphCommit', {
-    fg = vim.g.terminal_color_4 or fallback[4], ctermfg = 4, default = true,
-  })
-end
 
 return M

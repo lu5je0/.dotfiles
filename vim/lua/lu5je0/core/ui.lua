@@ -41,12 +41,13 @@ local function set_winopt(winid, name, value)
   vim.api.nvim_set_option_value(name, value, { win = winid, scope = 'local' })
 end
 
-local function calc_float_config()
+local function calc_float_config(size)
+  size = size or { width_percent = 70, height_percent = 80 }
   local columns = vim.o.columns
   local lines = vim.o.lines
 
-  local width = math.max(20, math.floor(columns * 0.7))
-  local height = math.max(5, math.floor((lines - vim.o.cmdheight) * 0.8))
+  local width = math.max(20, math.floor(columns * size.width_percent / 100))
+  local height = math.max(5, math.floor((lines - vim.o.cmdheight) * size.height_percent / 100))
   local row = math.max(0, math.floor((lines - height) / 2) - 1)
   local col = math.max(0, math.floor((columns - width) / 2))
 
@@ -89,13 +90,13 @@ local function setup_close_autocmds(winid, on_close)
   })
 end
 
-local function ensure_preview_window(bufnr, on_close)
+local function ensure_preview_window(bufnr, on_close, size)
   local winid = get_popup_winid()
   if winid ~= nil then
     return winid
   end
 
-  winid = vim.api.nvim_open_win(bufnr, false, calc_float_config())
+  winid = vim.api.nvim_open_win(bufnr, false, calc_float_config(size))
   M.current_popup = { winid = winid }
   setup_close_autocmds(winid, on_close)
   if on_close then
@@ -174,13 +175,13 @@ function M.close_current_popup()
 end
 
 -- A caller with an on_close callback manages the popup lifetime itself.
-function M.preview(file_path, on_close)
+function M.preview(file_path, on_close, size)
   local bufnr = get_or_create_preview_buf()
-  local winid = ensure_preview_window(bufnr, on_close)
+  local winid = ensure_preview_window(bufnr, on_close, size)
 
   if not vim.api.nvim_win_is_valid(winid) then
     M.close_current_popup()
-    winid = ensure_preview_window(bufnr, on_close)
+    winid = ensure_preview_window(bufnr, on_close, size)
   end
 
   if vim.api.nvim_win_get_buf(winid) ~= bufnr then

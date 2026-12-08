@@ -40,7 +40,7 @@ local hl_applied = false
 local function refresh_decorations(session, buf_nr, rec)
   if not hl_applied then
     hl_applied = true
-    config.apply_highlights()
+    require('lu5je0.ext.sidebar.highlights').apply()
   end
 
   vim.api.nvim_buf_clear_namespace(buf_nr, hl_ns, 0, -1)

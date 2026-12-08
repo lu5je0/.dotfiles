@@ -1,5 +1,6 @@
 local state = require('lu5je0.ext.sidebar.state')
 local config = require('lu5je0.ext.sidebar.config')
+local tabs = require('lu5je0.ext.sidebar.tabs')
 
 local M = {}
 
@@ -88,7 +89,7 @@ do
 
   statusline.register_component('sidebar_gps', {
     function(args)
-      if state.active_tab_idx ~= config.tab_idx('symbols') then
+      if state.active_tab_idx ~= tabs.index_of('symbols') then
         return nil
       end
       local items = state.symbols.display_items
@@ -133,7 +134,6 @@ function M.close()
   if not state:is_open() then
     return
   end
-  local tabs = require('lu5je0.ext.sidebar.tabs')
   tabs.save_view()
   tabs.save_width()
   local ts, win = state.tab(), state.win
@@ -258,15 +258,15 @@ function M.toggle_width()
     return
   end
   local cur_width = vim.api.nvim_win_get_width(state.win)
-  local half = math.floor(vim.o.columns * 0.5)
+  local expanded_width = math.max(1, math.floor(vim.o.columns * config.expanded_width_percent / 100))
 
-  if state.last_width == nil or cur_width ~= half then
+  if state.last_width == nil or cur_width ~= expanded_width then
     state.last_width = cur_width
-    vim.api.nvim_win_set_width(state.win, half)
+    vim.api.nvim_win_set_width(state.win, expanded_width)
   else
     vim.api.nvim_win_set_width(state.win, state.last_width)
   end
-  require('lu5je0.ext.sidebar.tabs').save_width()
+  tabs.save_width()
 end
 
 function M.setup_remember_width()
@@ -279,7 +279,6 @@ function M.setup_remember_width()
       local cur = vim.api.nvim_win_get_width(state.win)
       if cur ~= last_known_width then
         last_known_width = cur
-        local tabs = require('lu5je0.ext.sidebar.tabs')
         tabs.save_width()
         tabs.render_winbar()
         local source = tabs.get_active_source()

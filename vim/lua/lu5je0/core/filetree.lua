@@ -3,7 +3,7 @@ local M = {}
 function M.open_path(path, opts)
   path = vim.fn.expand(path)
   vim.cmd('cd ' .. vim.fn.fnameescape(path))
-  require('lu5je0.ext.sidebar').open_tab(require('lu5je0.ext.sidebar.config').tab_idx('files'), {
+  require('lu5je0.ext.sidebar').open_tab(require('lu5je0.ext.sidebar.tabs').index_of('files'), {
     no_toggle = true,
     focus = false,
   })

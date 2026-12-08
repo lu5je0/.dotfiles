@@ -163,15 +163,15 @@ r.run('c and d preserve all four combinations in the Changes list and diff panes
   state.buf = vim.api.nvim_create_buf(false, true)
   vim.api.nvim_win_set_buf(state.win, state.buf)
   vim.api.nvim_buf_set_lines(state.buf, 0, -1, false, { 'demo.txt' })
-  state.active_tab_idx = require('lu5je0.ext.sidebar.config').tab_idx('git_changes')
+  state.active_tab_idx = require('lu5je0.ext.sidebar.tabs').index_of('git_changes')
   state.git_changes.display_items = { make_item('unstaged', ' M', 'demo.txt') }
   local keymaps = require('lu5je0.ext.sidebar.keymaps')
-  local config = require('lu5je0.ext.sidebar.config')
-  state.active_tab_idx = config.tab_idx('files')
+  local tabs = require('lu5je0.ext.sidebar.tabs')
+  state.active_tab_idx = tabs.index_of('files')
   keymaps.apply_for_tab(state.active_tab_idx)
   r.assert_eq(vim.fn.maparg('dd', 'n', false, true).buffer, 1)
   r.assert_eq(vim.fn.maparg('d', 'n'), '')
-  state.active_tab_idx = config.tab_idx('git_changes')
+  state.active_tab_idx = tabs.index_of('git_changes')
   keymaps.apply_for_tab(state.active_tab_idx)
   r.assert_eq(vim.fn.maparg('dd', 'n'), '', 'Files cut mapping must not leak into Changes')
   r.assert_eq(vim.fn.maparg('cd', 'n'), '', 'Files cd mapping must not delay c in Changes')
@@ -284,7 +284,7 @@ r.run('real d, c and Space input does not wait for longer mappings or timeoutlen
     vim.o.timeoutlen = 2000
     vim.notify = function() end
     local state = require('lu5je0.ext.sidebar.state')
-    local config = require('lu5je0.ext.sidebar.config')
+    local tabs = require('lu5je0.ext.sidebar.tabs')
     local keymaps = require('lu5je0.ext.sidebar.keymaps')
     local preview = require('lu5je0.ext.sidebar.actions.preview')
     preview.toggle = function() vim.g.last_toggle = 'preview' end
@@ -295,9 +295,9 @@ r.run('real d, c and Space input does not wait for longer mappings or timeoutlen
     keeper.get = function(_, default) return default end
     keeper.set = function(key) vim.g.last_toggle = key end
     state.buf = vim.api.nvim_get_current_buf()
-    state.active_tab_idx = config.tab_idx('files')
+    state.active_tab_idx = tabs.index_of('files')
     keymaps.apply_for_tab(state.active_tab_idx)
-    state.active_tab_idx = config.tab_idx('git_changes')
+    state.active_tab_idx = tabs.index_of('git_changes')
     keymaps.apply_for_tab(state.active_tab_idx)
     assert(vim.fn.maparg('<S-Space>', 'n') == '', 'Shift-Space must not enable follow preview')
   ]], { repo_root .. '/vim' })
@@ -313,7 +313,7 @@ r.run('real d, c and Space input does not wait for longer mappings or timeoutlen
   end
   vim.rpcrequest(child, 'nvim_exec_lua', [[
     local state = require('lu5je0.ext.sidebar.state')
-    state.active_tab_idx = require('lu5je0.ext.sidebar.config').tab_idx('files')
+    state.active_tab_idx = require('lu5je0.ext.sidebar.tabs').index_of('files')
     require('lu5je0.ext.sidebar.keymaps').apply_for_tab(state.active_tab_idx)
     assert(vim.fn.maparg('dd', 'n', false, true).buffer == 1, 'Files must restore dd')
     assert(vim.fn.maparg('d', 'n') == '', 'Changes d must be removed from Files')

@@ -1,5 +1,5 @@
 local state = require('lu5je0.ext.sidebar.state')
-local config = require('lu5je0.ext.sidebar.config')
+local tabs = require('lu5je0.ext.sidebar.tabs')
 local filter_prompt = require('lu5je0.ext.sidebar.filter_prompt')
 local lifecycle = require('lu5je0.ext.sidebar.lifecycle')
 local folds = require('lu5je0.ext.sidebar.folds')
@@ -15,7 +15,7 @@ local spec = { id = 'history' }
 M._spec = spec
 
 local function visible(ts, tabpage)
-  return vim.api.nvim_get_current_tabpage() == tabpage and ts.active_tab_idx == config.tab_idx('history') and ts.win and vim.api.nvim_win_is_valid(ts.win)
+  return vim.api.nvim_get_current_tabpage() == tabpage and ts.active_tab_idx == tabs.index_of('history') and ts.win and vim.api.nvim_win_is_valid(ts.win)
 end
 local function current_item()
   local item = view.current_item(state.history.display_items)
@@ -396,7 +396,7 @@ function M.open(opts)
     h.loaded, h.author_filter = false, nil
   end
   h.repo_root = root
-  require('lu5je0.ext.sidebar').open_tab(config.tab_idx('history'), { no_toggle = true, history = opts })
+  require('lu5je0.ext.sidebar').open_tab(tabs.index_of('history'), { no_toggle = true, history = opts })
 end
 
 function M.leave(ctx)

@@ -1,6 +1,6 @@
 -- All sidebar autocmds, registered into a single `sidebar` augroup.
 local state = require('lu5je0.ext.sidebar.state')
-local config = require('lu5je0.ext.sidebar.config')
+local tabs = require('lu5je0.ext.sidebar.tabs')
 local filter_prompt = require('lu5je0.ext.sidebar.filter_prompt')
 local lifecycle = require('lu5je0.ext.sidebar.lifecycle')
 
@@ -21,7 +21,7 @@ function M.setup(group)
 
   vim.api.nvim_create_autocmd('ColorScheme', {
     group = group,
-    callback = function() config.apply_highlights() end,
+    callback = function() require('lu5je0.ext.sidebar.highlights').apply() end,
   })
 
   local watcher = require('lu5je0.ext.sidebar.watcher')
@@ -79,7 +79,7 @@ function M.setup(group)
     group = group,
     callback = function(args)
       if not state:is_open() then return end
-      if state.active_tab_idx ~= config.tab_idx('symbols') then return end
+      if state.active_tab_idx ~= tabs.index_of('symbols') then return end
       if args.buf == state.buf then return end
       local cur_buf = vim.api.nvim_get_current_buf()
       if cur_buf == state.symbols.target_buf then return end
@@ -98,7 +98,7 @@ function M.setup(group)
     group = group,
     callback = function(args)
       if not state:is_open() then return end
-      if state.active_tab_idx ~= config.tab_idx('symbols') then return end
+      if state.active_tab_idx ~= tabs.index_of('symbols') then return end
       if args.buf == state.buf then return end
       if args.buf ~= state.symbols.target_buf then return end
       local symbols_mod = require('lu5je0.ext.sidebar.sources.symbols')

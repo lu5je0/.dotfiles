@@ -339,9 +339,9 @@ function M.show(item, on_state_change)
 
   local function open_dual(d, left_title)
     local gap = 2
-    local total_width = math.floor(vim.o.columns * 0.85)
-    local half_width = math.floor((total_width - gap) / 2)
-    local height = math.floor(vim.o.lines * 0.8)
+    local total_width = math.floor(vim.o.columns * config.preview.width_percent / 100)
+    local half_width = math.max(1, math.floor((total_width - gap) / 2))
+    local height = math.max(1, math.floor(vim.o.lines * config.preview.height_percent / 100))
     local row = math.floor((vim.o.lines - height) / 2)
     local col_left = math.floor((vim.o.columns - total_width) / 2)
     local col_right = col_left + half_width + gap
@@ -442,8 +442,8 @@ function M.show(item, on_state_change)
   end
 
   local function open_single(d, left_title)
-    local width = math.floor(vim.o.columns * 0.85)
-    local height = math.floor(vim.o.lines * 0.8)
+    local width = math.max(1, math.floor(vim.o.columns * config.preview.width_percent / 100))
+    local height = math.max(1, math.floor(vim.o.lines * config.preview.height_percent / 100))
     local row = math.floor((vim.o.lines - height) / 2)
     local col = math.floor((vim.o.columns - width) / 2)
 
@@ -586,7 +586,7 @@ function M.show(item, on_state_change)
         if on_state_change then on_state_change('file') end
         ui.preview(node.abs_path, function()
           if on_state_change then on_state_change(nil) end
-        end)
+        end, config.preview)
         return
       end
     end

@@ -1,6 +1,6 @@
 -- Buffers source: list of valid loaded buffers.
 local state = require('lu5je0.ext.sidebar.state')
-local config = require('lu5je0.ext.sidebar.config')
+local tabs = require('lu5je0.ext.sidebar.tabs')
 local lifecycle = require('lu5je0.ext.sidebar.lifecycle')
 local source_base = require('lu5je0.ext.sidebar.source_base')
 
@@ -133,7 +133,7 @@ end
 
 function M.setup_auto_refresh(group)
   local function refresh()
-    if state:is_open() and state.active_tab_idx == config.tab_idx('buffers') then
+    if state:is_open() and state.active_tab_idx == tabs.index_of('buffers') then
       local ctx = lifecycle.capture()
       vim.schedule(function()
         if lifecycle.is_current(ctx) then M.render() end

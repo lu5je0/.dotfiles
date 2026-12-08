@@ -2,6 +2,7 @@
 local state = require('lu5je0.ext.sidebar.state')
 local lifecycle = require('lu5je0.ext.sidebar.lifecycle')
 local config = require('lu5je0.ext.sidebar.config')
+local tabs = require('lu5je0.ext.sidebar.tabs')
 local folds = require('lu5je0.ext.sidebar.folds')
 local source_base = require('lu5je0.ext.sidebar.source_base')
 local view = require('lu5je0.ext.sidebar.view')
@@ -346,14 +347,14 @@ function M.request_symbols(opts, ctx)
         ts.symbols.nodes = {}
         vim.schedule(function()
           if not current() then return end
-          if ts.active_tab_idx == config.tab_idx('symbols') then M.render() end
+          if ts.active_tab_idx == tabs.index_of('symbols') then M.render() end
         end)
         return
       end
       ts.symbols.nodes = lsp_symbols_to_tree(result, ts.symbols.nodes)
       vim.schedule(function()
         if not current() then return end
-        if ts.active_tab_idx ~= config.tab_idx('symbols') then return end
+        if ts.active_tab_idx ~= tabs.index_of('symbols') then return end
         M.render()
         if cursor_line and state:is_open() then
           M.locate_by_line(cursor_line, { force = true })
@@ -370,7 +371,7 @@ function M.request_symbols(opts, ctx)
     ts.symbols.nodes = treesitter_symbols_to_tree(target_buf, ft, ts.symbols.nodes)
     ts.symbols.target_buf = target_buf
     if vim.api.nvim_get_current_tabpage() == tabpage then
-      if ts.active_tab_idx == config.tab_idx('symbols') then
+      if ts.active_tab_idx == tabs.index_of('symbols') then
         M.render()
         if cursor_line and state:is_open() then
           M.locate_by_line(cursor_line, { force = true })

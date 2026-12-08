@@ -88,7 +88,7 @@ local function show_preview(ctx, item, kind)
       end
     end)
   else
-    ui.preview(item.node.abs_path, on_close)
+    ui.preview(item.node.abs_path, on_close, config.preview)
   end
 end
 

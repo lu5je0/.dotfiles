@@ -12,6 +12,7 @@ local files = require('lu5je0.ext.sidebar.sources.files')
 local sidebar = require('lu5je0.ext.sidebar.init')
 local state = require('lu5je0.ext.sidebar.state')
 local config = require('lu5je0.ext.sidebar.config')
+local tabs = require('lu5je0.ext.sidebar.tabs')
 local navigation = require('lu5je0.ext.sidebar.actions.navigation')
 
 for _, hl in ipairs(config.highlights) do
@@ -107,7 +108,7 @@ local function reset_state()
   state.files.git_status_map = {}
   state.files.display_items = {}
   state.files.hide_dotfiles = true
-  state.active_tab_idx = config.tab_idx('files')
+  state.active_tab_idx = tabs.index_of('files')
   -- global
   state._is_jumping = false
   state._last_pushed_cwd = nil

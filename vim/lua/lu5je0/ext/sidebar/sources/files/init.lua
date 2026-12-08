@@ -1,6 +1,6 @@
 -- Files source: workspace file tree.
 local state = require('lu5je0.ext.sidebar.state')
-local config = require('lu5je0.ext.sidebar.config')
+local tabs = require('lu5je0.ext.sidebar.tabs')
 local filter_prompt = require('lu5je0.ext.sidebar.filter_prompt')
 local lifecycle = require('lu5je0.ext.sidebar.lifecycle')
 local folds = require('lu5je0.ext.sidebar.folds')
@@ -155,11 +155,11 @@ function M.refresh_for(tabpage, force_render)
   local ts = tab_state.files
   local changed = ts.root and tree.rescan_node(ts.root)
   ts.reveal_path = downgrade_reveal_path(ts.reveal_path)
-  if force_render or (changed and tab_state.active_tab_idx == config.tab_idx('files')) then
+  if force_render or (changed and tab_state.active_tab_idx == tabs.index_of('files')) then
     local old_items = ts.display_items
     git_status.render_active(tabpage)
     if vim.api.nvim_get_current_tabpage() == tabpage and state:is_open()
-      and tab_state.active_tab_idx == config.tab_idx('files') then
+      and tab_state.active_tab_idx == tabs.index_of('files') then
       view.restore_cursor(old_items, ts.display_items)
     end
   end
@@ -372,7 +372,7 @@ function M.refresh_after_delete(deleted_path, fallback_paths)
   place_cursor()
   git_status.refresh_for(tabpage, function()
     if vim.api.nvim_get_current_tabpage() ~= tabpage then return end
-    if state:is_open() and state.active_tab_idx == config.tab_idx('files') then
+    if state:is_open() and state.active_tab_idx == tabs.index_of('files') then
       M.render({ reveal_path = state.files.reveal_path })
       place_cursor()
     else

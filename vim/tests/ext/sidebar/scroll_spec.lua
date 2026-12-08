@@ -425,9 +425,9 @@ h.run('Changes to Buffers keeps the tab labels visible with an unnamed buffer', 
     require('lu5je0.ext.winbar')
   ]])
   input('\\gs')
-  wait_for("return state.active_tab_idx == require('lu5je0.ext.sidebar.config').tab_idx('git_changes')")
+  wait_for("return state.active_tab_idx == require('lu5je0.ext.sidebar.tabs').index_of('git_changes')")
   input('\\fb')
-  wait_for("return state.active_tab_idx == require('lu5je0.ext.sidebar.config').tab_idx('buffers')")
+  wait_for("return state.active_tab_idx == require('lu5je0.ext.sidebar.tabs').index_of('buffers')")
   local labels = eval([[
     vim.cmd.redraw()
     local row, col = unpack(vim.fn.win_screenpos(state.win))

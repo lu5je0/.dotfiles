@@ -121,7 +121,7 @@ function M._on_dir_changed(args)
     state.git_changes.stash_folds.expand_dirs = nil
     state.git_changes._expanded = nil
     state.git_changes._dir_states = nil
-    if state:is_open() and state.active_tab_idx == config.tab_idx('git_changes') then
+    if state:is_open() and state.active_tab_idx == tabs.index_of('git_changes') then
       local git_changes = require('lu5je0.ext.sidebar.sources.git_changes')
       git_changes.render()
     end
@@ -139,13 +139,13 @@ local function register_keymaps()
 
   vim.keymap.set('n', '<leader>e', function() M.toggle({ focus = false }) end, opts)
   vim.keymap.set('n', '<leader>E', function() M.focus() end, opts)
-  vim.keymap.set('n', '<leader>fe', function() M.locate_in_tab(config.tab_idx('files')) end, opts)
-  vim.keymap.set('n', '<leader>gs', function() M.locate_in_tab(config.tab_idx('git_changes')) end, opts)
-  vim.keymap.set('n', '<leader>fb', function() M.locate_in_tab(config.tab_idx('buffers')) end, opts)
-  vim.keymap.set('n', '<leader>fs', function() M.locate_in_tab(config.tab_idx('symbols')) end, opts)
+  vim.keymap.set('n', '<leader>fe', function() M.locate_in_tab(tabs.index_of('files')) end, opts)
+  vim.keymap.set('n', '<leader>gs', function() M.locate_in_tab(tabs.index_of('git_changes')) end, opts)
+  vim.keymap.set('n', '<leader>fb', function() M.locate_in_tab(tabs.index_of('buffers')) end, opts)
+  vim.keymap.set('n', '<leader>fs', function() M.locate_in_tab(tabs.index_of('symbols')) end, opts)
   vim.keymap.set('n', '<leader>s', function()
     local source_win = vim.api.nvim_get_current_win()
-    M.open_tab(config.tab_idx('symbols'), { focus = false, source_win = source_win })
+    M.open_tab(tabs.index_of('symbols'), { focus = false, source_win = source_win })
   end, opts)
 end
 
@@ -153,7 +153,7 @@ local initialized = false
 function M.setup()
   if initialized then return end
   initialized = true
-  config.apply_highlights()
+  require('lu5je0.ext.sidebar.highlights').apply()
   state.init_pwd_stack()
   window.setup_remember_width()
   window.setup_guicursor()

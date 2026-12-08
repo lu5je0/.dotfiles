@@ -1,4 +1,5 @@
 local state = require('lu5je0.ext.sidebar.state')
+local config = require('lu5je0.ext.sidebar.config')
 local M = {}
 
 function M.close(ts)
@@ -33,8 +34,9 @@ function M.show(item, on_close, ts)
   if vim.bo[buf].filetype ~= ft then
     vim.bo[buf].filetype = ft
   end
-  local width = math.max(1, math.min(100, math.floor(vim.o.columns * 0.8)))
-  local height = math.max(1, math.min(#item.lines, math.floor(vim.o.lines * 0.75)))
+  local size = config.preview
+  local width = math.max(1, math.floor(vim.o.columns * size.width_percent / 100))
+  local height = math.max(1, math.min(#item.lines, math.floor(vim.o.lines * size.height_percent / 100)))
   local float_config = {
     relative = 'editor',
     style = 'minimal',
