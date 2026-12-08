@@ -499,8 +499,19 @@ run('follow preview reuses neighboring images and cancels obsolete conversions',
   r.assert_eq(#image_jobs['3.png'], 1)
   r.assert_truthy(not third.killed)
   local png = vim.base64.decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a6ioAAAAASUVORK5CYII=')
+  local set_image, placement = vim.ui.img.set, nil
+  vim.ui.img.set = function(bytes, opts)
+    placement = opts
+    return set_image(bytes, opts)
+  end
   third.callback({ code = 0, stdout = png })
   drain()
+  vim.ui.img.set = set_image
+  r.assert_truthy(placement and not placement.width and not placement.height, 'show a 1px image at native size')
+  local win = require('lu5je0.core.ui').current_popup.winid
+  local origin = vim.fn.screenpos(win, 1, 1)
+  r.assert_eq(placement.row, origin.row + math.floor(vim.api.nvim_win_get_height(win) / 2))
+  r.assert_eq(placement.col, origin.col + math.floor(vim.api.nvim_win_get_width(win) / 2))
   move('4.png')
   move('3.png')
   r.assert_eq(#image_jobs['3.png'], 1)

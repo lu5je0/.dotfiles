@@ -140,23 +140,6 @@ local function is_binary_file(file_path)
   return data:find('\0') ~= nil
 end
 
--- Whether snacks.image recognizes this path as a renderable image format.
-local function image_supported(file_path)
-  local ok, supported = pcall(function()
-    return Snacks and Snacks.image and Snacks.image.supports_file(file_path)
-  end)
-  return ok and supported == true
-end
-
--- Drop any leftover snacks.image placement/extmarks on the reused preview buffer.
-local function clear_image(bufnr)
-  pcall(function()
-    local placement = Snacks.image.placement
-    placement.clean(bufnr)
-    vim.api.nvim_buf_clear_namespace(bufnr, placement.ns, 0, -1)
-  end)
-end
-
 function M.close_current_popup()
   local winid = get_popup_winid()
 
@@ -166,10 +149,6 @@ function M.close_current_popup()
   M.current_popup_winclosed_autocmd = nil
 
   reset_popup_state()
-
-  if _preview_buf and vim.api.nvim_buf_is_valid(_preview_buf) then
-    clear_image(_preview_buf)
-  end
 
   if winid ~= nil then
     pcall(vim.api.nvim_win_close, winid, true)
@@ -190,18 +169,17 @@ function M.preview(file_path, on_close, size, neighbors)
     vim.api.nvim_win_set_buf(winid, bufnr)
   end
 
-  clear_image(bufnr)
   local popup = M.current_popup
   local native_image = image_preview.supports(file_path)
   if not popup.images and (native_image or (neighbors and #neighbors > 0)) then
     popup.images = image_preview.new(winid, bufnr)
   end
   if not native_image and popup.images then popup.images.update(nil, neighbors) end
-  if native_image or image_supported(file_path) then
+  if native_image then
     vim.bo[bufnr].modifiable = true
     vim.api.nvim_buf_set_lines(bufnr, 0, -1, false, {})
     vim.bo[bufnr].modifiable = false
-    vim.bo[bufnr].filetype = native_image and '' or 'image'
+    vim.bo[bufnr].filetype = ''
 
     if vim.api.nvim_win_is_valid(winid) then
       set_winopt(winid, 'number', false)
@@ -214,13 +192,7 @@ function M.preview(file_path, on_close, size, neighbors)
       pcall(vim.api.nvim_win_set_cursor, winid, { 1, 0 })
     end
 
-    if native_image then
-      popup.images.update(file_path, neighbors)
-    else
-      pcall(function()
-        Snacks.image.buf.attach(bufnr, { src = file_path })
-      end)
-    end
+    popup.images.update(file_path, neighbors)
 
     return M.current_popup
   end

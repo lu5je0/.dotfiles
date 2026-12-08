@@ -27,7 +27,7 @@ local function nearby_images(ctx)
     local row = p.line + step
     while items[row] do
       local node = items[row].node
-      if node and node.type ~= 'directory' and node.abs_path and image_preview.supports(node.abs_path) then
+      if node and node.type ~= 'directory' and node.abs_path and image_preview.can_preload(node.abs_path) then
         paths[#paths + 1] = node.abs_path
         break
       end
