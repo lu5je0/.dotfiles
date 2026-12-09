@@ -30,6 +30,40 @@ function M.browser()
   return nil, '图片分屏需要 Chromium 或 Chrome，可用 g:document_preview_chromium 指定'
 end
 
+local function border_cell(border, side)
+  if type(border) == 'table' then
+    local cell = border[side]
+    if type(cell) == 'table' then
+      cell = cell[1]
+    end
+    return cell and cell ~= '' and 1 or 0
+  end
+  return border and border ~= '' and border ~= 'none' and 1 or 0
+end
+
+local function float_masks(win, tab)
+  local masks = {}
+  local origin = vim.fn.screenpos(win, 1, 1)
+  local width, height = api.nvim_win_get_width(win), api.nvim_win_get_height(win)
+  for _, other in ipairs(api.nvim_tabpage_list_wins(tab)) do
+    local config = api.nvim_win_get_config(other)
+    if config.relative ~= '' and not config.hide then
+      local row, col = unpack(api.nvim_win_get_position(other))
+      row, col = row + 1 - origin.row, col + 1 - origin.col
+      local border = config.border
+      local outer_width = api.nvim_win_get_width(other) + border_cell(border, 4) + border_cell(border, 8)
+      local outer_height = api.nvim_win_get_height(other) + border_cell(border, 2) + border_cell(border, 6)
+      outer_height = outer_height + vim.fn.getwininfo(other)[1].winbar
+      local left, top = math.max(0, col), math.max(0, row)
+      local right, bottom = math.min(width, col + outer_width), math.min(height, row + outer_height)
+      if left < right and top < bottom then
+        masks[#masks + 1] = { left / width, top / height, right / width, bottom / height }
+      end
+    end
+  end
+  return masks
+end
+
 function M.open(url, browser, get_frame, on_close)
   local dir, err = vim.uv.fs_mkdtemp(vim.fn.tempname() .. '-XXXXXX')
   if not dir then
@@ -54,6 +88,8 @@ function M.open(url, browser, get_frame, on_close)
   local generation = 0
   local closed = false
   local tab = api.nvim_win_get_tabpage(win)
+  local masks = {}
+  local overlay_scheduled = false
 
   local function clear_image()
     if image then
@@ -90,7 +126,19 @@ function M.open(url, browser, get_frame, on_close)
     return not closed and api.nvim_win_is_valid(win) and api.nvim_get_current_tabpage() == tab
   end
 
-  local function refresh()
+  local function update_masks()
+    local current = float_masks(win, tab)
+    if vim.deep_equal(current, masks) then
+      return false
+    end
+    masks = current
+    if #masks > 0 then
+      clear_image()
+    end
+    return true
+  end
+
+  local function refresh(immediate)
     generation = generation + 1
     local id = generation
     vim.defer_fn(function()
@@ -105,12 +153,27 @@ function M.open(url, browser, get_frame, on_close)
       frame.width = math.max(1, math.floor(api.nvim_win_get_width(win) * css_cell_width + 0.5))
       frame.height = api.nvim_win_get_height(win) * css_cell_height
       frame.deviceScaleFactor = measured and cell_height / css_cell_height or 2
+      update_masks()
+      frame.masks = masks
       active = id
       local ok, sent = pcall(vim.fn.chansend, job, vim.json.encode(frame) .. '\n')
       if not ok or sent == 0 then
         close('图片预览进程已退出')
       end
-    end, 90)
+    end, immediate == true and 0 or 90)
+  end
+
+  local function check_overlays()
+    if overlay_scheduled or not visible() then
+      return
+    end
+    overlay_scheduled = true
+    vim.schedule(function()
+      overlay_scheduled = false
+      if visible() and update_masks() then
+        refresh(true)
+      end
+    end)
   end
 
   local function completed(line)
@@ -120,8 +183,8 @@ function M.open(url, browser, get_frame, on_close)
     if not visible() then
       return
     end
-    if id ~= generation then
-      refresh()
+    if update_masks() or id ~= generation then
+      refresh(true)
       return
     end
     if frame.error then
@@ -186,6 +249,7 @@ function M.open(url, browser, get_frame, on_close)
     end,
   })
   api.nvim_create_autocmd({ 'WinResized', 'TabEnter' }, { group = group, callback = refresh })
+  api.nvim_create_autocmd({ 'WinNew', 'WinClosed', 'WinEnter', 'WinScrolled' }, { group = group, callback = check_overlays })
   api.nvim_create_autocmd('TabLeave', { group = group, callback = clear_image })
   vim.keymap.set('n', 'q', function()
     close()

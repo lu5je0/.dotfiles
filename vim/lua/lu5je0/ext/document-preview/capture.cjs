@@ -8,6 +8,7 @@ const [browser, url, directory, ...flags] = process.argv.slice(2)
 const input = createInterface({ input: process.stdin })
 let chrome
 let connect
+let cachedFrame
 
 async function startBrowser() {
   chrome = spawn(browser, [
@@ -85,10 +86,18 @@ async function startBrowser() {
 async function capture(frame) {
   connect ??= startBrowser()
   const { page, evaluate } = await connect
-  const { width, height, deviceScaleFactor, revision, view } = frame
-  await page('Emulation.setDeviceMetricsOverride', { width, height, mobile: false, deviceScaleFactor })
-  await evaluate(`window.previewFrame(${JSON.stringify(revision)}, ${JSON.stringify(view)})`)
-  const { data } = await page('Page.captureScreenshot', { format: 'png' })
+  const { width, height, deviceScaleFactor, revision, view, masks } = frame
+  const key = JSON.stringify([width, height, deviceScaleFactor, revision, view.topline, view.center, view.bottom])
+  if (cachedFrame?.key !== key) {
+    await page('Emulation.setDeviceMetricsOverride', { width, height, mobile: false, deviceScaleFactor })
+    await evaluate(`window.previewFrame(${JSON.stringify(revision)}, ${JSON.stringify(view)})`)
+    const { data } = await page('Page.captureScreenshot', { format: 'png' })
+    cachedFrame = { key, data }
+  }
+  let { data } = cachedFrame
+  if (masks?.length) {
+    data = await evaluate(`window.maskPreviewFrame(${JSON.stringify(data)}, ${JSON.stringify(masks)})`)
+  }
   await writeFile(join(directory, 'frame.png'), Buffer.from(data, 'base64'))
 }
 

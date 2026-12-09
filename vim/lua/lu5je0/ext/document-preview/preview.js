@@ -105,4 +105,20 @@ if (capture) {
     await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))
     return revision
   }
+  window.maskPreviewFrame = async (png, masks) => {
+    const image = new Image()
+    image.src = 'data:image/png;base64,' + png
+    await image.decode()
+    const canvas = document.createElement('canvas')
+    canvas.width = image.naturalWidth
+    canvas.height = image.naturalHeight
+    const context = canvas.getContext('2d')
+    context.drawImage(image, 0, 0)
+    for (const [left, top, right, bottom] of masks) {
+      const x = Math.round(left * canvas.width)
+      const y = Math.round(top * canvas.height)
+      context.clearRect(x, y, Math.round(right * canvas.width) - x, Math.round(bottom * canvas.height) - y)
+    }
+    return canvas.toDataURL('image/png').split(',')[1]
+  }
 }
