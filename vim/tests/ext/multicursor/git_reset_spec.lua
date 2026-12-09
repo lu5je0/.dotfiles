@@ -11,7 +11,7 @@ local function eq(actual, expected)
   assert(vim.deep_equal(actual, expected), 'actual: ' .. vim.inspect(actual) .. '\nexpected: ' .. vim.inspect(expected))
 end
 
-local function child(backend, original)
+local function child(backend, original, fileformat)
   original = original or base
   local repo = vim.fn.tempname() .. '-mcursor-reset'
   repos[#repos + 1] = repo
@@ -24,7 +24,14 @@ local function child(backend, original)
       assert(result.code == 0, result.stderr)
     end
     git { 'init', '-q' }
-    vim.fn.writefile(original, repo .. '/demo.txt')
+    local contents = original
+    if fileformat == 'dos' then
+      git { 'config', 'core.autocrlf', 'false' }
+      contents = vim.tbl_map(function(line)
+        return line .. '\r'
+      end, original)
+    end
+    vim.fn.writefile(contents, repo .. '/demo.txt')
     git { 'add', 'demo.txt' }
     git { '-c', 'user.name=Test', '-c', 'user.email=test@example.com', 'commit', '-qm', 'base' }
   end
@@ -199,6 +206,26 @@ for _, backend in ipairs { 'gitsigns', 'diff-base' } do
       eq(c.points().anchors, {})
     end)
   end
+end
+
+if vim.fn.isdirectory(plugin) == 1 then
+  run('gitsigns: reset preserves CRLF line endings', function()
+    local original = { 'foo one', 'gap 1', 'foo two', 'gap 2', 'foo three', 'tail' }
+    local c = child('gitsigns', original, 'dos')
+    eq(c.lua([[return vim.bo.fileformat]]), 'dos')
+    c.feed('<C-n>')
+    c.feed('<C-n>')
+    c.feed('ciwBAR<Esc>')
+    c.updated()
+    local points = c.points()
+    c.feed(',gu')
+    eq(c.lines(), original)
+    eq(c.points(), points)
+    eq(c.lua([[
+      vim.cmd.write()
+      return vim.fn.readblob(vim.api.nvim_buf_get_name(0))
+    ]]), table.concat(original, '\r\n') .. '\r\n')
+  end)
 end
 
 run('diff-base: unstage every cursor hunk while preserving the edited buffer', function()

@@ -22,11 +22,8 @@ local function reset_hunks(buf, lines, done)
     if not reference then
       return
     end
-    local changes = require('gitsigns.diff')(reference, util.buf_lines(buf), false)
-    if vim.in_fast_event() then
-      async.schedule()
-    end
-    if cache[buf] ~= entry or not vim.api.nvim_buf_is_loaded(buf) then
+    local changes = entry:get_hunks(true, false, true)
+    if not changes or cache[buf] ~= entry or not vim.api.nvim_buf_is_loaded(buf) then
       return
     end
     if tick ~= vim.api.nvim_buf_get_changedtick(buf) or reference ~= entry.compare_text then
@@ -46,6 +43,7 @@ local function reset_hunks(buf, lines, done)
       return
     end
 
+    local dos = entry:compare_fileformat(reference) == 'dos'
     for i = #changes, 1, -1 do
       local hunk = changes[i]
       if selected[hunk] then
@@ -55,7 +53,11 @@ local function reset_hunks(buf, lines, done)
           vim.bo[buf].endofline = eol
           vim.bo[buf].fixendofline = eol
         end
-        util.set_lines(buf, first, first + hunk.added.count, hunk.removed.lines)
+        local replacement = hunk.removed.lines
+        if dos then
+          replacement = util.strip_cr(replacement, hunk.removed.no_nl_at_eof)
+        end
+        vim.api.nvim_buf_set_lines(buf, first, first + hunk.added.count, false, replacement)
       end
     end
   end)
