@@ -70,7 +70,7 @@
 
 - 最小启动检查：`cd vim && nvim --headless '+qa'`。
 - 测试放在 `tests/`，目录对应 `lua/lu5je0/` 中的模块，辅助代码、数据和性能脚本放在对应测试旁。
-- `cd vim && ./tests/run-tests.sh` 自动运行 `tests/` 下的所有 `*_spec.lua`。Cron 用 LuaJIT 和 UTC 时区运行，其余用 headless Neovim。
+- `cd vim && ./tests/run-tests.sh` 自动运行 `tests/` 下的所有 `*_spec.lua`，默认 4 个并行任务，各用例输出集中显示并附耗时。`NVIM_TEST_JOBS=1` 可串行排查。Cron 用 LuaJIT 和 UTC 时区运行，其余用 headless Neovim。
 - 新增具备稳定输入输出的独立 Lua 功能时补测试；修改懒加载模块至少验证一次对应命令、按键或事件的首次加载路径。
 - 子进程测试隔离配置、状态、swap 和 shada；使用真实插件时禁用自动安装/更新，不修改插件工作树。
 - which-key 的首次触发测试使用 pty TUI + `--listen` / RPC，确保 `UIEnter` 和 `VeryLazy` 执行；鼠标与 winbar UI 测试的要求见局部说明。

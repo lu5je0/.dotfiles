@@ -31,12 +31,10 @@ local function lua(code)
   return req('nvim_exec_lua', code, {})
 end
 
---- Sends real (typed) keys, then lets the main loop settle.
+--- Sends real (typed) keys, then waits for a blocking RPC in the child.
 local function feed(keys)
   req('nvim_input', keys)
-  vim.wait(150, function()
-    return false
-  end)
+  lua('return nil')
 end
 
 local function esc()

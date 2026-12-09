@@ -51,9 +51,8 @@ local function child(kind, mode, via_files)
   function c.feed(keys)
     keys = keys:gsub('<Mark>', kind == 'project' and 'm' or '<Space>')
     vim.rpcrequest(chan, 'nvim_input', keys)
-    vim.wait(70, function()
-      return false
-    end)
+    -- Use a blocking editor RPC after queuing the typed keys. Async Git output has its own readiness checks.
+    c.q('return nil')
   end
   function c.wait(code)
     assert(
@@ -1370,12 +1369,15 @@ run('History Space preview uses Changes controls and m marks commits', function(
   c.feed('l')
   c.go('demo.txt')
   c.feed('<Space>')
-  c.wait([[local d=require('lu5je0.ext.sidebar.state').diff_preview; return d.win_single~=nil]])
+  c.wait([[
+    local d = require('lu5je0.ext.sidebar.state').diff_preview
+    return d.win_single ~= nil and d.buf_single ~= nil
+      and table.concat(vim.api.nvim_buf_get_lines(d.buf_single, 0, -1, false), '\n'):find('+gamma', 1, true) ~= nil
+  ]])
   c.q([[
     local s=require('lu5je0.ext.sidebar.state')
     assert(vim.tbl_count(s.history.selected_commits)==0)
     assert(vim.api.nvim_get_current_win()==s.win)
-    assert(table.concat(vim.api.nvim_buf_get_lines(s.diff_preview.buf_single,0,-1,false),'\n'):find('+gamma',1,true))
   ]])
   c.feed('<Space>d')
   c.wait([[local d=require('lu5je0.ext.sidebar.state').diff_preview; return d.win_left~=nil and vim.api.nvim_get_current_win()==d.win_left]])
