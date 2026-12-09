@@ -17,6 +17,7 @@ loader.ext_load = function(opts)
 end
 require('lu5je0.ext-config')
 loader.ext_load = ext_load
+assert(vim.fn.exists(':DocumentPreviewToggle') == 0)
 
 local opened
 vim.ui.open = function(uri)
@@ -58,6 +59,7 @@ assert(
   'DocumentPreview did not open a page on first use'
 )
 assert(opened:match('^http://127%.0%.0%.1:%d+/%x+/$'))
+assert(vim.fn.exists(':DocumentPreviewToggle') == 0)
 assert(request(opened).stdout:find('./preview.js', 1, true))
 assert(request(opened .. 'preview.js').stdout:find('new EventSource', 1, true))
 assert(request(opened .. 'markdown-it.js').code == 0)
@@ -130,8 +132,8 @@ wait_for('DocumentPreviewStop did not close the HTTP listener', function()
 end)
 
 opened = nil
-vim.cmd.DocumentPreviewToggle()
-wait_for('toggle did not reopen the preview', function()
+vim.cmd('DocumentPreview browser')
+wait_for('DocumentPreview did not reopen the preview', function()
   return opened ~= nil
 end)
 assert(request(opened).code == 0)
@@ -156,6 +158,13 @@ vim.cmd.DocumentPreviewStop()
 
 local terminal_args
 local terminal_code = 0
+local has = vim.fn.has
+vim.fn.has = function(feature)
+  return feature == 'ttyout' and 1 or has(feature)
+end
+local ssh_connection, term = vim.env.SSH_CONNECTION, vim.env.TERM
+vim.env.SSH_CONNECTION = '192.0.2.10 12345 192.0.2.20 22'
+vim.env.TERM = 'xterm-kitty'
 local executable = vim.fn.executable
 vim.fn.executable = function(name)
   return name == 'terminal-browser' and 1 or executable(name)
@@ -181,17 +190,64 @@ vim.cmd.DocumentPreviewStop()
 wait_for('terminal preview did not close the HTTP listener', function()
   return request(terminal_args[3]).code == 7
 end)
+vim.env.SSH_CONNECTION, vim.env.TERM = ssh_connection, term
 
-opened, terminal_args, terminal_code = nil, nil, 1
-vim.env.SSH_CONNECTION = nil
-local has = vim.fn.has
-vim.fn.has = function(feature)
-  return feature == 'ttyout' and 1 or has(feature)
-end
+local api = vim.api
 local split = require('lu5je0.ext.document-preview.split')
 split.browser = function()
   return 'chromium'
 end
+local capture_job, capture_url
+local jobstart = vim.fn.jobstart
+vim.fn.jobstart = function(args, opts)
+  if vim.fs.basename(args[2]) == 'capture.cjs' then
+    capture_url = args[4]
+    capture_job = jobstart({ 'node', '-e', 'process.stdin.resume()' }, opts)
+    return capture_job
+  end
+  return jobstart(args, opts)
+end
+local function open_split()
+  capture_url = nil
+  local source_win = api.nvim_get_current_win()
+  vim.bo.filetype = 'markdown'
+  vim.cmd.DocumentPreviewSplit()
+  wait_for('split capture did not start', function()
+    return capture_url ~= nil
+  end)
+  assert(request(capture_url).code == 0)
+  for _, window in ipairs(api.nvim_tabpage_list_wins(0)) do
+    if window ~= source_win then
+      return window
+    end
+  end
+  error('image split was not opened')
+end
+local function assert_split_stopped()
+  wait_for('closing the split preview did not close the HTTP listener', function()
+    return request(capture_url).code == 7
+  end)
+  assert(vim.fn.jobwait({ capture_job }, 3000)[1] == 0, 'split capture did not stop')
+end
+
+local preview_win = open_split()
+local replacement = api.nvim_create_buf(false, true)
+api.nvim_win_set_buf(preview_win, replacement)
+assert_split_stopped()
+assert(api.nvim_win_get_buf(preview_win) == replacement)
+api.nvim_win_close(preview_win, true)
+
+preview_win = open_split()
+api.nvim_win_close(preview_win, true)
+assert_split_stopped()
+
+preview_win = open_split()
+vim.cmd('bwipeout!')
+assert_split_stopped()
+assert(not api.nvim_win_is_valid(preview_win), 'unloading source left the image split open')
+vim.fn.jobstart = jobstart
+
+opened, terminal_args, terminal_code = nil, nil, 1
 local split_attempted
 split.open = function(_, _, _, on_close)
   split_attempted = true
@@ -200,23 +256,10 @@ split.open = function(_, _, _, on_close)
   end)
   return { close = function() end, refresh = function() end }
 end
+vim.bo.filetype = 'markdown'
 vim.cmd.DocumentPreview()
 wait_for('auto did not fall back from split and terminal-browser to the system browser', function()
   return opened ~= nil
 end)
 assert(split_attempted and terminal_args[3] == opened)
 vim.cmd.DocumentPreviewStop()
-
-local escape
-vim.api.nvim_ui_send = function(data)
-  escape = data
-end
-local tmux = vim.env.TMUX
-vim.env.TMUX = '/tmp/mdpreview-tmux'
-local url = 'http://127.0.0.1:43210/123abc/'
-require('lu5je0.ext.document-preview.kitty').open(url, { 'user@target', '22', 'user@jump:2222' }, 'terminal', true)
-vim.env.TMUX = tmux
-local inner = assert(escape:match('^\27Ptmux;(.*)\27\\$')):gsub('\27\27', '\27')
-local launch = vim.json.decode(assert(inner:match('^\27P@kitty%-cmd(.*)\27\\$')))
-assert(launch.cmd == 'launch' and launch.payload.location == 'vsplit' and launch.payload.keep_focus)
-assert(vim.deep_equal(vim.list_slice(launch.payload.args, 5), { url, 'user@target', '22', 'user@jump:2222', 'terminal', 'yes' }))

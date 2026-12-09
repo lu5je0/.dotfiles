@@ -1,10 +1,8 @@
 local M = {}
 local api = vim.api
-local kitty = require('lu5je0.ext.document-preview.kitty')
 local server = vim.fs.joinpath(vim.fs.dirname(vim.fs.abspath(debug.getinfo(1, 'S').source:sub(2))), 'server.cjs')
 local sessions = {}
 local group
-local ssh_jumps
 
 local function notify(message)
   vim.notify(message, vim.log.levels.ERROR, { title = 'Document Preview' })
@@ -16,7 +14,9 @@ local function stop(buf)
     return
   end
   sessions[buf] = nil
-  api.nvim_clear_autocmds { group = group, buffer = buf }
+  if api.nvim_buf_is_valid(buf) then
+    api.nvim_clear_autocmds { group = group, buffer = buf }
+  end
   if session.split then
     session.split.close()
   end
@@ -51,12 +51,6 @@ local function sync_scroll(win)
 end
 
 local function open_browser(session)
-  if session.connection then
-    session.external = true
-    kitty.open(session.url, session.connection, 'browser')
-    return
-  end
-
   local ok, result, err = pcall(vim.ui.open, session.url)
   if not ok or err then
     notify(ok and err or result)
@@ -67,11 +61,6 @@ end
 
 local function open_terminal(session, fallback)
   if sessions[session.buf] ~= session then
-    return
-  end
-  if session.connection then
-    session.external = true
-    kitty.open(session.url, session.connection, 'terminal', fallback)
     return
   end
   if vim.fn.executable('terminal-browser') == 0 or (fallback and vim.fn.has('ttyout') == 0) then
@@ -211,17 +200,15 @@ local function start(buf, opener)
     notify('找不到 node，无法启动预览服务器')
     return
   end
-  local connection = kitty.connection(ssh_jumps)
   local session = sessions[buf]
   if session then
     session.opener = opener
-    session.connection = connection
     sync_scroll(api.nvim_get_current_win())
     open_page(session)
     return
   end
 
-  session = { buf = buf, opener = opener, connection = connection, revision = 0 }
+  session = { buf = buf, opener = opener, revision = 0 }
   local stdout, stderr = '', ''
   local job = vim.fn.jobstart({ 'node', server }, {
     on_stdout = function(_, lines)
@@ -265,14 +252,18 @@ local function start(buf, opener)
     group = group,
     buffer = buf,
     callback = function()
-      stop(buf)
+      -- BufUnload forbids switching windows, and stopping may close the image split.
+      vim.schedule(function()
+        if sessions[buf] == session then
+          stop(buf)
+        end
+      end)
     end,
   })
   publish(buf, session)
 end
 
-function M.setup(opts)
-  ssh_jumps = opts and opts.ssh_jumps or {}
+function M.setup()
   group = api.nvim_create_augroup('DocumentPreview', { clear = true })
   api.nvim_create_autocmd('VimLeavePre', {
     group = group,
@@ -316,18 +307,6 @@ function M.setup(opts)
     start(api.nvim_get_current_buf(), 'split')
   end, { desc = '在 Neovim 分屏中打开预览' })
   api.nvim_create_user_command('DocumentPreviewStop', stop_all, { desc = '停止文档预览' })
-  api.nvim_create_user_command('DocumentPreviewToggle', function(args)
-    local mode = command_mode(args)
-    if not mode then
-      return
-    end
-    local buf = api.nvim_get_current_buf()
-    if sessions[buf] then
-      stop(buf)
-    else
-      start(buf, mode)
-    end
-  end, { bang = true, nargs = '?', complete = complete, desc = '切换文档预览' })
 end
 
 return M

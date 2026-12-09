@@ -123,7 +123,7 @@ function M.open(url, browser, get_frame, on_close)
   end
 
   local function visible()
-    return not closed and api.nvim_win_is_valid(win) and api.nvim_get_current_tabpage() == tab
+    return not closed and api.nvim_win_is_valid(win) and api.nvim_win_get_buf(win) == buf and api.nvim_get_current_tabpage() == tab
   end
 
   local function update_masks()
@@ -239,14 +239,20 @@ function M.open(url, browser, get_frame, on_close)
     return nil, '无法启动图片预览进程'
   end
 
+  local function on_detach()
+    if cleanup() then
+      on_close()
+    end
+  end
   api.nvim_create_autocmd('WinClosed', {
     group = group,
     pattern = tostring(win),
-    callback = function()
-      if cleanup() then
-        on_close()
-      end
-    end,
+    callback = on_detach,
+  })
+  api.nvim_create_autocmd('BufUnload', {
+    group = group,
+    buffer = buf,
+    callback = on_detach,
   })
   api.nvim_create_autocmd({ 'WinResized', 'TabEnter' }, { group = group, callback = refresh })
   api.nvim_create_autocmd({ 'WinNew', 'WinClosed', 'WinEnter', 'WinScrolled' }, { group = group, callback = check_overlays })

@@ -24,7 +24,7 @@
 - 文档预览由 `ext/document-preview/` 提供。Node.js 在 `127.0.0.1` 的动态端口上提供 HTTP 页面和源码更新，浏览器用随仓库提供的资源渲染 Markdown、`plantuml` 代码块和独立 PlantUML 文件。浏览器平滑对齐 Neovim 可视区的中线，光标到末行时滚到页面底部。
 - `:DocumentPreview` 依次尝试 Neovim 图片分屏、`terminal-browser`、系统浏览器。可传 `split`、`terminal` 或 `browser` 指定方式。图片分屏使用无头 Chromium，以终端单元格设置网页逻辑尺寸和 PNG 像素密度，通过 `vim.ui.img` 显示；可用 `g:document_preview_chromium` 指定浏览器。
 - 文档图片分屏会在与 Neovim 浮窗重叠的区域留出透明像素。仅浮窗位置变化时，复用当前截图。
-- 通过 Kitty SSH TUI 预览 Markdown 时，Kitty 在客户端开右分屏，分屏进程建立同端口的 SSH 本地转发并运行 `terminal-browser`。SSH 目标取自当前连接，跳板在 `ext-config.lua` 的 `ssh_jumps` 按服务端地址配置。分屏退出后关闭它建立的转发。
+- 关闭源 buffer、图片预览 buffer 或图片分屏会停止对应的分屏预览。
 - Lua 依赖由 `ftplugin/lua.lua` 直接加载 lazydev 和 colorizer，并显式挂载 colorizer 到当前 buffer，避免错过正在派发的 `FileType`。lazydev 保持 `lazy = true`；colorizer 的配置仍包含 Lua，但 spec 的 `ft` 排除 Lua，其他文件类型保持按需加载。
 - 插件 spec 的 `keys` 不得使用裸 `<leader>`：lazy 代理会占用该键，阻止 which-key 安装触发器；使用实际功能键，如 `<leader>ff`。
 - 改插件版本、来源或锁定策略时检查 `lazy-lock.json`；仅在必要时调整 `disabled_plugins`，它直接改变运行时插件集合。

@@ -218,11 +218,9 @@ ext_load({
 ext_load({
   name = 'document-preview',
   config = function()
-    require('lu5je0.ext.document-preview').setup {
-      ssh_jumps = { ['192.168.1.100'] = 'lu5je0@665665.xyz:20022' },
-    }
+    require('lu5je0.ext.document-preview').setup()
   end,
-  cmd = { 'DocumentPreview', 'DocumentPreviewSplit', 'DocumentPreviewStop', 'DocumentPreviewToggle' },
+  cmd = { 'DocumentPreview', 'DocumentPreviewSplit', 'DocumentPreviewStop' },
 })
 
 -- code-runner
