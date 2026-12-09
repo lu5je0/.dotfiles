@@ -13,7 +13,6 @@ M.options = {
 M.winbar_overrides = {
   { match = { buftype = 'terminal' }, show = false },
   { match = { filetype = 'diff', buftype = 'nofile' }, show = false },
-  { match = { filetype = 'undotree' }, text = '%=Undotree%=' },
 }
 
 function M.setup_keymaps()

@@ -5,6 +5,7 @@ local lifecycle = require('lu5je0.ext.sidebar.lifecycle')
 local folds = require('lu5je0.ext.sidebar.folds')
 local source_base = require('lu5je0.ext.sidebar.source_base')
 local view = require('lu5je0.ext.sidebar.view')
+local sidebar_highlights = require('lu5je0.ext.sidebar.highlights')
 local model = require('lu5je0.ext.sidebar.sources.history.model')
 local author_filter = require('lu5je0.ext.sidebar.sources.history.author_filter')
 local selection = require('lu5je0.ext.git.common.commit-selection')
@@ -166,14 +167,7 @@ function spec.decorate(h, lines, items, highlights, _virt_texts, ctx)
         local graph = item.node.graph
         if hl.col_start == 0 then
           if graph then
-            for _, span in ipairs(graph.spans) do
-              extra[#extra + 1] = {
-                line = hl.line,
-                col_start = hl.col_start + span.first,
-                col_end = hl.col_start + span.last,
-                hl = span.color == -1 and 'SidebarHistoryGraphCommit' or ('SidebarHistoryGraph' .. span.color),
-              }
-            end
+            sidebar_highlights.append_graph_spans(extra, graph, hl.line, hl.col_start)
             hl.col_end = hl.col_start
           else
             hl.hl = 'SidebarHistoryArrow'

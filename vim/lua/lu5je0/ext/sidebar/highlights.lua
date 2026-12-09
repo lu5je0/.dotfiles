@@ -1,6 +1,17 @@
 local config = require('lu5je0.ext.sidebar.config')
 local M = {}
 
+function M.append_graph_spans(highlights, graph, line, col)
+  for _, span in ipairs(graph.spans) do
+    highlights[#highlights + 1] = {
+      line = line,
+      col_start = col + span.first,
+      col_end = col + span.last,
+      hl = span.color == -1 and 'SidebarHistoryGraphCommit' or ('SidebarHistoryGraph' .. span.color),
+    }
+  end
+end
+
 local function apply_graph_color(group, color, bold)
   local fg = color.fg
   if color.ctermfg then

@@ -153,6 +153,8 @@ end
 local function fetch_source(source, max_bytes, cb, cwd)
   if source.kind == 'empty' then
     cb({ lines = {}, kind = 'text' })
+  elseif source.kind == 'lines' then
+    cb({ lines = source.lines, kind = 'text' })
   elseif source.kind == 'worktree' then
     cb(read_worktree(source.path, max_bytes))
   elseif source.kind == 'git_show' then

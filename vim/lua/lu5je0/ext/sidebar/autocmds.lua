@@ -7,6 +7,8 @@ local lifecycle = require('lu5je0.ext.sidebar.lifecycle')
 local M = {}
 
 function M.setup(group)
+  local undo_idx = tabs.index_of('undo')
+
   vim.api.nvim_create_autocmd('DirChanged', {
     group = group,
     callback = function(args)
@@ -64,6 +66,12 @@ function M.setup(group)
           lifecycle.close(ts)
         else
           filter_prompt.on_window_closed(ts, win)
+          if ts.active_tab_idx == undo_idx and ts.undo.target_win == win then
+            local ctx = lifecycle.capture(ts)
+            if lifecycle.is_current(ctx) then
+              lifecycle.source(undo_idx).queue_refresh(ctx)
+            end
+          end
         end
       end
     end,
@@ -111,6 +119,15 @@ function M.setup(group)
   -- Auto-refresh the buffers tab on buffer lifecycle events.
   local buffers_source = require('lu5je0.ext.sidebar.sources.buffers')
   buffers_source.setup_auto_refresh(group)
+
+  vim.api.nvim_create_autocmd({ 'BufEnter', 'WinEnter', 'TextChanged', 'TextChangedI', 'TextChangedP', 'BufWritePost', 'BufFilePost' }, {
+    group = group,
+    callback = function()
+      if state.active_tab_idx == undo_idx and state:is_open() then
+        lifecycle.source(undo_idx).queue_refresh(lifecycle.capture(), vim.api.nvim_get_current_win())
+      end
+    end,
+  })
 end
 
 return M

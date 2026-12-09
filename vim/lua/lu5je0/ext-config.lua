@@ -73,6 +73,7 @@ ext_load({
     { mode = { 'n' }, '<leader>fb' },
     { mode = { 'n' }, '<leader>fs' },
     { mode = { 'n' }, '<leader>s' },
+    { mode = { 'n' }, '<leader>fu' },
   },
 })
 

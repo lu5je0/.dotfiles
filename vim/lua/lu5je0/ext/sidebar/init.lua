@@ -13,6 +13,7 @@ local lifecycle = require('lu5je0.ext.sidebar.lifecycle')
 
 local function init_sidebar(do_render, opts, restore_view)
   M.setup()
+  state.hidden_tab_idx = nil
   tabs.apply_width()
   tabs.render_winbar()
   keymaps.apply_shared()
@@ -27,8 +28,17 @@ end
 
 function M.toggle(opts)
   opts = opts or {}
+  local idx = state.active_tab_idx
+  local was_open = state:is_open()
   window.toggle(opts)
-  if state:is_open() then
+  if was_open then
+    state.hidden_tab_idx = config.tabs[idx].resume_on_toggle and idx or nil
+  elseif state:is_open() then
+    idx = state.hidden_tab_idx
+    if idx then
+      state.active_tab_idx = idx
+      state.visible_tabs[idx] = true
+    end
     init_sidebar(true, nil, true)
   end
 end
@@ -143,6 +153,9 @@ local function register_keymaps()
   vim.keymap.set('n', '<leader>gs', function() M.locate_in_tab(tabs.index_of('git_changes')) end, opts)
   vim.keymap.set('n', '<leader>fb', function() M.locate_in_tab(tabs.index_of('buffers')) end, opts)
   vim.keymap.set('n', '<leader>fs', function() M.locate_in_tab(tabs.index_of('symbols')) end, opts)
+  vim.keymap.set('n', '<leader>fu', function()
+    M.open_tab(tabs.index_of('undo'), { no_toggle = true, source_win = vim.api.nvim_get_current_win() })
+  end, opts)
   vim.keymap.set('n', '<leader>s', function()
     local source_win = vim.api.nvim_get_current_win()
     M.open_tab(tabs.index_of('symbols'), { focus = false, source_win = source_win })

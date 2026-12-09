@@ -19,7 +19,7 @@ hooks.register(
 
 require "ibl".overwrite {
   exclude = {
-    filetypes = { 'undotree', 'vista', 'git', 'diff', 'translator', 'help', 'packer',
+    filetypes = { 'vista', 'git', 'diff', 'translator', 'help', 'packer',
       'lsp-installer', 'confirm' }
   }
 }

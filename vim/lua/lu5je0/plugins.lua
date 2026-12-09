@@ -251,28 +251,6 @@ local plugins = {
   },
 
   {
-    'mbbill/undotree',
-    keys = { '<leader>u' },
-    config = function()
-      vim.g.undotree_WindowLayout = 3
-      vim.g.undotree_SetFocusWhenToggle = 1
-
-      local function undotree_toggle()
-        if vim.bo.filetype ~= 'undotree' and vim.bo.filetype ~= 'diff' then
-          local winnr = vim.fn.bufwinnr(0)
-          vim.cmd('UndotreeToggle')
-          vim.cmd(winnr .. ' wincmd w')
-          vim.cmd('UndotreeFocus')
-        else
-          vim.cmd('UndotreeToggle')
-        end
-      end
-
-      vim.keymap.set('n', '<leader>u', undotree_toggle, {})
-    end,
-  },
-
-  {
     'folke/which-key.nvim',
     event = 'VeryLazy',
     opts = function()

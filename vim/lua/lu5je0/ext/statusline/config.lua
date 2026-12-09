@@ -5,7 +5,6 @@ M.components = _mod.components
 M.colors = _mod.colors
 
 M.statusline_config = {
-  -- { match = { filetype = 'undotree' },     left = { { name = 'filetype_label' } } },
   {
     match = {},
     left = {

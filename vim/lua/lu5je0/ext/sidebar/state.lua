@@ -53,6 +53,7 @@ local function new_tab_state(tabpage)
 
     -- winbar tabs
     active_tab_idx = 1,
+    hidden_tab_idx = nil,
     tab_cursors = {},
     visible_tabs = {},
     tab_widths = {},
@@ -138,6 +139,15 @@ local function new_tab_state(tabpage)
 
     buffers = {
       display_items = {},
+    },
+
+    undo = {
+      target_win = nil,
+      target_buf = nil,
+      tree = nil,
+      nodes = {},
+      display_items = {},
+      pending = nil,
     },
 
     symbols = {

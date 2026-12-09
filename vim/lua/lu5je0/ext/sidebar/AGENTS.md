@@ -2,7 +2,7 @@
 
 ## 适用范围
 - `vim/lua/lu5je0/ext/sidebar/` 下的自定义树形侧边栏插件。
-- 顶部 winbar 默认依次显示 Files、Changes、Symbols；History / Buffers 是临时页签，快捷键打开后显示，关闭 Sidebar 后移除。左右键仅遍历可见页签，每次最多显示三个。
+- 顶部 winbar 默认依次显示 Files、Changes、Symbols。History、Buffers、Undo 是临时页签，快捷键打开后显示。`<leader>e` 隐藏并恢复当前 History 或 Undo 页及其视图，`q` 关闭时收起临时页签。左右键仅遍历可见页签，每次最多显示三个。
 
 ## 目录结构
 
@@ -48,6 +48,7 @@ sidebar/
 │   │   ├── core.lua          -- Git 日志与文件状态输出解析
 │   │   └── tig.lua           -- Tig v2 提交图布局与颜色编号
 │   ├── buffers.lua           -- Buffers source（含 setup_auto_refresh）
+│   ├── undo.lua              -- Undo source：当前编辑 buffer 的撤销分支和差异
 │   └── symbols.lua           -- LSP Symbols source
 └── actions/
     ├── file_ops.lua          -- 文件操作（剪贴板挂在 state.files._clipboard）
@@ -92,6 +93,7 @@ Git 操作由 `ext/git/common/git-ops.lua` 管理日志、撤销和重做，`ind
 
 - History 展开提交后，在文件或目录行按 `yn` 复制名称，按 `yp` 复制绝对路径。合并显示的目录行取末级目录。
 - `<leader>gs` 打开/定位 Git Changes tab（`locate_in_tab('git_changes')`）。
+- `<leader>fu` 打开或聚焦 Undo。分支图复用 History 的 Tig 字形和配色，当前版本号用亮色加粗，淡色相对时间和 `S/s` 保存标记在右侧对齐。`Enter` 或 `l` 切到选中节点，`J` / `K` 用 `:earlier` / `:later` 按时间顺序切换，`Space` 在临时 buffer 重放选中节点及其父版本，显示该节点引入的改动。Undo 在切换编辑窗口、编辑和保存后刷新。
 - 每个 tabpage **首次**按 `<leader>gs` 进入 Git Changes 时，忽略当前 buffer，光标定位到第一个变更文件（`git_changes.locate_first_file`），由 per-tab `state.git_changes._first_located` 记录；之后同 tabpage 再按仍定位当前文件（`locate_file`）。
 - Files 和 History 的 `f` 在首行打开筛选浮窗。打开和取消时只更新筛选行，回车应用或清除空查询，`Esc` 保留之前的筛选。Files 按文件名匹配正则，也可用 `F` 清除筛选。
 
@@ -99,7 +101,7 @@ Git 操作由 `ext/git/common/git-ops.lua` 管理日志、撤销和重做，`ind
 - Changes 的 `zR` 展开当前分组。Stashes 按需加载，异步结果按当前子折叠设置显示。History 的 `zO` 展开当前提交、parent 或目录，`zR` 展开光标所在提交的全部折叠，`zM` 收起全部提交。对单个提交操作时，只重绘该提交的行。
 - Changes 离开时取消 stash 加载；没有缓存条目的列表与未加载完的 stash 文件节点恢复折叠，返回后可按 `l` 重试，已加载内容与展开状态保留。Symbols 进入时先同步渲染缓存或空状态，再发起请求，等待 LSP 时不能保留上一页内容。
 
-- Files、Changes、History 和 Buffers 共用预览控制器。`Space` 打开当前行的临时预览，换行时关闭。`<leader><space>` 切换跟随预览，光标进入另一条可预览的行时更新内容。切到编辑窗口、切页或关闭 Sidebar 时结束预览。按两次 `Space` 可进入预览浮窗，按 `q` 关闭并返回 Sidebar。
+- Files、Changes、History、Buffers 和 Undo 共用预览控制器。`Space` 打开当前行的临时预览，换行时关闭。`<leader><space>` 切换跟随预览，光标进入另一条可预览的行时更新内容。切到编辑窗口、切页或关闭 Sidebar 时结束预览。按两次 `Space` 可进入预览浮窗，按 `q` 关闭并返回 Sidebar。
 - Files 和 Buffers 的图片由 ImageMagick 异步缩放成 8 位 PNG，再交给 `vim.ui.img` 通过 Kitty 图形协议显示。图片按原始像素居中，超出浮窗可用宽高时等比缩小。多尺寸 ICO 预览第一帧。找不到 `magick` 时仅直接传输不超过 1 MiB 的 PNG。SSH 下超过 8 MiB 的 PNG 使用最长边 640 像素的缩略图传输，显示时仍按原图比例适配浮窗。单次预览这类 PNG 时，当前图准备好后预生成列表下一张图片。跟随预览按列表顺序向上、向下各预加载一张，换行复用正在转换或已完成的结果。离开预加载范围或关闭预览时取消未完成的转换。最近的缩略图保留在进程内，最多 24 张、共 16 MiB，按源文件和缩略图目标尺寸区分。
 - Git diff 的布局与 changes-only 独立保存：`d` 保留上下文偏好；`c` 在 single 模式切换完整上下文 / 改动附近 3 行，在 dual 模式展开 / 折叠未变化区域。Space 预览期间，在列表或预览窗口按 `d` / `c` 均立即使用已加载内容刷新，不重读文件；切换布局保留当前焦点所在区域。
 - Diff 浮窗立即打开，读取完成后在原窗口填入内容。加载过程中可关闭、进入浮窗或切换布局；关闭后旧回调不得重开窗口。Sidebar 使用普通窗口折叠设置，避免预览创建时继承编辑器的 Tree-sitter 折叠，双栏加载完成后启用原生 diff 折叠。

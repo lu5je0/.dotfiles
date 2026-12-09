@@ -20,7 +20,8 @@ M.tabs = {
   { id = 'git_changes', label = '󰊢 Changes' },
   { id = 'symbols', label = '󰊕 Symbols' },
   { id = 'buffers', transient = true, label = '󰈙 Buffers' },
-  { id = 'history', transient = true, label = '󰊢 History', width = 50 },
+  { id = 'history', transient = true, resume_on_toggle = true, label = '󰊢 History', width = 50 },
+  { id = 'undo', transient = true, resume_on_toggle = true, label = ' Undo' },
 }
 
 M.passthrough_mappings = {
@@ -38,6 +39,10 @@ M.highlights = {
   { 'SidebarHistoryHash', { fg = '#5dbbc1', default = true } },
   { 'SidebarHistoryDate', { fg = '#d8b26e', default = true } },
   { 'SidebarHistoryArrow', { fg = '#82aaff', default = true } },
+  { 'SidebarUndoCurrent', { fg = '#82aaff', bold = true, default = true } },
+  { 'SidebarUndoTime', { link = 'Comment', default = true } },
+  { 'SidebarUndoSaved', { fg = '#7f848e', default = true } },
+  { 'SidebarUndoLastSaved', { fg = '#b3a28c', default = true } },
   { 'SidebarFolderName', { fg = '#e5c07b', default = true } },
   { 'SidebarFolderIcon', { link = 'Directory', default = true } },
   { 'SidebarRootFolder', { fg = '#e06c75', default = true } },
