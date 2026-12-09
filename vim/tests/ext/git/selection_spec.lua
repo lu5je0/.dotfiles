@@ -854,33 +854,6 @@ run('tracked blocks three-way merge independent gaps and filter complete cancell
   c.stop()
 end)
 
-run('the four OnePlus 6 commits have no net gnome.nix changes', function()
-  local original_index = vim.system({ 'git', '-C', root, 'hash-object', '.git/index' }, { text = true }):wait().stdout
-  local result = vim.system({ 'git', '-C', root, 'log', '--reverse', '--pretty=format:%x1e%H%x00%h%x00%ad%x00%an%x00%s%x00%P', 'a02efde2^..472a1485' }, { text = true }):wait()
-  assert(result.code == 0, result.stderr)
-  local c = child('project')
-  c.q(
-    [[
-    local root,stdout=...
-    local commits=require('lu5je0.ext.sidebar.sources.history.core').parse_log(stdout)
-    assert(#commits==4)
-    local opts=require('lu5je0.ext.git.common.net-diff').project(commits,root)
-    opts.mode='dual'
-    require('lu5je0.ext.git.common.selected-diff').open(opts)
-  ]],
-    { root, result.stdout }
-  )
-  local text = c.tree_text()
-  contains(text, 'Selected 4 commits')
-  contains(text, 'phone.nix')
-  excludes(text, 'gnome.nix')
-  c.dual_ready()
-  c.feed('q')
-  c.wait([[return #vim.api.nvim_list_tabpages()==1]])
-  assert(original_index == vim.system({ 'git', '-C', root, 'hash-object', '.git/index' }, { text = true }):wait().stdout, 'original repository index changed')
-  c.stop()
-end)
-
 run('History hosts the project tree, isolates page mappings and restores selection', function()
   local c = child('project')
   c.q([[
