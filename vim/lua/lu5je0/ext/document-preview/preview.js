@@ -2,6 +2,7 @@ import { prepareDiagrams, renderDiagrams } from './diagrams.js'
 
 const content = document.querySelector('main')
 const capture = new URLSearchParams(location.search).has('capture')
+document.documentElement.toggleAttribute('data-capture', capture)
 const markdown = window.markdownit({ linkify: true })
   .use(window.markdownitFootnote)
   .use(window.markdownitTaskLists)

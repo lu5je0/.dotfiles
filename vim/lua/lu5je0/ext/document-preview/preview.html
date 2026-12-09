@@ -15,10 +15,13 @@
       --line: #e1e8e4;
       --accent: #187250;
       --surface: #f4f7f5;
+      --font-scale: 1;
       background: var(--page);
       color: var(--ink);
       font: 16px/1.8 system-ui, "PingFang SC", "Noto Sans CJK SC", "Microsoft YaHei", sans-serif;
     }
+
+    :root[data-capture] { --font-scale: .75; }
 
     body { margin: 0; padding: 2rem clamp(1rem, 4vw, 3rem); }
 
@@ -32,6 +35,7 @@
       border-radius: .75rem;
       background: var(--paper);
       overflow-wrap: anywhere;
+      font-size: calc(1rem * var(--font-scale));
     }
 
     main > :first-child { margin-block-start: 0; }
@@ -43,10 +47,10 @@
       line-height: 1.35;
       scroll-margin-top: 1rem;
     }
-    h1 { font-size: clamp(1.8rem, 4vw, 2.15rem); }
-    h2 { font-size: 1.45rem; }
-    h3 { font-size: 1.18rem; }
-    h4, h5, h6 { font-size: 1rem; }
+    h1 { font-size: clamp(1.8em, calc(4vw * var(--font-scale)), 2.15em); }
+    h2 { font-size: 1.45em; }
+    h3 { font-size: 1.18em; }
+    h4, h5, h6 { font-size: 1em; }
     p, ul, ol { margin-block: .85em; }
     ul, ol { padding-inline-start: 1.45em; }
     li + li { margin-block-start: .25em; }
