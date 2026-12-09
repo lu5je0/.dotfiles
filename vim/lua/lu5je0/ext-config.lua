@@ -208,6 +208,14 @@ ext_load({
 })
 
 ext_load({
+  name = 'paste-image',
+  config = function()
+    require('lu5je0.ext.paste-image').setup()
+  end,
+  cmd = { 'Pastify', 'PastifyAfter' },
+})
+
+ext_load({
   name = 'document-preview',
   config = function()
     require('lu5je0.ext.document-preview').setup {

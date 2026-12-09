@@ -55,6 +55,7 @@
 ## 平台与 TUI Bridge
 
 - 剪贴板入口为 `ext/clipboard/init.lua`：SSH 使用 OSC52，macOS 使用 FFI，WSL / Linux 桌面使用 native tui-bridge。
+- `:Pastify` 和 `:PastifyAfter` 由 `ext/paste-image/` 懒加载。图片保存为文档目录下 `assets/images/` 中的 PNG，并插入链接；纯文本直接粘贴。Kitty TUI 使用 OSC 5522（含 SSH），其他 SSH 终端通过 OSC 52 读取文本。
 - tui-bridge 的 `+` 是 CLIPBOARD，仅在启动 / FocusGained 同步缓存；`*` 是 primary selection，每次实时读写、不得复用缓存。`core/clipboard.lua` 的 `M.set` 只写 `+`，避免覆盖外部鼠标选区。
 - IME 入口为 `ext/ime/init.lua`：macOS 使用 XkbSwitchLib，WSL / 非 SSH 的 Linux 桌面使用 tui-bridge；`TERM=xterm-kitty` 优先使用 OSC，未匹配环境和 Linux SSH 也回退 OSC。
 - IME 按模式、输入上下文和焦点/窗口事件同步，不监听手动切换；临时输入 UI 使用 `set_typing_context(name, active)`，避免 preview 切窗时误关 IME。
