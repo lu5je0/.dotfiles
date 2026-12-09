@@ -255,4 +255,16 @@ function M.refresh()
   diff_preview.refresh()
 end
 
+function M.toggle_diff_mode()
+  local next_mode = diff_preview.toggle_mode()
+  vim.notify('Diff mode: ' .. next_mode, vim.log.levels.INFO)
+  M.refresh()
+end
+
+function M.toggle_changes_only()
+  local changes_only = diff_preview.toggle_changes_only()
+  vim.notify('Changes only: ' .. (changes_only and 'on' or 'off'), vim.log.levels.INFO)
+  M.refresh()
+end
+
 return M

@@ -4,9 +4,16 @@ vim.opt.runtimepath:prepend(root .. '/vim')
 vim.g.mapleader = ','
 vim.o.hidden = true
 local r = dofile(root .. '/vim/tests/ext/sidebar/helpers.lua').make_runner()
+local preferences = {}
 package.loaded['lu5je0.ext.env-keeper'] = {
-  get = function(_, default)
+  get = function(key, default)
+    if preferences[key] ~= nil then
+      return preferences[key]
+    end
     return default
+  end,
+  set = function(key, value)
+    preferences[key] = value
   end,
 }
 
@@ -159,6 +166,23 @@ r.run('Space diffs a node against its parent, Enter restores it, and J/K step ac
   r.assert_truthy(diff.win_left and diff.win_right)
   r.assert_eq(api.nvim_buf_get_lines(diff.buf_left, 0, -1, false), { 'second' })
   r.assert_eq(api.nvim_buf_get_lines(diff.buf_right, 0, -1, false), { 'first branch' })
+
+  press('c')
+  r.assert_eq(preferences.sidebar_diff_changes_only, true)
+  r.assert_eq(vim.wo[diff.win_left].foldenable, true)
+  press('d')
+  r.assert_truthy(diff.win_single and api.nvim_win_is_valid(diff.win_single))
+  r.assert_eq(preferences.sidebar_diff_changes_only, true)
+  r.assert_truthy(vim.tbl_contains(api.nvim_buf_get_lines(diff.buf_single, 0, -1, false), '+first branch'))
+  r.assert_eq(api.nvim_get_current_win(), state.win)
+  press('c')
+  press('d')
+  r.assert_eq(preferences.sidebar_diff_changes_only, false)
+  r.assert_truthy(diff.win_left and diff.win_right)
+  r.assert_eq(vim.wo[diff.win_left].foldenable, false)
+  r.assert_truthy(state.preview.active)
+  r.assert_eq(api.nvim_get_current_win(), state.win)
+
   r.assert_eq(vim.fn.undotree(source_buf).seq_cur, 4)
   r.assert_eq(api.nvim_buf_get_changedtick(source_buf), tick)
   press('<CR>')

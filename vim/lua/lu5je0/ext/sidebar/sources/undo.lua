@@ -296,9 +296,12 @@ function M.preview_item(item, ctx)
 end
 
 function M.keymaps()
+  local preview = require('lu5je0.ext.sidebar.actions.preview')
   return {
     { '<cr>', restore, desc = 'Switch to undo state' },
     { 'l', restore, desc = 'Switch to undo state' },
+    { 'd', preview.toggle_diff_mode, desc = 'Toggle diff mode (single/dual)' },
+    { 'c', preview.toggle_changes_only, desc = 'Toggle changes-only' },
     {
       'J',
       function()
