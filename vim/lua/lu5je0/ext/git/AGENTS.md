@@ -131,9 +131,7 @@ Git Changes tab 由 `lua/lu5je0/ext/sidebar/` 提供。`<leader>gs` 打开/定�
 - `vim/tests/ext/sidebar/sources/history/graph_spec.lua` 用 `tig-fixtures.json` 中由 Tig 2.6.0 的 graph-v2.c 生成的预期结果校验 UTF-8 图形与颜色编号，覆盖复杂 merge / crossover 历史段。
 - `vim/tests/ext/git/selection_spec.lua` 通过真实按键覆盖 History 布局、生命周期、per-tab 隔离、diff 布局切换、提交勾选、文件树操作、净变化合并与冲突、rename/delete、未提交改动隔离、index/工作区保护及临时资源清理
 - 临时 fixture 定义位于 `vim/tests/ext/git/line-log/fixtures.lua`，仓库本体在测试运行时创建到系统临时目录，不把 `.git` fixture 提交进仓库
-- 如果修改 revision/path 链、rename 处理、tracker 推进或 `Block` 交互，必须至少跑：
-  - `cd vim && ./tests/run-tests.sh`
-  - `cd vim && nvim --headless '+qa'`
+- 修改 revision/path 链、rename 处理、tracker 或 `Block` 时，开发中先跑 `algorithm_spec.lua`；收尾跑全量和启动检查。
 
 ### 与 `git log -L` 的区别
 
