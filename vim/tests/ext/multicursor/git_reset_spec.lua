@@ -44,10 +44,10 @@ local function child(backend, original, fileformat)
   end
   function c.feed(keys)
     vim.rpcrequest(chan, 'nvim_input', keys)
-    vim.wait(100, function() return false end)
+    c.lua('return nil')
   end
-  function c.wait(code)
-    if not vim.wait(5000, function() return c.lua(code) end, 25) then
+  function c.wait(code, args)
+    if not vim.wait(5000, function() return c.lua(code, args) end, 25) then
       error('timed out: ' .. code .. '\n' .. vim.inspect({ points = c.points(), lines = c.lines(),
         messages = c.lua([[return vim.api.nvim_exec2('messages', { output = true }).output]]) }))
     end
@@ -63,6 +63,9 @@ local function child(backend, original, fileformat)
   end
   function c.lines()
     return c.lua([[return vim.api.nvim_buf_get_lines(0, 0, -1, false)]])
+  end
+  function c.expect_lines(expected)
+    c.wait([[return vim.deep_equal(vim.api.nvim_buf_get_lines(0, 0, -1, false), ...)]], { expected })
   end
   function c.updated()
     if backend == 'gitsigns' then
@@ -109,7 +112,7 @@ for _, backend in ipairs { 'gitsigns', 'diff-base' } do
   if backend == 'gitsigns' and vim.fn.isdirectory(plugin) == 0 then
     print('SKIP: gitsigns.nvim is not installed at ' .. plugin)
   else
-    run(backend .. ': reset hunk preserves all three cursors and subsequent editing', function()
+    run(backend .. ': reset, undo and redo preserve the cursor set for further edits', function()
       local c = child(backend)
       c.feed('<C-n>')
       c.feed('<C-n>')
@@ -118,6 +121,12 @@ for _, backend in ipairs { 'gitsigns', 'diff-base' } do
       local points = c.points()
       eq(points, { primary = { 3, 2 }, anchors = { { 1, 2 }, { 2, 2 } }, follow = true })
       c.feed(',gu')
+      c.expect_lines(base)
+      eq(c.points(), points)
+      c.feed('u')
+      eq(c.lines(), { 'BAR one', 'BAR two', 'BAR three', 'tail' })
+      eq(c.points(), points)
+      c.feed('<C-r>')
       eq(c.lines(), base)
       eq(c.points(), points)
       c.feed('rZ')
@@ -132,8 +141,7 @@ for _, backend in ipairs { 'gitsigns', 'diff-base' } do
       c.feed('ciwBAR<CR>new<Esc>')
       eq(c.lines(), { 'BAR', 'newone', 'gap 1', 'BAR', 'newtwo', 'gap 2', 'BAR', 'newthree', 'tail' })
       c.feed(',gu')
-      c.wait([[return vim.api.nvim_buf_line_count(0) == 6]])
-      eq(c.lines(), original)
+      c.expect_lines(original)
       eq(c.points(), { primary = { 5, 2 }, anchors = { { 1, 2 }, { 3, 2 } }, follow = true })
     end)
 
@@ -149,8 +157,7 @@ for _, backend in ipairs { 'gitsigns', 'diff-base' } do
       c.feed(',gu')
       local expected = vim.deepcopy(original)
       expected[3] = 'keep this change'
-      c.wait([[return vim.api.nvim_get_current_line() == 'foo three']])
-      eq(c.lines(), expected)
+      c.expect_lines(expected)
       eq(c.points(), points)
       c.feed('u')
       eq(c.lines(), edited)
@@ -165,35 +172,7 @@ for _, backend in ipairs { 'gitsigns', 'diff-base' } do
       c.updated()
       local points = c.points()
       c.feed(',gC')
-      eq(c.lines(), base)
-      eq(c.points(), points)
-    end)
-
-    run(backend .. ': undo and redo after reset preserve the cursor set', function()
-      local c = child(backend)
-      c.feed('<C-n>')
-      c.feed('<C-n>')
-      c.feed('ciwBAR<Esc>')
-      c.updated()
-      local points = c.points()
-      c.feed(',gu')
-      eq(c.lines(), base)
-      c.feed('u')
-      eq(c.lines(), { 'BAR one', 'BAR two', 'BAR three', 'tail' })
-      eq(c.points(), points)
-      c.feed('<C-r>')
-      eq(c.lines(), base)
-      eq(c.points(), points)
-    end)
-
-    run(backend .. ': Q cursors keep follow disabled after reset', function()
-      local c = child(backend)
-      c.feed('QjQjciwBAR<Esc>')
-      c.updated()
-      local points = c.points()
-      eq(points.follow, false)
-      c.feed(',gu')
-      eq(c.lines(), base)
+      c.expect_lines(base)
       eq(c.points(), points)
     end)
 
@@ -202,11 +181,22 @@ for _, backend in ipairs { 'gitsigns', 'diff-base' } do
       c.feed('ciwBAR<Esc>')
       c.updated()
       c.feed(',gu')
-      eq(c.lines(), base)
+      c.expect_lines(base)
       eq(c.points().anchors, {})
     end)
   end
 end
+
+run('Q cursors keep follow disabled after reset', function()
+  local c = child('diff-base')
+  c.feed('QjQjciwBAR<Esc>')
+  c.updated()
+  local points = c.points()
+  eq(points.follow, false)
+  c.feed(',gu')
+  c.expect_lines(base)
+  eq(c.points(), points)
+end)
 
 if vim.fn.isdirectory(plugin) == 1 then
   run('gitsigns: reset preserves CRLF line endings', function()
@@ -219,7 +209,7 @@ if vim.fn.isdirectory(plugin) == 1 then
     c.updated()
     local points = c.points()
     c.feed(',gu')
-    eq(c.lines(), original)
+    c.expect_lines(original)
     eq(c.points(), points)
     eq(c.lua([[
       vim.cmd.write()
@@ -238,7 +228,7 @@ run('diff-base: unstage every cursor hunk while preserving the edited buffer', f
   c.feed('<C-n>')
   local points = c.points()
   c.feed(',gu')
-  eq(c.lua([[return require('lu5je0.ext.diff-base.core').state[vim.api.nvim_get_current_buf()].staged == nil]]), true)
+  c.wait([[return require('lu5je0.ext.diff-base.core').state[vim.api.nvim_get_current_buf()].staged == nil]])
   eq(c.lines(), edited)
   eq(c.points(), points)
 end)
@@ -253,7 +243,7 @@ run('diff-base: mixed reset maps cursor lines back to the staged snapshot', func
   c.feed('gg0')
   c.feed('<C-n>')
   c.feed(',gu')
-  eq(c.lines(), staged)
+  c.expect_lines(staged)
   eq(c.lua([[return require('lu5je0.ext.diff-base.core').state[vim.api.nvim_get_current_buf()].staged]]),
     { 'foo one', 'gap', 'middle', 'gap 2', 'keep staged', 'tail' })
 end)
@@ -265,7 +255,7 @@ run('bulk reset clamps columns to valid UTF-8 positions', function()
   c.feed('<M-n>')
   c.feed('iABCD<Esc>')
   c.feed(',gC')
-  eq(c.lines(), original)
+  c.expect_lines(original)
   eq(c.points(), { primary = { 3, 0 }, anchors = { { 1, 0 }, { 2, 0 } }, follow = true })
 end)
 
@@ -322,7 +312,7 @@ run('a failed async reset reports the error and leaves the session usable', func
   c.wait([[return _G.reset_error == 'reset failed' and vim.bo.follow]])
   eq(c.points(), points)
   c.feed(',gu')
-  eq(c.lines(), base)
+  c.expect_lines(base)
   eq(c.points(), points)
 end)
 

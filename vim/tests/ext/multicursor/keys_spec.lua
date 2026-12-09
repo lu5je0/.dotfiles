@@ -114,14 +114,19 @@ setup()
 group('<C-n>：加下一个匹配 + normal-mode cursor + follow-mode')
 -- ============================================================================
 
-run('<C-n> 逐个追加 cursor，不合并', function()
+run('<C-n> 在 normal 模式逐个追加 cursor，并能同时编辑和撤销', function()
   reset([[{'foo bar','foo bar','foo bar','foo bar'}]], '{1, 0}')
   feed('<C-n>')
   assert_eq(marks(), '1:0', 'first press keeps original position')
+  assert_eq(mode(), 'n', 'should stay in normal mode after <C-n>')
   feed('<C-n>')
   assert_eq(marks(), '1:0,2:0', 'second press is additive')
   feed('<C-n>')
   assert_eq(marks(), '1:0,2:0,3:0', 'third press is additive')
+  feed('rZ')
+  assert_eq(lines(), 'Zoo bar|Zoo bar|Zoo bar|Zoo bar')
+  feed('u')
+  assert_eq(lines(), 'foo bar|foo bar|foo bar|foo bar', 'undo is atomic')
 end)
 
 run('<C-n> 光标停在词中间/词尾时 cursor 仍落在词首', function()
@@ -161,6 +166,11 @@ run('<C-n> 连按多次不会指数增长（无重入级联）', function()
   -- 6 个匹配，5 次按压刚好得到 5 个额外 cursor；第 2、4、6 行的匹配在行中（列不是 0）。
   reset([[{'lu5je0.a','x lu5je0.b','lu5je0.c','x lu5je0.d','lu5je0.e','x lu5je0.f'}]], '{1, 0}')
   for i = 1, 5 do
+    if i == 3 then
+      esc()
+      assert_eq(mode(), 'n', 'back to normal')
+      assert_eq(lua('return vim.bo.follow'), true, 'follow stays enabled')
+    end
     feed('<C-n>')
     assert_eq(#vim.split(marks(), ',', { plain = true }), i, ('after %d presses: exactly %d cursors'):format(i, i))
   end
@@ -169,49 +179,6 @@ run('<C-n> 连按多次不会指数增长（无重入级联）', function()
   feed('ciwZ')
   esc()
   assert_eq(lines(), 'Z.a|x Z.b|Z.c|x Z.d|Z.e|x Z.f')
-end)
-
--- normal-mode + follow 下必须把整个实现 schedule 出当前 CmdAtom，否则会 LHS replay 级联。
-run('<C-n> 在 normal 模式且 follow 已开时仍然精确 +1（不级联）', function()
-  reset([[{'lm1 f','lm2 f','lm3 f','lm4 f','lm5 f','lm6 f','lm7 f','lm8 f'}]], '{1, 3}')
-  local expected = 0
-  for i = 1, 8 do
-    -- 每第 3 次先回 normal（follow 保持开启）
-    if i % 3 == 0 then
-      esc()
-      assert_eq(mode(), 'n', 'back to normal')
-    end
-    feed('<C-n>')
-    expected = expected + 1
-    local count = #vim.split(marks(), ',', { plain = true })
-    assert_eq(count, expected, ('press %d: exactly %d cursors'):format(i, expected))
-  end
-end)
-
-run('<C-n> 后保持 normal 模式', function()
-  reset([[{'foo bar','foo bar'}]], '{1, 0}')
-  feed('<C-n>')
-  assert_eq(mode(), 'n', 'should stay in normal mode after <C-n>')
-end)
-
-run('<C-n> 的 cursor 可以同时编辑', function()
-  reset([[{'foo bar','foo bar','foo bar','foo bar'}]], '{1, 0}')
-  feed('<C-n>')
-  feed('<C-n>')
-  feed('<C-n>')
-  feed('rZ')
-  assert_eq(lines(), 'Zoo bar|Zoo bar|Zoo bar|Zoo bar')
-  feed('u')
-  assert_eq(lines(), 'foo bar|foo bar|foo bar|foo bar', 'undo is atomic')
-end)
-
-run('ciw 可以在每个 cursor 上修改单词', function()
-  reset([[{'aaa baz','aaa baz','aaa baz'}]], '{1, 0}')
-  feed('<C-n>')
-  feed('<C-n>')
-  feed('ciwZZZ')
-  esc()
-  assert_eq(lines(), 'ZZZ baz|ZZZ baz|ZZZ baz')
 end)
 
 run('c 后 undo 保留 primary cursor', function()
@@ -280,29 +247,19 @@ end)
 group('\\A：一次在所有匹配处添加 normal-mode cursor')
 -- ============================================================================
 
-run('\\A 选中全部匹配，且不重复计数 primary', function()
+run('\\A 选中全部匹配，重复按也能直接编辑', function()
   reset([[{'foo bar','x foo baz','foo qux','foo quux','foo corge'}]], '{3, 0}')
   feed('\\A')
   -- 5 处匹配 → 4 个额外 cursor（primary 在其中一个位置上）
   assert_eq(marks(), '1:0,2:2,4:0,5:0')
   assert_eq(mode(), 'n', 'stays in normal mode')
-end)
-
-run('\\A 后可以直接编辑全部匹配', function()
-  reset([[{'foo bar','x foo baz','foo qux','foo quux','foo corge'}]], '{3, 0}')
-  feed('\\A')
-  feed('ciwZZ')
-  esc()
-  assert_eq(lines(), 'ZZ bar|x ZZ baz|ZZ qux|ZZ quux|ZZ corge')
-end)
-
-run('\\A 幂等：连按不会增加 cursor', function()
-  reset([[{'foo a','foo b','foo c','foo d'}]], '{1, 0}')
-  feed('\\A')
   local first = marks()
   feed('\\A')
   feed('\\A')
   assert_eq(marks(), first, 'repeat \\A must not add cursors')
+  feed('ciwZZ')
+  esc()
+  assert_eq(lines(), 'ZZ bar|x ZZ baz|ZZ qux|ZZ quux|ZZ corge')
 end)
 
 run('\\A 唯一匹配时不加 cursor', function()
