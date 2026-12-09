@@ -12,6 +12,7 @@ scripts/build-neovim/neovim/
 nvim.log
 vim/after/syntax/
 vim/nvim.log
+/vim/tests/.results/
 .qoder/
 git/ignore
 gnome/*/schemas/gschemas.compiled

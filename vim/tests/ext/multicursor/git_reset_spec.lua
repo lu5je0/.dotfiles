@@ -110,7 +110,7 @@ end
 
 for _, backend in ipairs { 'gitsigns', 'diff-base' } do
   if backend == 'gitsigns' and vim.fn.isdirectory(plugin) == 0 then
-    print('SKIP: gitsigns.nvim is not installed at ' .. plugin)
+    dofile(rtp .. '/tests/status.lua').skip('gitsigns.nvim is not installed at ' .. plugin, true)
   else
     run(backend .. ': reset, undo and redo preserve the cursor set for further edits', function()
       local c = child(backend)

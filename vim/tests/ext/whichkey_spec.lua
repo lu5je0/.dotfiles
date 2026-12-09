@@ -103,9 +103,8 @@ local loaded = vim.wait(20000, function()
   return ok and v == true
 end, 100)
 if not loaded then
-  print('SKIP: which-key 未加载（lazy.nvim/插件可能未安装）')
   cleanup()
-  os.exit(0)
+  dofile(rtp .. '/tests/status.lua').skip('which-key 未加载（lazy.nvim/插件可能未安装）')
 end
 
 -- which-key 的触发器由 50ms 定时器 → Buf.get → Triggers.schedule 异步安装，等它稳定。

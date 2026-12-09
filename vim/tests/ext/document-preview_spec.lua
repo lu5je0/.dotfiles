@@ -3,8 +3,7 @@ vim.opt.runtimepath:prepend(root)
 
 for _, executable in ipairs { 'node', 'curl' } do
   if vim.fn.executable(executable) == 0 then
-    print('SKIP document-preview: ' .. executable .. ' is missing')
-    return
+    dofile(root .. '/tests/status.lua').skip(executable .. ' is missing')
   end
 end
 
