@@ -28,6 +28,10 @@ local function request(url)
   return vim.system({ 'curl', '--noproxy', '*', '-fsS', '--max-time', '2', url }, { text = true }):wait()
 end
 
+local function printed_link(url)
+  return vim.api.nvim_exec2('messages', { output = true }).output:find('Document Preview ' .. url, 1, true) ~= nil
+end
+
 local source_dir = vim.fn.tempname() .. ' 预览 #'
 vim.fn.mkdir(source_dir)
 vim.fn.writefile({ '<svg xmlns="http://www.w3.org/2000/svg"></svg>' }, source_dir .. '/图 片.svg')
@@ -58,6 +62,7 @@ assert(
   'DocumentPreview did not open a page on first use'
 )
 assert(opened:match('^http://127%.0%.0%.1:%d+/%x+/$'))
+assert(printed_link(opened), 'system browser preview must print its URL')
 assert(vim.fn.exists(':DocumentPreviewToggle') == 0)
 assert(request(opened).stdout:find('./preview.js', 1, true))
 assert(request(opened .. 'preview.js').stdout:find('new EventSource', 1, true))
@@ -184,6 +189,7 @@ wait_for('terminal split was not requested', function()
   return terminal_args ~= nil
 end)
 assert(request(terminal_args[3]).code == 0)
+assert(printed_link(terminal_args[3]), 'terminal browser preview must print its URL')
 assert(vim.deep_equal(terminal_args, { 'terminal-browser', 'open', terminal_args[3], '--split', 'right' }))
 vim.cmd.DocumentPreviewStop()
 wait_for('terminal preview did not close the HTTP listener', function()
@@ -196,25 +202,30 @@ local split = require('lu5je0.ext.document-preview.split')
 split.browser = function()
   return 'chromium'
 end
-local capture_job, capture_url
+local capture_url, capture_exit
 local jobstart = vim.fn.jobstart
 vim.fn.jobstart = function(args, opts)
   if vim.fs.basename(args[2]) == 'capture.cjs' then
     capture_url = args[4]
-    capture_job = jobstart({ 'node', '-e', 'process.stdin.resume()' }, opts)
-    return capture_job
+    local on_exit = opts.on_exit
+    opts.on_exit = function(job, code, event)
+      capture_exit = code
+      on_exit(job, code, event)
+    end
+    return jobstart({ 'node', '-e', 'process.stdin.resume()' }, opts)
   end
   return jobstart(args, opts)
 end
-local function open_split()
-  capture_url = nil
+local function open_split(command)
+  capture_url, capture_exit = nil, nil
   local source_win = api.nvim_get_current_win()
   vim.bo.filetype = 'markdown'
-  vim.cmd.DocumentPreviewSplit()
+  vim.cmd[command or 'DocumentPreviewSplit']()
   wait_for('split capture did not start', function()
     return capture_url ~= nil
   end)
   assert(request(capture_url).code == 0)
+  assert(not printed_link(capture_url), 'image split must open without printing its URL')
   for _, window in ipairs(api.nvim_tabpage_list_wins(0)) do
     if window ~= source_win then
       return window
@@ -226,7 +237,10 @@ local function assert_split_stopped()
   wait_for('closing the split preview did not close the HTTP listener', function()
     return request(capture_url).code == 7
   end)
-  assert(vim.fn.jobwait({ capture_job }, 3000)[1] == 0, 'split capture did not stop')
+  wait_for('split capture did not stop', function()
+    return capture_exit ~= nil
+  end)
+  assert(capture_exit == 0, 'split capture exited with an error')
 end
 
 local preview_win = open_split()
@@ -236,7 +250,7 @@ assert_split_stopped()
 assert(api.nvim_win_get_buf(preview_win) == replacement)
 api.nvim_win_close(preview_win, true)
 
-preview_win = open_split()
+preview_win = open_split('DocumentPreview')
 api.nvim_win_close(preview_win, true)
 assert_split_stopped()
 
@@ -261,4 +275,5 @@ wait_for('auto did not fall back from split and terminal-browser to the system b
   return opened ~= nil
 end)
 assert(split_attempted and terminal_args[3] == opened)
+assert(printed_link(opened), 'fallback to browser preview must print its URL')
 vim.cmd.DocumentPreviewStop()

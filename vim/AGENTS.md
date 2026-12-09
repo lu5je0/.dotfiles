@@ -14,7 +14,7 @@
 ## 扩展约束
 
 - `zC` 递归收起当前折叠及子折叠，保留外层和旁支，光标留在折叠起始行。Sidebar 在树上采用相同行为。
-- `ext/document-preview/` 用本地 HTTP 服务同步 Markdown 和 PlantUML。默认依次尝试图片分屏、`terminal-browser`、系统浏览器，可显式传 `split`、`terminal`、`browser`。图片分屏用 Chromium 和 `vim.ui.img`，浏览器路径由 `g:document_preview_chromium` 指定。浮窗移动时复用截图并更新掩码，关闭源 buffer、预览 buffer 或预览窗口时停止分屏预览。
+- `ext/document-preview/` 用本地 HTTP 服务同步 Markdown 和 PlantUML。默认依次尝试图片分屏、`terminal-browser`、系统浏览器，可显式传 `split`、`terminal`、`browser`。链接提示仅用于浏览器预览。图片分屏用 Chromium 和 `vim.ui.img`，浏览器路径由 `g:document_preview_chromium` 指定。浮窗移动时复用截图并更新掩码，关闭源 buffer、预览 buffer 或预览窗口时停止分屏预览。
 - `:Pastify` 和 `:PastifyAfter` 将图片保存到文档旁的 `assets/images/`，纯文本直接粘贴。Kitty 使用 OSC 5522 读取图片和文本，其他 SSH 终端使用 OSC 52 读取文本。
 - 状态栏只查询已加载的 navic / DiffBase。未命名 buffer 读 `winbar.state`，navic attach 需独立 augroup。Winbar 和 Sidebar Buffers 各自监听 `OptionSet modified`。改 buffer 名称映射时同时检查 Sidebar、Winbar 和 time-machine。
 - `ext/terminal/` 管理终端面板。`send_to_terminal()` 的 `go_back = 1` 保留调用窗口焦点，Lazygit 使用独立浮窗。

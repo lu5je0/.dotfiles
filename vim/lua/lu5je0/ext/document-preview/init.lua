@@ -101,6 +101,15 @@ local function open_terminal(session, fallback)
   end
 end
 
+local function open_external(session, mode, fallback)
+  api.nvim_echo({ { 'Document Preview ' .. session.url } }, true, {})
+  if mode == 'browser' then
+    open_browser(session)
+  else
+    open_terminal(session, fallback)
+  end
+end
+
 local function open_split(session, fallback)
   if session.split then
     return
@@ -109,7 +118,7 @@ local function open_split(session, fallback)
   local browser, err = split.browser()
   if not browser then
     if fallback then
-      open_terminal(session, true)
+      open_external(session, 'terminal', true)
     else
       notify(err)
     end
@@ -122,7 +131,7 @@ local function open_split(session, fallback)
       return
     end
     if failure and fallback then
-      open_terminal(session, true)
+      open_external(session, 'terminal', true)
       return
     end
     if failure then
@@ -150,13 +159,10 @@ local function open_page(session)
 
   local opener = session.opener
   session.opener = nil
-  api.nvim_echo({ { 'Document Preview ' .. session.url } }, true, {})
-  if opener == 'browser' then
-    open_browser(session)
-  elseif opener == 'terminal' then
-    open_terminal(session, false)
-  else
+  if opener == 'split' or opener == 'auto' then
     open_split(session, opener == 'auto')
+  else
+    open_external(session, opener)
   end
 end
 
