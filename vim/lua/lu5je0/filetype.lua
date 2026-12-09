@@ -4,6 +4,8 @@ vim.filetype.add {
   extension = {
     zip = 'zip',
     plantuml = 'plantuml',
+    puml = 'plantuml',
+    pu = 'plantuml',
     sh = 'bash',
     arthas = 'arthas',
     -- shebang 兜底：nvim 匹配不到 hashbang pattern 时会用解释器名回查 extension 表

@@ -5,6 +5,8 @@ url=$1
 target=$2
 ssh_port=$3
 jump=$4
+mode=$5
+fallback=$6
 port=${url#http://127.0.0.1:}
 port=${port%%/*}
 
@@ -24,7 +26,27 @@ if [ -n "$jump" ]; then
   set -- "$@" -J "$jump"
 fi
 ssh "$@" -- "$target" || exit 1
-terminal-browser open "$url" --no-merge
+
+open_browser() {
+  if command -v xdg-open >/dev/null 2>&1; then
+    xdg-open "$url" || return 1
+  elif command -v open >/dev/null 2>&1; then
+    open "$url" || return 1
+  else
+    return 1
+  fi
+  while curl --noproxy '*' -fsS --max-time 3 -o /dev/null "$url" 2>/dev/null; do
+    sleep 2
+  done
+}
+
+if [ "$mode" = browser ]; then
+  open_browser
+elif [ "$fallback" = yes ]; then
+  terminal-browser open "$url" --no-merge || open_browser
+else
+  terminal-browser open "$url" --no-merge
+fi
 ]=]
 
 function M.connection(jumps)
@@ -42,21 +64,23 @@ function M.connection(jumps)
   end
 end
 
-function M.open(url, connection)
+function M.open(url, connection, mode, fallback)
   local port = assert(url:match('^http://127%.0%.0%.1:(%d+)/'))
-  local args = { 'sh', '-c', launch_preview, 'markdown-preview', url }
+  local args = { 'sh', '-c', launch_preview, 'document-preview', url }
   vim.list_extend(args, connection)
+  args[#args + 1] = mode
+  args[#args + 1] = fallback and 'yes' or 'no'
   local command = vim.json.encode {
     cmd = 'launch',
     version = { 0, 26, 0 },
     no_response = true,
     payload = {
       args = args,
-      type = 'window',
+      type = mode == 'browser' and 'background' or 'window',
       self = true,
       location = 'vsplit',
       keep_focus = true,
-      window_title = 'Markdown Preview ' .. port,
+      window_title = 'Document Preview ' .. port,
       focus_existing = '@title',
     },
   }

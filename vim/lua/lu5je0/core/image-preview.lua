@@ -19,21 +19,21 @@ local function measure_cells(fd)
   end
 end
 
-local function cell_size()
+function M.cell_size()
   if winsize_request then
     -- The TUI may inherit the terminal streams without a controlling /dev/tty.
     for _, fd in ipairs({ 1, 2, 0 }) do
       local w, h = measure_cells(fd)
-      if w then return w, h end
+      if w then return w, h, true end
     end
     local tty = vim.uv.fs_open('/dev/tty', 'r', 0)
     if tty then
       local w, h = measure_cells(tty)
       vim.uv.fs_close(tty)
-      if w then return w, h end
+      if w then return w, h, true end
     end
   end
-  return 9, 18 -- Some terminals do not report pixel dimensions.
+  return 9, 18, false -- Some terminals do not report pixel dimensions.
 end
 
 local function png_size(png)
@@ -48,7 +48,7 @@ local function place(win, png, original_edge)
   local cols, rows = vim.api.nvim_win_get_width(win), vim.api.nvim_win_get_height(win)
   local pos = vim.fn.screenpos(win, 1, 1)
   local opts = { row = pos.row, col = pos.col, zindex = 101 }
-  local cell_width, cell_height = cell_size()
+  local cell_width, cell_height = M.cell_size()
   local image_cols, image_rows = width / cell_width, height / cell_height
   local native_scale = original_edge and original_edge / math.max(width, height) or 1
   local scale = math.min(native_scale, cols / image_cols, rows / image_rows)
@@ -191,7 +191,7 @@ function M.new(win, buf)
 
   local function update(current, neighbors, defer_neighbors)
     after_display = nil
-    local cell_width, cell_height = cell_size()
+    local cell_width, cell_height = M.cell_size()
     local width = math.max(1, math.floor(vim.api.nvim_win_get_width(win) * cell_width))
     local height = math.max(1, math.floor(vim.api.nvim_win_get_height(win) * cell_height))
     local wanted = {}

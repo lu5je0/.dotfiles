@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Markdown Preview</title>
+  <title>Document Preview</title>
   <style>
     :root {
       color-scheme: only light;
@@ -98,6 +98,9 @@
     th:not([align]) { text-align: start; }
     hr { margin: 1.8rem 0; border: 0; border-top: 1px solid var(--line); }
     img { max-width: 100%; height: auto; }
+    figure.plantuml { margin: 1.15rem 0; }
+    figure.plantuml > img { display: block; margin-inline: auto; }
+    .diagram-error { color: #884c35; font-size: .9em; }
 
     @media (max-width: 640px) {
       body { padding: 0; }
@@ -107,77 +110,9 @@
 </head>
 <body>
   <main></main>
-  <script>
-    const content = document.querySelector('main')
-    let revision = 0
-    let blocks = []
-
-    function scrollToLine(line, behavior = 'instant') {
-      const block = line > 1 && blocks.findLast(block => block.start <= line)
-      if (!block) {
-        window.scrollTo({ top: 0, behavior })
-        return
-      }
-      const rect = block.element.getBoundingClientRect()
-      const fraction = Math.min(1, (line - block.start) / (block.end - block.start + 1))
-      window.scrollTo({ top: window.scrollY + rect.top + fraction * rect.height - 16, behavior })
-    }
-
-    function updatePreview(data) {
-      if (revision === data.revision) return
-      document.title = data.title
-      const fragment = document.createElement('template')
-      fragment.innerHTML = data.html
-      for (const element of fragment.content.querySelectorAll('a[href], img[src]')) {
-        const attribute = element.tagName === 'A' ? 'href' : 'src'
-        const value = element.getAttribute(attribute)
-        if (!value || value.startsWith('#') || /^(?:[a-z][a-z\d+.-]*:|\/\/)/i.test(value)) continue
-        const [path, hash] = value.split('#', 2)
-        const asset = './asset?path=' + encodeURIComponent(path.split('?')[0])
-        element.setAttribute(attribute, hash === undefined ? asset : asset + '#' + hash)
-      }
-      const ids = new Set()
-      for (const heading of fragment.content.querySelectorAll('h1, h2, h3, h4, h5, h6')) {
-        const slug = heading.textContent.trim().toLowerCase().replace(/[^\p{L}\p{M}\p{N}\s_-]/gu, '').replace(/\s+/g, '-')
-        if (!slug) continue
-        let id = slug
-        for (let occurrence = 1; ids.has(id); occurrence++) id = slug + '-' + occurrence
-        heading.id = id
-        ids.add(id)
-      }
-      content.replaceChildren(fragment.content)
-      const sourceBlocks = content.querySelectorAll(':is(h1, h2, h3, h4, h5, h6, p, li, tr, pre, blockquote, hr)[data-sourcepos]')
-      blocks = Array.from(sourceBlocks, element => {
-        const [start, end] = element.dataset.sourcepos.split('-').map(position => Number(position.split(':')[0]))
-        return { element, start, end: Math.max(start, end) }
-      }).sort((left, right) => left.start - right.start)
-      if (revision === 0) {
-        if (location.hash) {
-          const anchor = Array.from(content.querySelectorAll('[id]')).find(element => '#' + encodeURIComponent(element.id) === location.hash)
-          anchor?.scrollIntoView()
-        } else {
-          scrollToLine(data.topline)
-        }
-      }
-      revision = data.revision
-    }
-
-    function showStopped() {
-      content.textContent = 'Preview stopped.'
-      revision = 0
-      blocks = []
-    }
-
-    const events = new EventSource('./events')
-    events.onmessage = event => updatePreview(JSON.parse(event.data))
-    events.addEventListener('scroll', event => {
-      if (revision !== 0) scrollToLine(Number(event.data), 'smooth')
-    })
-    events.onerror = showStopped
-    events.addEventListener('stop', () => {
-      events.close()
-      showStopped()
-    })
-  </script>
+  <script src="./markdown-it.js"></script>
+  <script src="./markdown-it-footnote.js"></script>
+  <script src="./markdown-it-task-lists.js"></script>
+  <script type="module" src="./preview.js"></script>
 </body>
 </html>

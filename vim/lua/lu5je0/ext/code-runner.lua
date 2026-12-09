@@ -17,8 +17,8 @@ end
 
 function M.stop_running()
   local filetype = vim.bo.filetype
-  if filetype == 'markdown' then
-    vim.cmd('MarkdownPreviewStop')
+  if filetype == 'markdown' or filetype == 'plantuml' then
+    vim.cmd('DocumentPreviewStop')
   end
 end
 
@@ -27,8 +27,8 @@ function M.run_file(debug)
   
   local filetype = vim.bo.filetype
 
-  if filetype == 'markdown' then
-    vim.cmd('MarkdownPreview')
+  if filetype == 'markdown' or filetype == 'plantuml' then
+    vim.cmd('DocumentPreview')
     return
   end
 

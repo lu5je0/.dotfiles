@@ -208,13 +208,13 @@ ext_load({
 })
 
 ext_load({
-  name = 'markdown-preview',
+  name = 'document-preview',
   config = function()
-    require('lu5je0.ext.markdown-preview').setup {
+    require('lu5je0.ext.document-preview').setup {
       ssh_jumps = { ['192.168.1.100'] = 'lu5je0@665665.xyz:20022' },
     }
   end,
-  cmd = { 'MarkdownPreview', 'MarkdownPreviewStop', 'MarkdownPreviewToggle' },
+  cmd = { 'DocumentPreview', 'DocumentPreviewSplit', 'DocumentPreviewStop', 'DocumentPreviewToggle' },
 })
 
 -- code-runner

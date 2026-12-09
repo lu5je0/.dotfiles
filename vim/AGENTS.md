@@ -21,7 +21,8 @@
 - 基础编辑行为放在 `options.lua`、`keymaps.lua`、`autocmds.lua`、`commands.lua`；第三方插件行为优先放在对应 spec 或适配文件中。
 - 普通模式 `zC` 递归收起当前折叠及其子折叠，保留外层和旁支的开合状态，光标停在当前折叠的起始行。Sidebar 用 buffer-local 映射对树节点提供同样的操作。
 - Markdown 依赖由 `ftplugin/markdown.lua` 直接调用 `lazy.load`，避免 lazy 的 `FileType` 重放重复初始化语法。render-markdown 保持 `lazy = true`，Snacks 保留供其他功能使用的 `VeryLazy`。
-- Markdown 浏览器预览由 `ext/markdown-preview/` 提供，使用 PATH 中的 `cmark-gfm` 渲染当前 buffer，由 Node.js 在 `127.0.0.1` 的动态端口上提供 HTTP 页面并推送编辑更新和滚动位置。浏览器按源码行号平滑跟随 Neovim 窗口顶部。`:MarkdownPreview` 显示预览地址并打开系统浏览器，加 `!` 使用 `terminal-browser` 向右分屏。
+- 文档预览由 `ext/document-preview/` 提供。Node.js 在 `127.0.0.1` 的动态端口上提供 HTTP 页面和源码更新，浏览器用随仓库提供的资源渲染 Markdown、`plantuml` 代码块和独立 PlantUML 文件。浏览器平滑对齐 Neovim 可视区的中线，光标到末行时滚到页面底部。
+- `:DocumentPreview` 依次尝试 Neovim 图片分屏、`terminal-browser`、系统浏览器。可传 `split`、`terminal` 或 `browser` 指定方式。图片分屏使用无头 Chromium，以终端单元格设置网页逻辑尺寸和 PNG 像素密度，通过 `vim.ui.img` 显示；可用 `g:document_preview_chromium` 指定浏览器。
 - 通过 Kitty SSH TUI 预览 Markdown 时，Kitty 在客户端开右分屏，分屏进程建立同端口的 SSH 本地转发并运行 `terminal-browser`。SSH 目标取自当前连接，跳板在 `ext-config.lua` 的 `ssh_jumps` 按服务端地址配置。分屏退出后关闭它建立的转发。
 - Lua 依赖由 `ftplugin/lua.lua` 直接加载 lazydev 和 colorizer，并显式挂载 colorizer 到当前 buffer，避免错过正在派发的 `FileType`。lazydev 保持 `lazy = true`；colorizer 的配置仍包含 Lua，但 spec 的 `ft` 排除 Lua，其他文件类型保持按需加载。
 - 插件 spec 的 `keys` 不得使用裸 `<leader>`：lazy 代理会占用该键，阻止 which-key 安装触发器；使用实际功能键，如 `<leader>ff`。
