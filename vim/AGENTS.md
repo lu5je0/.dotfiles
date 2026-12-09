@@ -29,6 +29,6 @@
 ## 测试
 
 - 开发中优先跑受影响的 spec，例如 `cd vim && nvim --headless -u NONE -i NONE -n -l tests/ext/paste-image_spec.lua`。开发结束后再用 `cd vim && ./tests/run-tests.sh` 跑全量。默认四路并行，`NVIM_TEST_JOBS=1` 可串行排查。Cron 由 LuaJIT 在 UTC 时区运行。
-- 全量结束后更新 `vim/tests/.results/latest.json`，只保留最新完整一轮的报告和日志。日志路径相对于 `.results/`。`cd vim && ./tests/run-tests.sh --check-results` 核对报告与当前代码和环境。退出码 `0` 表示现有报告无失败，`1` 表示有失败，`2` 表示报告不可复用。部分跳过记在 `skips`。
+- 运行中的输出按 spec 分组。全量结束后在控制台列出各 spec 的状态、耗时和总计。有失败时返回非零退出码。
 - 测试放在 `tests/` 的对应模块目录。新增独立逻辑时补回归测试，改懒加载时验证首次触发。启动检查用 `cd vim && nvim --headless '+qa'`。
 - 子进程隔离配置、状态、swap 和 shada。测试真实插件时禁用自动安装和更新，保留插件工作树。which-key 首次触发用 pty TUI、`--listen` 和 RPC。补丁需验证声明、缓存和实际加载。平台改动记录验证范围。

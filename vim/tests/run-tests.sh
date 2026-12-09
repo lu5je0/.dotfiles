@@ -5,15 +5,10 @@ SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 DOTFILES_ROOT="$(cd -- "${SCRIPT_DIR}/../.." && pwd)"
 cd -- "${SCRIPT_DIR}/.."
 
-report() {
-  nvim --headless -u NONE -i NONE -n -l "${SCRIPT_DIR}/report.lua" "$1" "${DOTFILES_ROOT}" "${@:2}"
-}
-
-case "${1:-}" in
-  --check-results) report check; exit ;;
-  '') ;;
-  *) printf 'Usage: %s [--check-results]\n' "$0" >&2; exit 2 ;;
-esac
+if [[ $# -ne 0 ]]; then
+  printf 'Usage: %s\n' "$0" >&2
+  exit 2
+fi
 
 run_spec() {
   case "$1" in
@@ -38,18 +33,15 @@ if [[ ! "${jobs}" =~ ^[1-9][0-9]*$ ]]; then
   exit 1
 fi
 
-mkdir -p "${SCRIPT_DIR}/.results"
-NVIM_TEST_OUTPUT="$(mktemp -d "${SCRIPT_DIR}/.results/run.XXXXXX")"
+NVIM_TEST_OUTPUT="$(mktemp -d "${TMPDIR:-/tmp}/nvim-tests.XXXXXX")"
 trap 'rm -rf -- "${NVIM_TEST_OUTPUT}"' EXIT
-printf '%s\n' "${specs}" > "${NVIM_TEST_OUTPUT}/specs"
-report start "${NVIM_TEST_OUTPUT}"
 
 run_logged_spec() {
   local spec="$1" name="${1#"${SCRIPT_DIR}/"}"
   local log="${NVIM_TEST_OUTPUT}/${name}.log"
   local started="${SECONDS}" status=0
   mkdir -p "$(dirname "${log}")" || return
-  NVIM_LOG_FILE="${NVIM_LOG_FILE:-${log}.nvim}" NVIM_TEST_SKIP_FILE="${log}.skips" \
+  NVIM_LOG_FILE="${NVIM_LOG_FILE:-${log}.nvim}" NVIM_TEST_SUITE=1 \
     run_spec "${spec}" < /dev/null > "${log}" 2>&1 || status=$?
   printf '%s\t%s\t%s\n' "${status}" "$((SECONDS - started))" "${name}"
 }
@@ -59,15 +51,21 @@ export -f run_spec run_logged_spec
 while IFS= read -r spec; do
   printf '%s\0' "${spec}"
 done <<< "${specs}" | xargs -0 -n 1 -P "${jobs}" bash -c 'run_logged_spec "$1"' bash | (
+  passed=0 failed=0 skipped=0
+  summary=()
   while IFS=$'\t' read -r status elapsed name; do
-    printf '%s\t%s\t%s\n' "${status}" "${elapsed}" "${name}" >> "${NVIM_TEST_OUTPUT}/outcomes"
-    printf '\n\033[1;34m[%s]\033[0m (%ss)\n' "${name}" "${elapsed}"
+    printf '\n[%s]\n' "${name}"
     cat "${NVIM_TEST_OUTPUT}/${name}.log"
-    if [[ "${status}" != 0 && ( "${status}" != 77 || ! -s "${NVIM_TEST_OUTPUT}/${name}.log.skips" ) ]]; then
-      printf 'Failed: %s\n' "${name}" >&2
-    fi
+    detail=''
+    case "${status}" in
+      0) label=PASS; ((passed += 1)) ;;
+      77) label=SKIP; ((skipped += 1)) ;;
+      *) label=FAIL; ((failed += 1)); detail=" (exit ${status})" ;;
+    esac
+    summary+=("$(printf '%-4s  %3ss  %s%s' "${label}" "${elapsed}" "${name}" "${detail}")")
   done
+  printf '\nTest summary\n'
+  printf '%s\n' "${summary[@]}" | LC_ALL=C sort -k3
+  printf '\n%d specs in %ss: %d passed, %d failed, %d skipped\n' "$((passed + failed + skipped))" "${SECONDS}" "${passed}" "${failed}" "${skipped}"
+  [[ "${failed}" == 0 ]]
 )
-trap - EXIT
-printf '\nTotal: %ss\n' "${SECONDS}"
-report finish "${NVIM_TEST_OUTPUT}" "${jobs}" "${SECONDS}"
