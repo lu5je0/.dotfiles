@@ -1,0 +1,183 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Markdown Preview</title>
+  <style>
+    :root {
+      color-scheme: only light;
+      --page: #f5f7f6;
+      --paper: #ffffff;
+      --ink: #35423e;
+      --heading: #26332f;
+      --muted: #53645d;
+      --line: #e1e8e4;
+      --accent: #187250;
+      --surface: #f4f7f5;
+      background: var(--page);
+      color: var(--ink);
+      font: 16px/1.8 system-ui, "PingFang SC", "Noto Sans CJK SC", "Microsoft YaHei", sans-serif;
+    }
+
+    body { margin: 0; padding: 2rem clamp(1rem, 4vw, 3rem); }
+
+    main {
+      box-sizing: border-box;
+      max-width: 55rem;
+      min-height: calc(100vh - 4rem);
+      margin-inline: auto;
+      padding: clamp(1.75rem, 5vw, 4.25rem);
+      border: 1px solid var(--line);
+      border-radius: .75rem;
+      background: var(--paper);
+      overflow-wrap: anywhere;
+    }
+
+    main > :first-child { margin-block-start: 0; }
+    main > :last-child { margin-block-end: 0; }
+    h1, h2, h3, h4, h5, h6 {
+      margin: 1.7em 0 .55em;
+      color: var(--heading);
+      font-weight: 650;
+      line-height: 1.35;
+      scroll-margin-top: 1rem;
+    }
+    h1 { font-size: clamp(1.8rem, 4vw, 2.15rem); }
+    h2 { font-size: 1.45rem; }
+    h3 { font-size: 1.18rem; }
+    h4, h5, h6 { font-size: 1rem; }
+    p, ul, ol { margin-block: .85em; }
+    ul, ol { padding-inline-start: 1.45em; }
+    li + li { margin-block-start: .25em; }
+    li > :is(ul, ol) { margin-block: .3em; }
+    li:has(> input[type="checkbox"]:first-child) { list-style: none; }
+    input[type="checkbox"] { margin-inline: 0 .35em; accent-color: var(--accent); }
+
+    a {
+      color: var(--accent);
+      text-decoration-color: #79b49b;
+      text-underline-offset: .17em;
+    }
+    a:hover { text-decoration-color: currentColor; }
+    a:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
+
+    blockquote {
+      margin: 1.15rem 0;
+      padding: .65rem 1rem;
+      border-inline-start: 3px solid #80b99f;
+      border-radius: 0 .35rem .35rem 0;
+      background: #f1f7f3;
+      color: var(--muted);
+    }
+    blockquote > :first-child { margin-block-start: 0; }
+    blockquote > :last-child { margin-block-end: 0; }
+
+    code {
+      padding: .12em .3em;
+      border-radius: .25rem;
+      background: #eaf3ee;
+      color: #25604d;
+      font: .88em ui-monospace, SFMono-Regular, Consolas, monospace;
+    }
+    pre {
+      margin: 1.15rem 0;
+      padding: .85rem 1rem;
+      border: 1px solid var(--line);
+      border-radius: .5rem;
+      background: var(--surface);
+      line-height: 1.6;
+      overflow-x: auto;
+      overflow-wrap: normal;
+    }
+    pre code { padding: 0; background: transparent; color: var(--ink); }
+
+    table { display: block; max-width: 100%; margin: 1.15rem 0; overflow-x: auto; border-collapse: collapse; }
+    th, td { padding: .45em .8em; border: 1px solid var(--line); }
+    th { background: var(--surface); color: var(--heading); }
+    th:not([align]) { text-align: start; }
+    hr { margin: 1.8rem 0; border: 0; border-top: 1px solid var(--line); }
+    img { max-width: 100%; height: auto; }
+
+    @media (max-width: 640px) {
+      body { padding: 0; }
+      main { min-height: 100vh; padding: 1.75rem 1.25rem; border: 0; border-radius: 0; }
+    }
+  </style>
+</head>
+<body>
+  <main></main>
+  <script>
+    const content = document.querySelector('main')
+    let revision = 0
+    let blocks = []
+
+    function scrollToLine(line, behavior = 'instant') {
+      const block = line > 1 && blocks.findLast(block => block.start <= line)
+      if (!block) {
+        window.scrollTo({ top: 0, behavior })
+        return
+      }
+      const rect = block.element.getBoundingClientRect()
+      const fraction = Math.min(1, (line - block.start) / (block.end - block.start + 1))
+      window.scrollTo({ top: window.scrollY + rect.top + fraction * rect.height - 16, behavior })
+    }
+
+    function updatePreview(data) {
+      if (revision === data.revision) return
+      document.title = data.title
+      const fragment = document.createElement('template')
+      fragment.innerHTML = data.html
+      for (const element of fragment.content.querySelectorAll('a[href], img[src]')) {
+        const attribute = element.tagName === 'A' ? 'href' : 'src'
+        const value = element.getAttribute(attribute)
+        if (!value || value.startsWith('#') || /^(?:[a-z][a-z\d+.-]*:|\/\/)/i.test(value)) continue
+        const [path, hash] = value.split('#', 2)
+        const asset = './asset?path=' + encodeURIComponent(path.split('?')[0])
+        element.setAttribute(attribute, hash === undefined ? asset : asset + '#' + hash)
+      }
+      const ids = new Set()
+      for (const heading of fragment.content.querySelectorAll('h1, h2, h3, h4, h5, h6')) {
+        const slug = heading.textContent.trim().toLowerCase().replace(/[^\p{L}\p{M}\p{N}\s_-]/gu, '').replace(/\s+/g, '-')
+        if (!slug) continue
+        let id = slug
+        for (let occurrence = 1; ids.has(id); occurrence++) id = slug + '-' + occurrence
+        heading.id = id
+        ids.add(id)
+      }
+      content.replaceChildren(fragment.content)
+      const sourceBlocks = content.querySelectorAll(':is(h1, h2, h3, h4, h5, h6, p, li, tr, pre, blockquote, hr)[data-sourcepos]')
+      blocks = Array.from(sourceBlocks, element => {
+        const [start, end] = element.dataset.sourcepos.split('-').map(position => Number(position.split(':')[0]))
+        return { element, start, end: Math.max(start, end) }
+      }).sort((left, right) => left.start - right.start)
+      if (revision === 0) {
+        if (location.hash) {
+          const anchor = Array.from(content.querySelectorAll('[id]')).find(element => '#' + encodeURIComponent(element.id) === location.hash)
+          anchor?.scrollIntoView()
+        } else {
+          scrollToLine(data.topline)
+        }
+      }
+      revision = data.revision
+    }
+
+    function showStopped() {
+      content.textContent = 'Preview stopped.'
+      revision = 0
+      blocks = []
+    }
+
+    const events = new EventSource('./events')
+    events.onmessage = event => updatePreview(JSON.parse(event.data))
+    events.addEventListener('scroll', event => {
+      if (revision !== 0) scrollToLine(Number(event.data), 'smooth')
+    })
+    events.onerror = showStopped
+    events.addEventListener('stop', () => {
+      events.close()
+      showStopped()
+    })
+  </script>
+</body>
+</html>

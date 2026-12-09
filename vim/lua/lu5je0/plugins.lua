@@ -571,29 +571,6 @@ local plugins = {
     'lambdalisue/suda.vim',
     cmd = { 'SudaRead', 'SudaWrite' },
   },
-  {
-    'iamcco/markdown-preview.nvim',
-    build = function()
-      vim.fn['mkdp#util#install']()
-    end,
-    config = function()
-      vim.g.mkdp_auto_close = 0
-      vim.cmd('command MarkdownPreview call mkdp#util#open_preview_page()')
-      vim.cmd('command MarkdownPreviewStop call mkdp#util#stop_preview()')
-      vim.g.mkdp_filetypes = { "markdown", "plantuml" }
-      
-      if os.getenv('KITTY_LISTEN_ON') ~= nil then
-        vim.g.mkdp_browserfunc='OpenMarkdownPreview'
-        vim.cmd [[
-        function OpenMarkdownPreview(url)
-          execute "silent ! kitty @ launch --location=split --cwd=current awrit " . a:url
-          execute "silent ! kitten @ action --match id:1 next_window"
-        endfunction
-        ]]
-      end
-    end,
-    cmd = { "MarkdownPreview" },
-  },
   -- {
   --   "nvim-neorg/neorg",
   --   build = ":Neorg sync-parsers",

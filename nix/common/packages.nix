@@ -39,6 +39,7 @@
     (pkgs.callPackage ./pkgs/tui-bridge { })
     bun
     nodejs
+    cmark-gfm
     openssl
     stylua
     zoxide

@@ -27,6 +27,11 @@ function M.run_file(debug)
   
   local filetype = vim.bo.filetype
 
+  if filetype == 'markdown' then
+    vim.cmd('MarkdownPreview')
+    return
+  end
+
   if vim.bo.modified then
     require('lu5je0.core.file').save_buffer()
   end
@@ -47,8 +52,6 @@ function M.run_file(debug)
     execute_in_terminal(build_cmd_with_file('go run'))
   elseif filetype == 'sh' then
     execute_in_terminal(build_cmd_with_file('bash'))
-  elseif filetype == 'markdown' then
-    vim.cmd('MarkdownPreview')
   elseif filetype == 'bash' or filetype == 'zsh' then
     execute_in_terminal(build_cmd_with_file('bash'))
   elseif filetype == 'python' then

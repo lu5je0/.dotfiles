@@ -207,6 +207,16 @@ ext_load({
   },
 })
 
+ext_load({
+  name = 'markdown-preview',
+  config = function()
+    require('lu5je0.ext.markdown-preview').setup {
+      ssh_jumps = { ['192.168.1.100'] = 'lu5je0@665665.xyz:20022' },
+    }
+  end,
+  cmd = { 'MarkdownPreview', 'MarkdownPreviewStop', 'MarkdownPreviewToggle' },
+})
+
 -- code-runner
 ext_load({
   name = 'code-runner',
