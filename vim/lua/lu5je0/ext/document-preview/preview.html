@@ -7,8 +7,6 @@
   <style>
     :root {
       color-scheme: only light;
-      --page: #f5f7f6;
-      --paper: #ffffff;
       --ink: #35423e;
       --heading: #26332f;
       --muted: #53645d;
@@ -16,12 +14,12 @@
       --accent: #187250;
       --surface: #f4f7f5;
       --font-scale: 1;
-      background: var(--page);
+      background: #ffffff;
       color: var(--ink);
       font: 16px/1.8 system-ui, "PingFang SC", "Noto Sans CJK SC", "Microsoft YaHei", sans-serif;
     }
 
-    :root[data-capture] { --font-scale: .75; }
+    :root[data-capture] { --font-scale: .875; }
 
     body { margin: 0; padding: 2rem clamp(1rem, 4vw, 3rem); }
 
@@ -31,11 +29,15 @@
       min-height: calc(100vh - 4rem);
       margin-inline: auto;
       padding: clamp(1.75rem, 5vw, 4.25rem);
-      border: 1px solid var(--line);
-      border-radius: .75rem;
-      background: var(--paper);
       overflow-wrap: anywhere;
       font-size: calc(1rem * var(--font-scale));
+    }
+
+    :root[data-capture] body { padding: 0; }
+    :root[data-capture] main {
+      max-width: none;
+      min-height: 100vh;
+      padding: .75rem 1rem;
     }
 
     main > :first-child { margin-block-start: 0; }
@@ -108,7 +110,7 @@
 
     @media (max-width: 640px) {
       body { padding: 0; }
-      main { min-height: 100vh; padding: 1.75rem 1.25rem; border: 0; border-radius: 0; }
+      main { min-height: 100vh; padding: 1.75rem 1.25rem; }
     }
   </style>
 </head>
