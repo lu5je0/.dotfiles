@@ -14,6 +14,10 @@
       "enabled": true
     },
     {
+      "match": ["antigravity"],
+      "enabled": true
+    },
+    {
       "match": ["PeaZip", "peazip"],
       "enabled": true
     },
