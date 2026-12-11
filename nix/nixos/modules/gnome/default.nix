@@ -59,6 +59,12 @@ in
     # 登录界面保持待机可用，禁止空闲自动睡眠；不影响用户会话的电源设置。
     autoSuspend = false;
   };
+
+  # GDM 通过独立的 dconf profile 关闭登录界面的鼠标加速。
+  programs.dconf.profiles.gdm.databases = [
+    { settings."org/gnome/desktop/peripherals/mouse".accel-profile = "flat"; }
+  ];
+
   services.desktopManager.gnome.enable = true;
   fonts.packages = [ pkgs.vista-fonts-chs ];
 
