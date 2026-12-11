@@ -1,4 +1,4 @@
-// Linux IME backend: toggles fcitx5/rime ascii_mode over the session bus,
+// Linux IME backend: switches the active Fcitx5 engine over the session bus,
 // mirroring the semantics of the Windows backend (normal returns the
 // pre-switch state; watch is a polling thread emitting normalized events).
 #include <dbus/dbus.h>
@@ -11,10 +11,19 @@
 #include "../im.h"
 
 #define FCITX_DEST "org.fcitx.Fcitx5"
-#define RIME_PATH "/rime"
-#define RIME_IFACE "org.fcitx.Fcitx.Rime1"
 #define CALL_TIMEOUT_MS 500
 #define WATCH_INTERVAL_US (200 * 1000)
+
+struct ime_service {
+  const char *name;
+  const char *path;
+  const char *interface;
+};
+
+static const struct ime_service ime_services[] = {
+    {"rime", "/rime", "org.fcitx.Fcitx.Rime1"},
+    {"wetypex", "/wetypex", "org.fcitx.Fcitx.WeTypeX1"},
+};
 
 static int saved_ime_status = -1; // 1 = ime (chinese), 0 = ascii
 
@@ -60,65 +69,78 @@ static void close_conn(DBusConnection **conn) {
   }
 }
 
-// Returns 1 if rime is in ascii mode, 0 if in ime mode, -1 on failure.
-static int rime_is_ascii(DBusConnection *conn) {
-  DBusMessage *msg = dbus_message_new_method_call(FCITX_DEST, RIME_PATH,
-                                                  RIME_IFACE, "IsAsciiMode");
+static DBusMessage *call(DBusConnection *conn, const char *path,
+                         const char *interface, const char *method,
+                         dbus_bool_t *arg) {
+  DBusMessage *msg =
+      dbus_message_new_method_call(FCITX_DEST, path, interface, method);
   if (!msg) {
-    return -1;
+    return NULL;
+  }
+  if (arg && !dbus_message_append_args(msg, DBUS_TYPE_BOOLEAN, arg,
+                                        DBUS_TYPE_INVALID)) {
+    dbus_message_unref(msg);
+    return NULL;
   }
 
-  DBusError err;
-  dbus_error_init(&err);
   DBusMessage *reply =
-      dbus_connection_send_with_reply_and_block(conn, msg, CALL_TIMEOUT_MS, &err);
+      dbus_connection_send_with_reply_and_block(conn, msg, CALL_TIMEOUT_MS, NULL);
   dbus_message_unref(msg);
+  return reply;
+}
+
+static const struct ime_service *current_service(DBusConnection *conn) {
+  DBusMessage *reply = call(conn, "/controller", "org.fcitx.Fcitx.Controller1",
+                            "CurrentInputMethod", NULL);
   if (!reply) {
-    dbus_error_free(&err);
+    return NULL;
+  }
+  const struct ime_service *service = NULL;
+  const char *name;
+  if (dbus_message_get_args(reply, NULL, DBUS_TYPE_STRING, &name,
+                            DBUS_TYPE_INVALID)) {
+    for (size_t i = 0; i < sizeof(ime_services) / sizeof(*ime_services); i++) {
+      if (strcmp(name, ime_services[i].name) == 0) {
+        service = &ime_services[i];
+        break;
+      }
+    }
+  }
+  dbus_message_unref(reply);
+  return service;
+}
+
+// Returns 1 for English, 0 for Chinese, and -1 on failure.
+static int ime_is_ascii(DBusConnection *conn,
+                        const struct ime_service *service) {
+  DBusMessage *reply =
+      call(conn, service->path, service->interface, "IsAsciiMode", NULL);
+  if (!reply) {
     return -1;
   }
 
   dbus_bool_t value = FALSE;
-  dbus_bool_t ok = dbus_message_get_args(reply, &err, DBUS_TYPE_BOOLEAN, &value,
+  dbus_bool_t ok = dbus_message_get_args(reply, NULL, DBUS_TYPE_BOOLEAN, &value,
                                          DBUS_TYPE_INVALID);
   dbus_message_unref(reply);
-  if (!ok) {
-    dbus_error_free(&err);
-    return -1;
-  }
-  return value ? 1 : 0;
+  return ok ? (value != FALSE) : -1;
 }
 
-static int rime_set_ascii(DBusConnection *conn, bool ascii) {
-  DBusMessage *msg = dbus_message_new_method_call(FCITX_DEST, RIME_PATH,
-                                                  RIME_IFACE, "SetAsciiMode");
-  if (!msg) {
-    return -1;
-  }
-
+static bool ime_set_ascii(DBusConnection *conn,
+                          const struct ime_service *service, bool ascii) {
   dbus_bool_t value = ascii ? TRUE : FALSE;
-  if (!dbus_message_append_args(msg, DBUS_TYPE_BOOLEAN, &value,
-                                DBUS_TYPE_INVALID)) {
-    dbus_message_unref(msg);
-    return -1;
-  }
-
-  DBusError err;
-  dbus_error_init(&err);
   DBusMessage *reply =
-      dbus_connection_send_with_reply_and_block(conn, msg, CALL_TIMEOUT_MS, &err);
-  dbus_message_unref(msg);
+      call(conn, service->path, service->interface, "SetAsciiMode", &value);
   if (!reply) {
-    dbus_error_free(&err);
-    return -1;
+    return false;
   }
   dbus_message_unref(reply);
-  return 0;
+  return true;
 }
 
-// Main-thread helpers with one reconnect retry so a restarted session bus or
-// fcitx5 doesn't permanently break the bridge.
-static int main_conn_is_ascii(void) {
+// Read and switch the same engine. Return its previous mode for insert restore.
+static int switch_ascii(bool ascii) {
+  const struct ime_service *service = NULL;
   for (int attempt = 0; attempt < 2; attempt++) {
     if (!main_conn) {
       main_conn = open_conn();
@@ -126,25 +148,17 @@ static int main_conn_is_ascii(void) {
     if (!main_conn) {
       return -1;
     }
-    int result = rime_is_ascii(main_conn);
-    if (result >= 0) {
-      return result;
-    }
-    close_conn(&main_conn);
-  }
-  return -1;
-}
-
-static int main_conn_set_ascii(bool ascii) {
-  for (int attempt = 0; attempt < 2; attempt++) {
-    if (!main_conn) {
-      main_conn = open_conn();
-    }
-    if (!main_conn) {
+    const struct ime_service *current = current_service(main_conn);
+    if (service && current && current != service) {
       return -1;
     }
-    if (rime_set_ascii(main_conn, ascii) == 0) {
-      return 0;
+    if (current) {
+      service = current;
+      int previous = ime_is_ascii(main_conn, service);
+      if (previous >= 0 &&
+          (previous == ascii || ime_set_ascii(main_conn, service, ascii))) {
+        return previous;
+      }
     }
     close_conn(&main_conn);
   }
@@ -182,7 +196,8 @@ static void *watch_thread_main(void *unused) {
       }
     }
 
-    int ascii = rime_is_ascii(conn);
+    const struct ime_service *service = current_service(conn);
+    int ascii = service ? ime_is_ascii(conn, service) : -1;
     if (ascii < 0) {
       close_conn(&conn);
       continue;
@@ -237,16 +252,12 @@ int bridge_ime_normal(char *state_out, size_t state_out_sz) {
     return BRIDGE_STATUS_INVALID_PARAMS;
   }
 
-  int ascii = main_conn_is_ascii();
+  int ascii = switch_ascii(true);
   if (ascii < 0) {
     return BRIDGE_STATUS_FAILED;
   }
   int current_status = ascii ? 0 : 1;
   saved_ime_status = current_status;
-
-  if (current_status == 1 && main_conn_set_ascii(true) != 0) {
-    return BRIDGE_STATUS_FAILED;
-  }
 
   // Report the pre-switch state so stateless callers can remember what to
   // restore on the next insert.
@@ -267,7 +278,7 @@ int bridge_ime_insert(const char *restore, char *state_out, size_t state_out_sz)
     target_is_ime = (saved_ime_status == 1);
   }
 
-  if (target_is_ime && main_conn_set_ascii(false) != 0) {
+  if (target_is_ime && switch_ascii(false) < 0) {
     return BRIDGE_STATUS_FAILED;
   }
 

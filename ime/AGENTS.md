@@ -117,5 +117,6 @@ NixOS desktop 上，WeTypeX 的 `preedit_cursor_at_beginning=false` 让行内光
 
 - `nix/nixos/modules/fcitx5.nix` 为所有 NixOS desktop 主机安装 Fcitx5、WeTypeX 和 GTK 输入模块，默认输入法为 WeTypeX，不默认安装 Rime；独立 Rime 包提供雾凇与个人配置，本目录保留用户配置源和主题。
 - `wm/niri/config.kdl` 里有 `spawn-at-startup "fcitx5" "-d" "--replace"`（niri 的自启，不走 XDG autostart）。
-- `module/tui-bridge/linux/im.c` 通过 DBus 调 `org.fcitx.Fcitx.Rime1` 切 rime 的 ascii_mode，
-  供 Neovim 用；改 rime 方案时注意别动 `ascii_mode` 开关的语义。
+- `module/tui-bridge/linux/im.c` 按 Fcitx5 当前引擎调用 Rime 的 `org.fcitx.Fcitx.Rime1` 或
+  WeTypeX 的 `org.fcitx.Fcitx.WeTypeX1` 切换内部中英文。WeTypeX 保持激活，退出 Neovim
+  后仍可在终端按 Shift 切回中文。修改 Rime 方案时须保留 `ascii_mode` 的语义。

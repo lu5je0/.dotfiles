@@ -56,11 +56,11 @@
         ]
       },
       "locked": {
-        "lastModified": 1795349487,
-        "narHash": "sha256-zNMNc94BswCVhIQnWz7Jj0X1lSo2P4p4ajRGygI3N9A=",
+        "lastModified": 1797003914,
+        "narHash": "sha256-dFJbqKMG1l7gnkSU17denQe3r06qXox9kD1xf/+p0QQ=",
         "owner": "lu5je0",
         "repo": "fcitx5-wetypex",
-        "rev": "6c78ee1aa39d0007a68c348f46082c9bf45f7c5e",
+        "rev": "8e6ef47b95d3166021ee6a366e32511e4653391e",
         "type": "github"
       },
       "original": {

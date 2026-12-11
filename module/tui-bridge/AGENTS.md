@@ -16,7 +16,7 @@
 - `mac/im.m`: macOS IME 实现层。
 - `mac/clipboard-bridge.m`: macOS 剪贴板实现层（直接调用 AppKit `NSPasteboard`）。
 - `mac/platform.c`: macOS 平台初始化。
-- `linux/im.c`: Linux IME 实现层（libdbus-1 调 fcitx5 rime 的 `org.fcitx.Fcitx.Rime1` `SetAsciiMode`/`IsAsciiMode`，切换 rime 自身中英文状态而不是停用整个 IM）。
+- `linux/im.c`: Linux IME 实现层。通过 Fcitx5 的 `CurrentInputMethod` 选择当前引擎，再调 Rime 的 `org.fcitx.Fcitx.Rime1` 或 WeTypeX 的 `org.fcitx.Fcitx.WeTypeX1` 读写内部中英文状态。
 - `linux/clipboard-bridge.c`: Linux 剪贴板实现层（libwayland-client + data-control 协议；优先 `ext_data_control_v1`，回退 `zwlr_data_control_unstable_v1`，两者结构相同，经内部 vtable 共享处理逻辑）。
 - `linux/platform.c`: Linux 平台初始化。
 - `linux/protocol/*.xml`: vendored Wayland data-control 协议定义，构建时由 `wayland-scanner` 生成代码到 `linux/gen/`（gitignored）。
@@ -93,7 +93,7 @@
 - 说明：
   - macOS: 记录当前（Esc 时刻）的输入源，然后切换到英文输入源。无论当刻是中文还是英文都会记录，供 `insert` 精确还原。返回 `ascii`。
   - Windows: 将前台窗口 IME 切到英文状态，并保存当前 IME open/close 状态。返回值是**切换前**的状态（`ime`/`ascii`），供无状态调用方记住稍后要还原成什么（无前台 IME 时默认 `ascii`）。
-  - Linux: 通过 DBus 把 fcitx5 rime 的 ascii_mode 切到英文，并保存当前状态。返回值是**切换前**的状态（`ime`/`ascii`），语义与 Windows 一致。fcitx5 未运行或 rime 插件不可用时返回 `IME_FAILED`。
+  - Linux: 通过 D-Bus 把当前 Rime 或 WeTypeX 引擎切到英文，并保存状态。返回值是**切换前**的状态（`ime`/`ascii`）。Fcitx5 未运行或当前引擎的接口不可用时返回 `IME_FAILED`。
 
 2. `ime.insert`
 - 请求：`{"id":2,"module":"ime","method":"insert","params":{}}`
@@ -102,7 +102,7 @@
 - 说明：
   - macOS: 还原 `normal`（上次 Esc）时记录的输入源。若当刻是英文则保持英文（返回 ascii）；是非英文源才切回并返回 ime。忽略 `restore` 参数。
   - Windows: 若带 `params.restore`（`ime`/`ascii`），直接按它设置并返回；否则回退到进程内 `normal` 保存的 open/close 状态。`restore` 用于 SSH → WezTerm 这条每次都是全新进程、进程内无记忆的链路：由 WezTerm Lua 记住 `normal` 的返回值，再在 `insert` 时回填。
-  - Linux: 与 Windows 相同：`params.restore` 优先，否则用进程内 `normal` 保存的状态；目标是 `ime` 时把 rime ascii_mode 切回中文，目标是 `ascii` 时不动。
+  - Linux: `params.restore` 优先，否则用进程内 `normal` 保存的状态。目标是 `ime` 时将当前 Rime 或 WeTypeX 引擎切回中文，目标是 `ascii` 时不改变当前状态。
 
 3. `ime.watch`
 - 请求：`{"id":3,"module":"ime","method":"watch","params":{"enable":true}}`
@@ -111,11 +111,11 @@
   - 需要在交互模式 (`-i`) 下使用。
   - macOS: 监听输入源变化，并主动推送输入源变更事件。
   - Windows: 监听前台窗口中文输入法内部中/英文状态变化，并主动推送状态变更事件。当前实现基于轮询前台窗口 IME 状态，而不是系统级输入源通知。
-  - Linux: 监听 rime ascii_mode 变化并推送事件。rime 的 Shift 切换不发 DBus 信号，因此实现为独立线程每 200ms 轮询 `IsAsciiMode`。
+  - Linux: 独立线程每 200ms 轮询当前 Rime 或 WeTypeX 引擎的 `IsAsciiMode`，语言改变时推送事件。
 
 Neovim 的 IME 适配层只调用 `normal` / `insert`，不提供 keeper、`watch` 或事件订阅接口；上述原生监听 API 仍保留。
 
-Neovim 退出时，macOS / Linux / WSL 统一使用已安装 helper 的 detached `-j` 单次 `ime.normal`，stdio 关闭且不等待响应；macOS 日常模式切换仍用 XkbSwitchLib。macOS / 本地 kitty 在 IME setup 时异步准备 helper，退出时缺失则跳过，不临时安装。OSC 宿主通过 `normal` 切英文；kitty 先解除 IME bypass 再调用本地异步后端，SSH kitty 仅能解除 bypass。
+Neovim 退出时，macOS / Linux / WSL 使用已安装 helper 的 detached `-j` 单次 `ime.normal`，stdio 关闭且不等待响应；macOS 日常模式切换仍用 XkbSwitchLib。macOS / 本地 kitty 在 IME setup 时异步准备 helper，退出时缺失则跳过。OSC 宿主通过 `normal` 切英文；kitty 先解除 IME bypass 再调用本地异步后端，SSH kitty 仅能解除 bypass。WeTypeX 切到内部英文后仍处于激活状态，shell 可继续用 Shift 切回中文。
 
 ### IME 事件
 当 `ime.watch` 启用后，输入法变化时会主动推送事件（无 `id` 字段）。事件契约在各平台统一：始终带 `source_id` 与归一化的 `state`（`ascii`/`ime`）：
@@ -131,7 +131,7 @@ Neovim 退出时，macOS / Linux / WSL 统一使用已安装 helper 的 detached
 - `state` 是跨平台归一化信号，调用方统一按 `state` 判断，不要按平台分叉。
 - macOS: `source_id` 是系统输入源 ID；`state` 由「当前源是否等于 ASCII 源」推导——ASCII 源为 `ascii`，任意非 ASCII 源（中文/日文等 IME）为 `ime`。
 - Windows: `state` 表示中文输入法内部的中/英文状态；`source_id` 为兼容旧调用方保留，值与 `state` 相同，不要当作真正的输入法 ID。
-- Linux: 同 Windows，`state` 表示 rime ascii_mode 状态，`source_id` 值与 `state` 相同。
+- Linux: `state` 表示当前 Rime 或 WeTypeX 的内部中英文状态，`source_id` 与 `state` 相同。
 
 ## Clipboard
 
