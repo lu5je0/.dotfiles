@@ -1,0 +1,198 @@
+#!/usr/bin/env python3
+"""Save clipboard contents or transfer files and print their paths."""
+
+import argparse
+import json
+import mimetypes
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+import tempfile
+from urllib.parse import unquote, urlsplit
+
+
+BIN_DIR = Path(__file__).resolve().parent
+FILE_TYPES = ('text/uri-list', 'x-special/gnome-copied-files')
+MAC_FILE_URLS = '''
+ObjC.import('AppKit');
+var urls = $.NSPasteboard.generalPasteboard.readObjectsForClassesOptions(
+    [$.NSURL], $({NSPasteboardURLReadingFileURLsOnlyKey: true}));
+var result = [];
+for (var i = 0; i < urls.count; i++) {
+    result.push(ObjC.unwrap(urls.objectAtIndex(i).filePathURL.absoluteString));
+}
+JSON.stringify(result);
+'''
+
+
+def clipboard_file_paths():
+    if sys.platform == 'darwin':
+        result = capture(['osascript', '-l', 'JavaScript', '-e', MAC_FILE_URLS])
+        return parse_file_urls(json.loads(result)) if result else []
+
+    for mime in FILE_TYPES:
+        data = None
+        if os.environ.get('WAYLAND_DISPLAY') and shutil.which('wl-paste'):
+            data = capture(['wl-paste', '--no-newline', '--type', mime])
+        if not data and os.environ.get('DISPLAY') and shutil.which('xclip'):
+            data = capture(['xclip', '-selection', 'clipboard', '-o', '-t', mime])
+        if data:
+            return parse_file_urls(os.fsdecode(data).splitlines())
+    return []
+
+
+def capture(command):
+    result = subprocess.run(command, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+    return result.stdout if result.returncode == 0 else None
+
+
+def parse_file_urls(urls):
+    paths = []
+    for line in urls:
+        if not line or line.startswith('#') or line in ('copy', 'cut'):
+            continue
+        url = urlsplit(line)
+        if url.scheme != 'file' or url.netloc.lower() not in ('', 'localhost') or not url.path.startswith('/'):
+            raise ValueError(f'剪贴板中有无法读取的文件地址 {line!r}')
+        paths.append(Path(unquote(url.path)))
+    return paths
+
+
+def clipboard_name(data):
+    for header, suffix in (
+        (b'\x89PNG\r\n\x1a\n', 'png'), (b'\xff\xd8\xff', 'jpg'),
+        (b'GIF87a', 'gif'), (b'GIF89a', 'gif'),
+        (b'II*\0', 'tiff'), (b'MM\0*', 'tiff'), (b'%PDF-', 'pdf'),
+    ):
+        if data.startswith(header):
+            return f'clipboard.{suffix}'
+    if data.startswith(b'RIFF') and data[8:12] == b'WEBP':
+        return 'clipboard.webp'
+    if b'\0' not in data:
+        try:
+            data.decode('utf-8')
+        except UnicodeDecodeError:
+            pass
+        else:
+            return 'clipboard.txt'
+    return 'clipboard.bin'
+
+
+def read_clipboard(directory, in_ssh):
+    if in_ssh:
+        types = subprocess.run(
+            ['kitten', 'clipboard', '-g', '-m', '.', '/dev/stdout'],
+            stdout=subprocess.PIPE, check=True,
+        ).stdout.decode().split()
+        if set(types).intersection(FILE_TYPES):
+            raise ValueError('剪贴板中是本机文件，请用 ssh-paste --drop 将文件拖入当前 SSH 窗口')
+        mime = next((kind for kind in ('image/png', 'image/jpeg', 'image/webp', 'image/gif')
+                     if kind in types), None)
+        if mime is None:
+            mime = next((kind for kind in types if kind.startswith('image/')), None)
+        if mime is None and 'text/plain' in types:
+            mime = 'text/plain'
+        if mime is None and types:
+            mime = types[0]
+        if mime is None:
+            raise ValueError('剪贴板为空')
+        suffix = mimetypes.guess_extension(mime) or '.bin'
+        path = directory / f'clipboard{suffix}'
+        subprocess.run(['kitten', 'clipboard', '-g', '-m', mime, str(path)], check=True)
+    else:
+        files = clipboard_file_paths()
+        if files:
+            return files
+        data = subprocess.run([str(BIN_DIR / 'p')], stdout=subprocess.PIPE, check=True).stdout
+        if not data:
+            raise ValueError('剪贴板为空')
+        path = directory / clipboard_name(data)
+        path.write_bytes(data)
+    if not path.is_file():
+        raise ValueError('剪贴板内容读取失败')
+    return [path]
+
+
+def receive_drop(directory):
+    subprocess.run([
+        'kitten', 'dnd', '--drop-dest', str(directory), '--drop-anywhere', 'copy',
+        '--copy-mode', 'independent', '--drop', 'text/plain', '--exit-on', 'drop-finish,esc-key',
+    ], check=True)
+    return sorted(directory.iterdir())
+
+
+def file_type(path):
+    if path.is_dir():
+        return '目录', 'inode/directory'
+    mime = None
+    if shutil.which('file'):
+        data = capture(['file', '-Lb', '--mime-type', '--', str(path)])
+        if data:
+            mime = data.decode().strip()
+    if mime in (None, 'application/octet-stream', 'inode/x-empty'):
+        mime = mimetypes.guess_type(path.name)[0] or mime or 'application/octet-stream'
+    if mime.startswith('image/'):
+        return '图片', mime
+    if mime.startswith('text/'):
+        return '文本', mime
+    return '文件', mime
+
+
+def copy_paths(paths, in_ssh):
+    if in_ssh:
+        command = [str(BIN_DIR / 'clipboard-osc52'), 'copy']
+    elif sys.platform == 'darwin':
+        command = ['pbcopy']
+    else:
+        command = [str(BIN_DIR / 'yy')]
+    try:
+        subprocess.run(command, input=os.fsencode('\n'.join(map(str, paths))), check=True)
+    except (OSError, subprocess.CalledProcessError):
+        print('ssh-paste: 请手动复制输出的路径。', file=sys.stderr)
+
+
+def main():
+    parser = argparse.ArgumentParser(description='读取剪贴板或文件，输出路径，并显示文件类型。')
+    parser.add_argument('--drop', action='store_true', help='在 Kitty 窗口接收拖入的文件或目录')
+    parser.add_argument('files', nargs='*', type=Path, metavar='FILE', help='指定文件时直接使用这些文件')
+    args = parser.parse_args()
+    in_ssh = any(os.environ.get(key) for key in ('SSH_CONNECTION', 'SSH_CLIENT', 'SSH_TTY'))
+    if args.drop and args.files:
+        parser.error('--drop 与文件参数不能同时使用')
+
+    directory = Path(tempfile.mkdtemp(prefix='ssh-paste-', dir='/tmp'))
+    keep_directory = False
+    try:
+        if args.drop:
+            paths = receive_drop(directory)
+        elif args.files:
+            paths = args.files
+        else:
+            paths = read_clipboard(directory, in_ssh)
+        if not paths:
+            return 0
+        paths = [path.expanduser().absolute() for path in paths]
+        for path in paths:
+            if any(ord(character) < 32 or ord(character) == 127 for character in str(path)):
+                raise ValueError(f'路径含有控制字符 {str(path)!r}')
+            if not path.is_file() and not (args.drop and path.is_dir()):
+                raise ValueError(f'无法读取文件 {path}')
+        keep_directory = any(path.parent == directory for path in paths)
+        for path in paths:
+            kind, mime = file_type(path)
+            print(f'{kind} ({mime})', file=sys.stderr)
+            print(path, flush=True)
+        copy_paths(paths, in_ssh)
+        return 0
+    except (OSError, ValueError, subprocess.CalledProcessError) as error:
+        print(f'ssh-paste: {error}', file=sys.stderr)
+        return 1
+    finally:
+        if not keep_directory:
+            shutil.rmtree(directory)
+
+
+if __name__ == '__main__':
+    sys.exit(main())

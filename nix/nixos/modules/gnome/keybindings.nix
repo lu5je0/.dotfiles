@@ -7,7 +7,7 @@ let
       name = "Mark Shot: 截图";
       # 桌面门户通过 scope 识别 Mark Shot，才能复用记住的屏幕共享选择。
       command = "${pkgs.runtimeShell} -c 'exec ${pkgs.systemd}/bin/systemd-run --user --scope --collect --quiet --slice=app.slice --unit=app-gnome-io.github.jswysnemc.MarkShot-$$.scope mark-shot'";
-      binding = "<Shift><Super>a";
+      binding = "<Shift><Super>s";
     };
     vicinae = {
       name = "Vicinae";
