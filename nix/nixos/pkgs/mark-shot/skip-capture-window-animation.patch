@@ -1,0 +1,39 @@
+--- a/usr/share/gnome-shell/extensions/mark-shot-pin@jswysnemc/extension.js
++++ b/usr/share/gnome-shell/extensions/mark-shot-pin@jswysnemc/extension.js
+@@ -1,6 +1,7 @@
+ import Gio from 'gi://Gio';
+ import GLib from 'gi://GLib';
+-import {Extension} from 'resource:///org/gnome/shell/extensions/extension.js';
++import {Extension, InjectionManager} from 'resource:///org/gnome/shell/extensions/extension.js';
++import * as Main from 'resource:///org/gnome/shell/ui/main.js';
+
+ const APP_ID = 'mark-shot-pin';
+ const DBUS_PATH = '/org/gnome/Shell/Extensions/MarkShotPin';
+@@ -31,10 +32,27 @@
+             this._dbus = null;
+             console.error(`【GNOME多屏】【接口导出】${error}`);
+         }
++
++        // 截图覆盖层是普通全屏窗口，直接呈现冻结画面。
++        this._animationInjection = new InjectionManager();
++        if (typeof Main.wm._shouldAnimateActor === 'function' &&
++            typeof Main.wm.skipNextEffect === 'function') {
++            this._animationInjection.overrideMethod(Main.wm, '_shouldAnimateActor', original => function (actor, types) {
++                const window = actor.meta_window;
++                if (window?.get_wm_class() === 'mark-shot' && window.get_title() === 'mark-shot') {
++                    if (!window.is_skip_taskbar())
++                        window.hide_from_window_list?.();
++                    this.skipNextEffect(actor);
++                }
++                return original.call(this, actor, types);
++            });
++        }
+     }
+
+     /** 【GNOME贴图】【扩展停用】无参数，卸载指针查询接口并移除监听及定时器，无返回值 */
+     disable() {
++        this._animationInjection?.clear();
++        this._animationInjection = null;
+         if (this._dbus) {
+             try {
+                 this._dbus.unexport();

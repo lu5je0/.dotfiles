@@ -16,12 +16,14 @@
 
 stdenv.mkDerivation (finalAttrs: {
   pname = "mark-shot";
-  version = "0.2.3";
+  version = "0.2.8";
 
   src = fetchurl {
     url = "https://github.com/jswysnemc/mark-shot/releases/download/v${finalAttrs.version}/mark-shot-native-${finalAttrs.version}-linux-x86_64.tar.gz";
-    hash = "sha256-2TeIw2I4ILqj661iNXsc7oPbFNBFYBeidqrxpZfHo7M=";
+    hash = "sha256-zEKUfqzjsMmyosreGs1FTuTmxDO9IBw6lJrImRjwWVM=";
   };
+
+  patches = [ ./skip-capture-window-animation.patch ];
 
   nativeBuildInputs = [ autoPatchelfHook ];
   buildInputs = [
@@ -40,6 +42,8 @@ stdenv.mkDerivation (finalAttrs: {
     stdenv.cc.cc.lib
   ];
   appendRunpaths = [ "/run/opengl-driver/lib" ];
+
+  passthru.extensionUuid = "mark-shot-pin@jswysnemc";
 
   installPhase = ''
     runHook preInstall

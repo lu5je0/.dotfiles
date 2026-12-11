@@ -27,6 +27,7 @@
 
   environment.systemPackages = with pkgs; [
     (pkgs.callPackage ../../common/pkgs/kitty { })
+    (pkgs.callPackage ../pkgs/mark-shot { })
     steam-run
     wl-clipboard
     xclip

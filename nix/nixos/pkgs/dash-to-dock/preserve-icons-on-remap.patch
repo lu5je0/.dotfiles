@@ -1,0 +1,78 @@
+Dash to Dock 在退出全屏后重新显示。此时重建图标会让容器宽度短暂变化，已居中的图标随之横移。
+仅在初次显示或主题有待更新时刷新。Dock 隐藏期间仍记录主题和设置变更，并在恢复显示时应用。
+
+--- a/theming.js
++++ b/theming.js
+@@ -30,7 +30,6 @@
+
+ const Labels = Object.freeze({
+     TRANSPARENCY: Symbol('transparency'),
+-    THEME_CHANGED: Symbol('theme-changed'),
+ });
+
+ export const PositionStyleClass = Object.freeze([
+@@ -49,6 +48,7 @@
+         this._bindSettingsChanges();
+         this._actor = dock;
+         this._dash = dock.dash;
++        this._themeDirty = true;
+
+         // initialize colors with generic values
+         this._customizedBackground = {red: 0, green: 0, blue: 0, alpha: 0};
+@@ -66,19 +66,16 @@
+             this._onOverviewHiding.bind(this),
+         ]);
+
+-        this._signalsHandler.addWithLabel(Labels.THEME_CHANGED,
++        this._signalsHandler.add(
+             St.ThemeContext.get_for_stage(global.stage), 'changed',
+             () => this._queueUpdateCustomTheme(),
+             Utils.SignalsHandlerFlags.CONNECT_AFTER);
+
+         const maybeUpdateCustomTheme = () => {
+-            if (this._actor.mapped) {
+-                this._signalsHandler.unblockWithLabel(Labels.THEME_CHANGED);
+-                this._queueUpdateCustomTheme();
+-            } else {
++            if (!this._actor.mapped)
+                 this._dequeueUpdateCustomTheme();
+-                this._signalsHandler.blockWithLabel(Labels.THEME_CHANGED);
+-            }
++            else if (this._themeDirty)
++                this._queueUpdateCustomTheme();
+         };
+
+         this._signalsHandler.add(this._actor, 'notify::mapped',
+@@ -105,7 +102,8 @@
+     }
+
+     _queueUpdateCustomTheme() {
+-        if (this._updateLater)
++        this._themeDirty = true;
++        if (!this._actor.mapped || this._updateLater)
+             return;
+
+         this._updateLater = Utils.laterAdd(Meta.LaterType.BEFORE_REDRAW, () => {
+@@ -258,9 +256,12 @@
+     }
+
+     updateCustomTheme() {
+-        if (!this._actor.mapped)
++        if (!this._actor.mapped) {
++            this._themeDirty = true;
+             return;
++        }
+
++        this._themeDirty = false;
+         this._updateCustomStyleClasses();
+         this._updateDashOpacity();
+         this._updateDashColor();
+@@ -337,7 +338,7 @@
+             'extend-height',
+             'force-straight-corner'];
+
+-        this._signalsHandler.addWithLabel(Labels.THEME_CHANGED, ...keys.map(key => [
++        this._signalsHandler.add(...keys.map(key => [
+             Docking.DockManager.settings,
+             `changed::${key}`,
+             () => this.updateCustomTheme(),

@@ -12,7 +12,7 @@ let
   shellExtensions = [
     pkgs.gnomeExtensions.appindicator
     pkgs.gnomeExtensions.astra-monitor
-    pkgs.gnomeExtensions.dash-to-dock
+    (pkgs.callPackage ../../pkgs/dash-to-dock { })
     pkgs.gnomeExtensions.gtk4-desktop-icons-ng-ding
     pkgs.gnomeExtensions.transparent-top-bar-adjustable-transparency
     pkgs.gnomeExtensions.chinese-calendar
