@@ -24,6 +24,70 @@ def wait_for(check, description, timeout=15):
     raise AssertionError(f"Timed out: {description}")
 
 
+def check_window_move(env, compositor_pid):
+    from unittest.mock import patch
+
+    import dbus
+    from Xlib import X, display, protocol
+
+    bus = dbus.SessionBus()
+    name = "org.gnome.Mutter.RemoteDesktop"
+    owner = bus.get_name_owner(name)
+    daemon = bus.get_object("org.freedesktop.DBus", "/org/freedesktop/DBus")
+    if daemon.GetConnectionUnixProcessID(owner) != compositor_pid:
+        raise RuntimeError("Refusing to send input outside the headless compositor")
+    manager = dbus.Interface(bus.get_object(owner, "/org/gnome/Mutter/RemoteDesktop"), name)
+    session = dbus.Interface(bus.get_object(owner, manager.CreateSession()), name + ".Session")
+    with patch.dict(os.environ, XAUTHORITY=env["XAUTHORITY"]):
+        client = display.Display(env["DISPLAY"])
+    try:
+        session.Start()
+        root = client.screen().root
+        window = root.create_window(
+            0, 0, 1600, 950, 0, X.CopyFromParent, X.InputOutput, X.CopyFromParent,
+            event_mask=X.ButtonPressMask,
+        )
+        motif = client.intern_atom("_MOTIF_WM_HINTS")
+        window.change_property(motif, motif, 32, [2, 0, 0, 0, 0])
+        window.map()
+        wait_for(lambda: window.get_attributes().map_state == X.IsViewable, "X11 move window")
+
+        def position():
+            point = root.translate_coords(window, 0, 0)
+            return point.x, point.y
+
+        # 先靠到左上角，再移到单屏中央附近。相邻逻辑像素覆盖不同的取整余数。
+        session.NotifyPointerMotionRelative(-5000, -5000)
+        time.sleep(0.1)
+        session.NotifyPointerMotionRelative(1200, 651)
+        wait_for(lambda: root.query_pointer().child == window, "pointer over X11 window")
+        for drag in (False, False, False, True):
+            session.NotifyPointerMotionRelative(1, 1)
+            before = position()
+            session.NotifyPointerButton(0x110, True)  # BTN_LEFT
+            wait_for(client.pending_events, "X11 button press")
+            press = client.next_event()
+            assert press.type == X.ButtonPress and press.window == window
+            client.ungrab_pointer(press.time)
+            message = protocol.event.ClientMessage(
+                window=window, client_type=client.intern_atom("_NET_WM_MOVERESIZE"),
+                data=(32, [press.root_x, press.root_y, 8, press.detail, 1]),
+            )
+            root.send_event(message, event_mask=X.SubstructureRedirectMask | X.SubstructureNotifyMask)
+            wait_for(lambda: root.query_pointer().child != window, "Mutter move grab")
+            if drag:
+                session.NotifyPointerMotionRelative(90, 60)
+            session.NotifyPointerButton(0x110, False)
+            wait_for(lambda: root.query_pointer().child == window, "Mutter move release")
+            after = position()
+            expected = (before[0] + 150, before[1] + 100) if drag else before
+            assert after == expected, (before, after, expected)
+        print("  X11 move at 166.7%: 3 stationary clicks, 150x100 drag", flush=True)
+    finally:
+        client.close()
+        session.Stop()
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("package", type=Path)
@@ -31,6 +95,7 @@ def main():
     parser.add_argument("--x11-library", type=Path)
     parser.add_argument("--sdl-library", type=Path)
     parser.add_argument("--gtk-library", type=Path)
+    parser.add_argument("--window-move", action="store_true")
     parser.add_argument("--legacy-content-scale", action="store_true")
     parser.add_argument("--isolated", action="store_true", help=argparse.SUPPRESS)
     args = parser.parse_args()
@@ -238,6 +303,9 @@ def main():
                     expect_dpi(2, 2)
 
                 setting("xwayland-native-resolution", "true")
+                if args.window_move:
+                    expect_resolution((3840, 2160), "X11 window move, 166.7%")
+                    check_window_move(env, compositor.pid)
                 for scale in (1, 1.25, 1.5, 5 / 3, 2, 2.5):
                     configure(scale)
                     expect_resolution((3840, 2160), f"enabled, scale {scale:g}")
