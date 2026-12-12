@@ -12,6 +12,17 @@
 - 同步测试：`python3 -m unittest discover -s nix/tests -p test_profile_applications.py`；MIME 集成测试需要
   `update-desktop-database` 和 `gio` 在 PATH 中，或用 `UPDATE_DESKTOP_DATABASE` 指定前者路径；启动集成测试还需要 `gjs`。
 
+## Panel Stats
+
+`panel-stats@lu5je0/` 由 `nix/nixos/pkgs/panel-stats/` 打包，GNOME 模块安装并默认启用。
+顶栏用 16px 双环显示使用率，外圈 CPU（蓝）、内圈内存（绿），每秒刷新一次。
+两圈独立变色，使用率达到 60%、75%、90% 时依次变为黄、橙、红。每 500 ms 读取一次 Linux 计数器，保留最近
+60 秒的样本。展开菜单时绘制 CPU 分层图、内存条和上行、下行分别缩放的网络图。
+内存按 `MemTotal - MemAvailable` 计算，流量汇总已连接的物理网卡，避免重复计算隧道流量。
+
+- 测试：`node gnome/tests/panel-stats.test.mjs`；构建：`nix build .#panel-stats --no-link`。
+- 切换系统并重新登录后，若自定义过启用列表，可用 `gnome-extensions enable panel-stats@lu5je0` 启用。
+
 ## Show Desktop Corner
 
 `show-desktop-corner@lu5je0/` 是支持 GNOME 51 的右下角显示桌面扩展，由

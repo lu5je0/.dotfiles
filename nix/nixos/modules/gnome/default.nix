@@ -11,7 +11,7 @@ let
   windowDecorations = pkgs.callPackage ../../pkgs/window-decorations { };
   shellExtensions = [
     pkgs.gnomeExtensions.appindicator
-    pkgs.gnomeExtensions.astra-monitor
+    (pkgs.callPackage ../../pkgs/panel-stats { })
     (pkgs.callPackage ../../pkgs/dash-to-dock { })
     pkgs.gnomeExtensions.gtk4-desktop-icons-ng-ding
     pkgs.gnomeExtensions.transparent-top-bar-adjustable-transparency

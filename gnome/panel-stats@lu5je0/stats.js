@@ -1,0 +1,85 @@
+export function cpuCounters(stat) {
+    // guest 和 guest_nice 已包含在 user 和 nice 中。
+    const [user, nice, system, idle, wait, irq, softirq, steal] =
+        stat.slice(0, stat.indexOf('\n')).trim().split(/\s+/).slice(1, 9).map(Number);
+    return {user: user + nice, system: system + irq + softirq + steal, idle: idle + wait};
+}
+
+export function cpuUsage(before, after) {
+    if (!before)
+        return null;
+
+    const user = after.user - before.user;
+    const system = after.system - before.system;
+    const total = user + system + Math.max(0, after.idle - before.idle);
+    if (user < 0 || system < 0 || !(total > 0))
+        return null;
+
+    const busy = Math.round(100 * (user + system) / total);
+    const kernel = Math.round(100 * system / total);
+    return {busy, user: busy - kernel, system: kernel};
+}
+
+export function memoryUsage(meminfo) {
+    const total = Number(meminfo.match(/^MemTotal:\s+(\d+)/m)?.[1]);
+    const available = Number(meminfo.match(/^MemAvailable:\s+(\d+)/m)?.[1]);
+    if (!(total > 0 && available >= 0 && available <= total))
+        return null;
+
+    const used = total - available;
+    return {used, total, percent: Math.round(100 * used / total)};
+}
+
+export function ringColor(percent, baseColor) {
+    if (percent >= 90)
+        return '#ff534e';
+    if (percent >= 75)
+        return '#ff983d';
+    if (percent >= 60)
+        return '#ffda55';
+    return baseColor;
+}
+
+export function networkCounters(dev, include) {
+    const counters = new Map();
+    for (const line of dev.split('\n')) {
+        const index = line.lastIndexOf(':');
+        if (index < 0)
+            continue;
+
+        const name = line.slice(0, index).trim();
+        if (name === 'lo' || !include(name))
+            continue;
+
+        const fields = line.slice(index + 1).trim().split(/\s+/);
+        counters.set(name, {rx: Number(fields[0]), tx: Number(fields[8])});
+    }
+    return counters;
+}
+
+export function networkRates(before, after, seconds) {
+    let up = 0;
+    let down = 0;
+    if (seconds > 0) {
+        for (const [name, {rx, tx}] of after) {
+            const previous = before.get(name);
+            if (previous) {
+                down += Math.max(0, rx - previous.rx);
+                up += Math.max(0, tx - previous.tx);
+            }
+        }
+        up /= seconds;
+        down /= seconds;
+    }
+    return {up, down};
+}
+
+export function formatRate(bytes) {
+    const units = ['B/s', 'KB/s', 'MB/s', 'GB/s'];
+    let unit = 0;
+    while (bytes >= 1000 && unit < units.length - 1) {
+        bytes /= 1000;
+        unit++;
+    }
+    return `${bytes.toFixed(unit && bytes < 100 ? 1 : 0)} ${units[unit]}`;
+}

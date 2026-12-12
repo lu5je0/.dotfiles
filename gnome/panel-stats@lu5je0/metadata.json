@@ -1,0 +1,6 @@
+{
+    "uuid": "panel-stats@lu5je0",
+    "name": "Panel Stats",
+    "description": "CPU and memory usage in the top bar, with a minute of CPU and network history in the menu.",
+    "shell-version": ["51"]
+}

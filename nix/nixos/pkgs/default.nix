@@ -20,6 +20,7 @@ in
   kitty = pkgs.callPackage (commonPkgs + "/kitty") { };
   mark-shot = pkgs.callPackage ./mark-shot { };
   mission-center = pkgsUnstable.callPackage ./mission-center { };
+  panel-stats = pkgs.callPackage ./panel-stats { };
   qoder = pkgs.callPackage ./qoder { };
   show-desktop-corner = pkgs.callPackage ./show-desktop-corner { };
   terminal-browser = pkgs.callPackage ./terminal-browser { };

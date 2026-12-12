@@ -1,0 +1,35 @@
+#panel .panel-button.panel-stats:active {
+    box-shadow: none;
+}
+
+.panel-stats-menu {
+    -arrow-rise: 10px;
+    -arrow-base: 21px;
+    -arrow-border-radius: 12px;
+    -arrow-border-width: 1px;
+    -arrow-border-color: rgba(255, 255, 255, 0.34);
+    -arrow-background-color: rgba(25, 30, 33, 0.93);
+    -boxpointer-gap: 2px;
+}
+
+.panel-stats-menu .popup-menu-content {
+    background-color: transparent;
+    box-shadow: none;
+    border: none;
+    padding: 5px 17px;
+}
+
+.panel-stats-menu .popup-menu-item {
+    color: #fafafa;
+    padding: 6px 0;
+    margin: 0;
+    font-size: 14px;
+}
+
+.panel-stats-menu .popup-separator-menu-item {
+    padding: 6px 0;
+}
+
+.panel-stats-menu .popup-separator-menu-item-separator {
+    background-color: rgba(255, 255, 255, 0.3);
+}
