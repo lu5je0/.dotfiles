@@ -10,11 +10,12 @@ import * as PanelMenu from 'resource:///org/gnome/shell/ui/panelMenu.js';
 import * as PopupMenu from 'resource:///org/gnome/shell/ui/popupMenu.js';
 
 import {
-    cpuCounters, cpuUsage, formatRate, memoryUsage, networkCounters, networkRates,
-    RING_WIDTH, ringFrame, ringTargets,
+    cpuCounters, cpuUsage, formatCpu, formatRate, memoryUsage, networkCounters, networkRates,
+    packageWatts, RING_WIDTH, ringFrame, ringTargets,
 } from './stats.js';
 
 Gio._promisify(Gio.File.prototype, 'load_contents_async');
+Gio._promisify(Gio.File.prototype, 'enumerate_children_async');
 
 const INTERVAL_MS = 500;
 const PANEL_INTERVAL_MS = 1000;
@@ -29,6 +30,42 @@ const DOWN = '#28d5ec';
 async function read(path, cancellable) {
     const [bytes] = await Gio.File.new_for_path(path).load_contents_async(cancellable);
     return new TextDecoder().decode(bytes);
+}
+
+async function findSensor(root, pattern, names, cancellable) {
+    const entries = await Gio.File.new_for_path(root).enumerate_children_async('standard::name',
+        Gio.FileQueryInfoFlags.NOFOLLOW_SYMLINKS, GLib.PRIORITY_DEFAULT, cancellable);
+    for await (const entry of entries) {
+        const id = entry.get_name();
+        if (!pattern.test(id))
+            continue;
+        const name = await read(`${root}/${id}/name`, cancellable).catch(() => '');
+        if (names.includes(name.trim()))
+            return `${root}/${id}`;
+    }
+    return null;
+}
+
+async function readNumber(path, cancellable) {
+    if (!path)
+        return null;
+    const text = await read(path, cancellable).catch(() => '');
+    const value = Number(text);
+    return text.trim() && Number.isFinite(value) ? value : null;
+}
+
+async function cpuSensors(cancellable) {
+    const [hwmon, rapl] = await Promise.all([
+        findSensor('/sys/class/hwmon', /^hwmon\d+$/, ['coretemp', 'k10temp', 'zenpower'], cancellable)
+            .catch(() => null),
+        findSensor('/sys/class/powercap', /^intel-rapl:\d+$/, ['package-0'], cancellable)
+            .catch(() => null),
+    ]);
+    return {
+        temperature: hwmon && `${hwmon}/temp1_input`,
+        energy: rapl && `${rapl}/energy_uj`,
+        range: rapl && await readNumber(`${rapl}/max_energy_range_uj`, cancellable),
+    };
 }
 
 async function activeNetwork(dev, cancellable) {
@@ -203,8 +240,8 @@ class Details {
         this.down = label(speeds, '');
     }
 
-    update({cpu, memory, network, rates}) {
-        this.busy.text = cpu ? `${cpu.busy}%` : '–%';
+    update({cpu, memory, network, rates}, temperature, watts) {
+        this.busy.text = formatCpu(cpu?.busy, temperature, watts);
         this.user.text = `用户  ${cpu?.user ?? '–'}%`;
         this.system.text = `系统  ${cpu?.system ?? '–'}%`;
         this.percent = memory?.percent ?? 0;
@@ -231,8 +268,13 @@ export default class PanelStats extends Extension {
         this._history = [];
         this._details = new Details(button.menu, this._history);
         button.menu.connect('open-state-changed', (_menu, open) => {
-            if (open && this._sample)
-                this._details.update(this._sample);
+            // 每次展开重新取能耗基线，避免把菜单收起期间的负载算进去。
+            this._sensors = open ? {} : null;
+            if (open) {
+                if (this._sample)
+                    this._details.update(this._sample);
+                this._refreshDetails(this._sensors);
+            }
         });
         Main.panel.addToStatusArea(this.uuid, button, 1, 'left');
 
@@ -281,6 +323,31 @@ export default class PanelStats extends Extension {
         });
     }
 
+    async _refreshDetails(sensors) {
+        if (sensors.reading)
+            return;
+        sensors.reading = true;
+        const cancellable = this._cancellable;
+        this._sensorPaths ??= cpuSensors(cancellable);
+        const paths = await this._sensorPaths;
+        if (sensors !== this._sensors)
+            return;
+
+        const [temperature, current] = await Promise.all([
+            readNumber(paths.temperature, cancellable),
+            readNumber(paths.energy, cancellable).then(energy =>
+                energy === null ? null : {energy, time: GLib.get_monotonic_time()}),
+        ]);
+        if (sensors !== this._sensors)
+            return;
+
+        const watts = packageWatts(sensors.previous, current, paths.range);
+        sensors.previous = current;
+        sensors.reading = false;
+        if (this._sample)
+            this._details.update(this._sample, temperature, watts);
+    }
+
     async _refresh(cancellable) {
         if (this._reading)
             return;
@@ -311,8 +378,8 @@ export default class PanelStats extends Extension {
                 this._panelTicks = 0;
                 this._updateRings(cpu?.busy, memory?.percent);
             }
-            if (this._button.menu.isOpen)
-                this._details.update(this._sample);
+            if (this._sensors)
+                this._refreshDetails(this._sensors);
         } catch (error) {
             if (!cancellable.is_cancelled())
                 console.error(error);
@@ -326,6 +393,7 @@ export default class PanelStats extends Extension {
         GLib.Source.remove(this._timer);
         this._stopAnimation();
         this._cancellable.cancel();
+        this._sensors = this._sensorPaths = null;
         this._reading = false;
         this._button.destroy();
         this._button = this._rings = this._details = this._frame = null;

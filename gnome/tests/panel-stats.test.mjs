@@ -5,8 +5,10 @@ import {fileURLToPath, pathToFileURL} from 'node:url';
 
 const directory = process.env.EXTENSION_DIR ??
     fileURLToPath(new URL('../panel-stats@lu5je0/', import.meta.url));
-const {cpuCounters, cpuUsage, formatRate, memoryUsage, networkCounters, networkRates, ringColor, ringFrame, ringTargets} =
-    await import(pathToFileURL(path.join(directory, 'stats.js')));
+const {
+    cpuCounters, cpuUsage, formatCpu, formatRate, memoryUsage, networkCounters, networkRates,
+    packageWatts, ringColor, ringFrame, ringTargets,
+} = await import(pathToFileURL(path.join(directory, 'stats.js')));
 
 test('CPU 使用累计值的差，包含 nice 和中断，避免重复计算 guest', () => {
     const start = cpuCounters('cpu  200 0 300 1000 0 0 0 0 0 0\ncpu0 1 2 3\n');
@@ -21,6 +23,32 @@ test('CPU 分项取整后之和与总使用率一致', () => {
     const usage = cpuUsage({user: 0, system: 0, idle: 0}, {user: 1, system: 1, idle: 1});
     assert.equal(usage.busy, 67);
     assert.equal(usage.user + usage.system, usage.busy);
+});
+
+test('CPU 封装功率使用实测间隔，能耗计数器回绕后仍能计算', () => {
+    const start = {energy: 980_000_000, time: 1_000_000};
+    const end = {energy: 4_000_000, time: 1_750_000};
+    assert.equal(packageWatts(start, end, 1_000_000_000), 32);
+    assert.equal(packageWatts(end, {energy: 25_250_000, time: 2_250_000}), 42.5);
+    assert.equal(packageWatts(end, {energy: end.energy, time: 2_250_000}), 0);
+});
+
+test('首次采样、读取失败、时间过短或计数器重置时不显示功率', () => {
+    const start = {energy: 12_000_000, time: 1_000_000};
+    const end = {energy: 1_000_000, time: 1_500_000};
+    assert.equal(packageWatts(null, start), null);
+    assert.equal(packageWatts(start, null), null);
+    assert.equal(packageWatts(start, {...end, time: 1_002_000}, 15_000_000), null);
+    assert.equal(packageWatts(end, start), null);
+    assert.equal(packageWatts(start, end), null);
+    assert.equal(packageWatts(start, end, 1_000_000_000), null);
+});
+
+test('CPU 标题按摄氏度、瓦、使用率排列，独立省略缺失的传感器', () => {
+    assert.equal(formatCpu(18, 41600, 32.48), '42 °C  ·  32.5 W  ·  18%');
+    assert.equal(formatCpu(0, 39000, null), '39 °C  ·  0%');
+    assert.equal(formatCpu(100, null, 0), '0.0 W  ·  100%');
+    assert.equal(formatCpu(undefined, NaN, Infinity), '–%');
 });
 
 test('双环保留各自的基础色，并在 60%、75%、90% 切换颜色', () => {
