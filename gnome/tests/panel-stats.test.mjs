@@ -6,8 +6,9 @@ import {fileURLToPath, pathToFileURL} from 'node:url';
 const directory = process.env.EXTENSION_DIR ??
     fileURLToPath(new URL('../panel-stats@lu5je0/', import.meta.url));
 const {
-    cpuCounters, cpuUsage, formatCpu, formatRate, memoryUsage, networkCounters, networkRates,
-    packageWatts, ringColor, ringFrame, ringTargets,
+    cpuCounters, cpuUsage, formatBytes, formatCpu, formatGpu, formatRate, memoryUsage,
+    networkCounters, networkRates, packageWatts, preferences, ringColor, ringFrame, ringTargets,
+    samplingPlan, topProcesses, WORKER_SECTIONS,
 } = await import(pathToFileURL(path.join(directory, 'stats.js')));
 
 test('CPU 使用累计值的差，包含 nice 和中断，避免重复计算 guest', () => {
@@ -44,11 +45,12 @@ test('首次采样、读取失败、时间过短或计数器重置时不显示�
     assert.equal(packageWatts(start, end, 1_000_000_000), null);
 });
 
-test('CPU 标题按摄氏度、瓦、使用率排列，独立省略缺失的传感器', () => {
-    assert.equal(formatCpu(18, 41600, 32.48), '42 °C  ·  32.5 W  ·  18%');
-    assert.equal(formatCpu(0, 39000, null), '39 °C  ·  0%');
-    assert.equal(formatCpu(100, null, 0), '0.0 W  ·  100%');
-    assert.equal(formatCpu(undefined, NaN, Infinity), '–%');
+test('展开时保留温度、功率和占用率三列，第二次采样只填充功率', () => {
+    assert.deepEqual(formatCpu(), ['– °C', '– W', '–%']);
+    assert.deepEqual(formatCpu(18, 41600, null), ['42 °C', '– W', '18%']);
+    assert.deepEqual(formatCpu(18, 41600, 32.48), ['42 °C', '32.5 W', '18%']);
+    assert.deepEqual(formatCpu(100, null, 0), ['– °C', '0.0 W', '100%']);
+    assert.deepEqual(formatCpu(0, NaN, Infinity), ['– °C', '– W', '0%']);
 });
 
 test('双环保留各自的基础色，并在 60%、75%、90% 切换颜色', () => {
@@ -130,4 +132,51 @@ test('上传下载按字节每秒显示', () => {
     assert.equal(formatRate(0), '0 B/s');
     assert.equal(formatRate(320000), '320 KB/s');
     assert.equal(formatRate(8400000), '8.4 MB/s');
+});
+
+test('GPU 卡片固定显存、温度和功率的位置，保留零读数', () => {
+    assert.deepEqual(formatGpu({busy: 0, vram: 2.5 * 1024 ** 3, temperature: 49500, watts: 51.4}),
+        ['0%', '2.5 GiB', '50 °C', '51 W']);
+    assert.deepEqual(formatGpu({watts: 0}), ['–%', '– GiB', '– °C', '0 W']);
+    assert.deepEqual(formatGpu({}), ['–%', '– GiB', '– °C', '– W']);
+    assert.equal(formatBytes(250 * 1024 ** 2), '250 MiB');
+});
+
+test('进程按 CPU 或 RSS 降序，先搜索全部进程再取前几项', () => {
+    const rows = [
+        {name: 'gnome-shell', title: 'GNOME Shell', pid: 258, cpu: 5.5, rss: 4096},
+        {name: 'chrome', title: 'Google Chrome', pid: 466, cpu: 101.2, rss: 2048},
+        {name: 'kitty', pid: 790, cpu: null, rss: 8192},
+    ];
+    const ids = (query, sort, n = 2) => topProcesses(rows, query, sort, n).map(row => row.pid);
+    assert.deepEqual(ids('', 'cpu'), [466, 258]);
+    assert.deepEqual(ids('', 'rss'), [790, 258]);
+    assert.deepEqual(ids('79', 'cpu', 1), [790]);
+    assert.deepEqual(ids('  GNOme sH ', 'rss'), [258]);
+    assert.deepEqual(ids('Gnome-sh', 'rss'), [258]);
+    assert.deepEqual(ids('missing', 'cpu'), []);
+    assert.equal(rows[0].pid, 258);
+});
+
+test('设置省略的项目默认开启，显式关闭和采样间隔可保存', () => {
+    const defaults = preferences();
+    assert.equal(defaults.interval, 1);
+    assert.ok(Object.values(defaults.visible).every(Boolean));
+    const saved = preferences({visible: {fan: false, processes: false}, interval: 5});
+    assert.deepEqual(WORKER_SECTIONS.filter(key => saved.visible[key]), ['disk', 'gpu']);
+    assert.deepEqual(preferences(JSON.parse(JSON.stringify(saved))), saved);
+    assert.equal(preferences({interval: 0}).interval, 1);
+});
+
+test('全部关闭后只在顶栏刷新时读 CPU 和内存，不读传感器或网卡', () => {
+    const {visible} = preferences();
+    assert.equal(samplingPlan(visible, false, true).sensors, true);
+    assert.equal(samplingPlan(visible, false, false).sensors, false);
+    for (const key of Object.keys(visible))
+        visible[key] = false;
+    assert.deepEqual(samplingPlan(visible, false, true),
+        {cpu: false, memory: false, sensors: false, network: false});
+    assert.deepEqual(samplingPlan(visible, true, true),
+        {cpu: true, memory: true, sensors: false, network: false});
+    assert.deepEqual(WORKER_SECTIONS.filter(key => visible[key]), []);
 });

@@ -12,17 +12,29 @@
 - 同步测试：`python3 -m unittest discover -s nix/tests -p test_profile_applications.py`；MIME 集成测试需要
   `update-desktop-database` 和 `gio` 在 PATH 中，或用 `UPDATE_DESKTOP_DATABASE` 指定前者路径；启动集成测试还需要 `gjs`。
 
+## 扩展热更新
+
+GNOME 51 下临时试用已启用扩展的 JavaScript 改动，参见仓库的 `gnome-extension-reload` 技能。
+该方法只替换本次会话中的扩展实例。样式、元数据、GSettings 和持久安装仍按各扩展的部署方式处理。
+
 ## Panel Stats
 
 `panel-stats@lu5je0/` 由 `nix/nixos/pkgs/panel-stats/` 打包，GNOME 模块安装并默认启用。
 顶栏用 16px 双环显示使用率，外圈 CPU（蓝）、内圈内存（绿），每秒刷新一次。
 两圈独立变色，使用率达到 60%、75%、90% 时依次变为黄、橙、红。
 读数变化时，弧长和颜色同步缓出过渡 250 ms；读数不变、顶栏隐藏或系统启用减少动态效果时不启动动画。
-每 500 ms 读取一次 Linux 计数器，保留最近 60 秒的样本。展开菜单时绘制 CPU 分层图、内存条和上行、下行分别缩放的网络图。
-仅在展开时读取 CPU 温度和 RAPL 封装能耗，按相邻读数的能耗差与时间差计算平均功率。传感器不可用时省略对应读数。
+弹窗可独立切换 CPU、内存、网络、磁盘、GPU、风扇和进程列表。显示设置和采样间隔保存在
+`$XDG_CONFIG_HOME/panel-stats.json`。关闭卡片停止额外采样，顶栏仍每秒读取 CPU 和内存占用。
+固定后可拖动顶部横条或监控卡片移动面板。取消固定或关闭后再打开，面板回到顶栏图标下方。
+开启 CPU 和网络卡片时，每 500 ms 记录对应历史，最多保留 60 秒。网络上行和下行分别缩放。
+仅在展开时读取 CPU 温度和 RAPL 封装能耗，按相邻读数的能耗差与时间差计算平均功率。
+温度、功率和占用率分别预留位置，等待采样或读数不可用时保留单位并显示短横线。
+仅展开时按需启动 `monitor.py`，负责选中的磁盘、AMDGPU、主板风扇和进程。关闭这四项或收起面板会停止辅助进程。
+磁盘速率汇总物理整盘，可用空间取根文件系统。进程 CPU 以单核为 100%，内存取 RSS。
+结束进程须确认，按启动时间、属主和 pidfd 核对目标，只发送 SIGTERM。底部入口打开 Mission Center。
 内存按 `MemTotal - MemAvailable` 计算，流量汇总已连接的物理网卡，避免重复计算隧道流量。
 
-- 测试：`node gnome/tests/panel-stats.test.mjs`；构建：`nix build .#panel-stats --no-link`。
+- 测试用 `node gnome/tests/panel-stats.test.mjs` 和 `python3 -B gnome/tests/test_panel_monitor.py`，构建用 `nix build .#panel-stats --no-link`。
 - 切换系统并重新登录后，若自定义过启用列表，可用 `gnome-extensions enable panel-stats@lu5je0` 启用。
 
 ## Show Desktop Corner
@@ -58,7 +70,7 @@ GNOME Shell 下的窗口管理扩展，是 `kwin/tilewindow` 的移植，逻辑�
 
 修改 `extension.js` 后：
 
-- Wayland 下必须**注销重登**（GNOME Wayland 不支持热重载 shell）
+- Wayland 下正常部署后注销重登。仅调试 JavaScript 时可用上面的扩展热更新流程。
 - 改了 `schemas/*.gschema.xml` 需先 `glib-compile-schemas tilewindow@lu5je0/schemas/`
 - 启用：`gnome-extensions enable tilewindow@lu5je0`
 - 看日志：`journalctl -f -o cat /usr/bin/gnome-shell`

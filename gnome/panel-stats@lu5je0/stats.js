@@ -37,13 +37,11 @@ export function packageWatts(before, after, range) {
 }
 
 export function formatCpu(busy, temperature, watts) {
-    const parts = [];
-    if (Number.isFinite(temperature))
-        parts.push(`${Math.round(temperature / 1000)} °C`);
-    if (Number.isFinite(watts))
-        parts.push(`${watts.toFixed(1)} W`);
-    parts.push(`${busy ?? '–'}%`);
-    return parts.join('  ·  ');
+    return [
+        `${Number.isFinite(temperature) ? Math.round(temperature / 1000) : '–'} °C`,
+        `${Number.isFinite(watts) ? watts.toFixed(1) : '–'} W`,
+        `${busy ?? '–'}%`,
+    ];
 }
 
 export function memoryUsage(meminfo) {
@@ -135,4 +133,53 @@ export function formatRate(bytes) {
         unit++;
     }
     return `${bytes.toFixed(unit && bytes < 100 ? 1 : 0)} ${units[unit]}`;
+}
+
+export function formatBytes(bytes) {
+    if (!Number.isFinite(bytes))
+        return '–';
+    if (bytes >= 1024 ** 3)
+        return `${(bytes / 1024 ** 3).toFixed(1)} GiB`;
+    if (bytes >= 1024 ** 2)
+        return `${Math.round(bytes / 1024 ** 2)} MiB`;
+    return `${Math.round(bytes / 1024)} KiB`;
+}
+
+export function formatGpu(gpu) {
+    const {busy, vram, temperature, watts} = gpu;
+    return [
+        `${busy ?? '–'}%`,
+        Number.isFinite(vram) ? formatBytes(vram) : '– GiB',
+        `${Number.isFinite(temperature) ? Math.round(temperature / 1000) : '–'} °C`,
+        `${Number.isFinite(watts) ? Math.round(watts) : '–'} W`,
+    ];
+}
+
+export function topProcesses(rows, query, sort, count) {
+    const term = query.trim().toLowerCase();
+    return rows.filter(row => !term || String(row.pid).includes(term) ||
+        row.name.toLowerCase().includes(term) || row.title?.toLowerCase().includes(term))
+        .sort((a, b) => (b[sort] ?? -1) - (a[sort] ?? -1) || b.rss - a.rss || a.pid - b.pid)
+        .slice(0, count);
+}
+
+export const SECTIONS = {
+    cpu: 'CPU', memory: '内存', network: '网络', disk: '磁盘', gpu: 'GPU', fan: '风扇', processes: '进程',
+};
+export const WORKER_SECTIONS = ['disk', 'gpu', 'fan', 'processes'];
+
+export function preferences(saved) {
+    return {
+        interval: [1, 2, 5].includes(saved?.interval) ? saved.interval : 1,
+        visible: Object.fromEntries(Object.keys(SECTIONS).map(key => [key, saved?.visible?.[key] !== false])),
+    };
+}
+
+export function samplingPlan(visible, panelDue, open) {
+    return {
+        cpu: panelDue || visible.cpu,
+        memory: panelDue || (open && visible.memory),
+        network: visible.network,
+        sensors: open && visible.cpu,
+    };
 }

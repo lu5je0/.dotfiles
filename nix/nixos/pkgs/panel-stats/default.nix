@@ -2,6 +2,7 @@
   lib,
   stdenvNoCC,
   nodejs,
+  python3,
 }:
 
 let
@@ -14,16 +15,22 @@ stdenvNoCC.mkDerivation {
   dontBuild = true;
 
   doCheck = true;
-  nativeCheckInputs = [ nodejs ];
+  nativeCheckInputs = [
+    nodejs
+    python3
+  ];
   checkPhase = ''
     runHook preCheck
-    node --check extension.js
+    for file in *.js; do node --check "$file"; done
     EXTENSION_DIR="$PWD" node --test ${../../../../gnome/tests/panel-stats.test.mjs}
+    EXTENSION_DIR="$PWD" python3 -B ${../../../../gnome/tests/test_panel_monitor.py}
     runHook postCheck
   '';
 
   installPhase = ''
     runHook preInstall
+    substituteInPlace monitor.js \
+      --replace-fail /run/current-system/sw/bin/python3 ${python3}/bin/python3
     mkdir -p "$out/share/gnome-shell/extensions"
     cp -r -T . "$out/share/gnome-shell/extensions/${uuid}"
     runHook postInstall
