@@ -34,7 +34,10 @@
   ];
 
   users.users.lu5je0.packages = with pkgs; [
-    google-chrome
+    (google-chrome.override {
+      # 分数缩放时按物理像素对齐，避免书签栏图标右侧被裁掉一列。
+      commandLineArgs = "--enable-features=enable-pixel-canvas-recording";
+    })
     telegram-desktop
     mpv
     wineWow64Packages.stable
