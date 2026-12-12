@@ -28,6 +28,6 @@ in
   tilewindow = pkgs.callPackage ./tilewindow { };
   trzsz-go = pkgs.callPackage (commonPkgs + "/trzsz-go") { };
   wechat = pkgs.callPackage ./wechat { };
-  wps = pkgs.wpsoffice-cn;
+  wps = pkgs.callPackage ./wps { };
   yahei = pkgs.vista-fonts-chs;
 }
