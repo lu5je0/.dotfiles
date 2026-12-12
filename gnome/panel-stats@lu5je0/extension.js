@@ -9,12 +9,17 @@ import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 import * as PanelMenu from 'resource:///org/gnome/shell/ui/panelMenu.js';
 import * as PopupMenu from 'resource:///org/gnome/shell/ui/popupMenu.js';
 
-import {cpuCounters, cpuUsage, formatRate, memoryUsage, networkCounters, networkRates, ringColor} from './stats.js';
+import {
+    cpuCounters, cpuUsage, formatRate, memoryUsage, networkCounters, networkRates,
+    RING_WIDTH, ringFrame, ringTargets,
+} from './stats.js';
 
 Gio._promisify(Gio.File.prototype, 'load_contents_async');
 
 const INTERVAL_MS = 500;
 const PANEL_INTERVAL_MS = 1000;
+const TRANSITION_MS = 250;
+const FRAME_MS = 32;
 const HISTORY = 60000 / INTERVAL_MS;
 const USER = '#36bcfc';
 const SYSTEM = '#b59afa';
@@ -79,31 +84,26 @@ function setColor(cr, color) {
     cr.setSourceRGB((rgb >> 16) / 255, ((rgb >> 8) & 255) / 255, (rgb & 255) / 255);
 }
 
-function drawRings(cr, width, height, cpu, memory) {
+function drawRings(cr, width, height, rings) {
     const scale = Math.min(width, height) / 16;
     cr.translate(width / 2, height / 2);
     cr.scale(scale, scale);
-    const thickness = 2.2;
-    cr.setLineWidth(thickness);
+    cr.setLineWidth(RING_WIDTH);
     cr.setLineCap(Cairo.LineCap.ROUND);
 
-    function ring(radius, percent, baseColor) {
+    for (const {radius, sweep, color: [r, g, b]} of rings) {
         setColor(cr, '#4d555e');
         cr.arc(0, 0, radius, 0, 2 * Math.PI);
         cr.stroke();
-        if (!(percent > 0))
-            return;
+        if (sweep <= 0)
+            continue;
 
-        // 扣除圆头占用的弧长，给接近满载的圆环保留缺口。
         const start = -Math.PI / 2;
-        const sweep = percent === 100 ? 2 * Math.PI : (2 * Math.PI - thickness / radius) * percent / 100;
-        setColor(cr, ringColor(percent, baseColor));
+        // 弧长趋近 0 时淡出圆头，避免最后一帧突然消失。
+        cr.setSourceRGBA(r / 255, g / 255, b / 255, Math.min(1, sweep / 0.05));
         cr.arc(0, 0, radius, start, start + sweep);
         cr.stroke();
     }
-
-    ring(6.85, cpu, '#63caff');
-    ring(3.55, memory, '#65edbb');
 }
 
 function chart(cr, width, height, history, network) {
@@ -224,8 +224,9 @@ export default class PanelStats extends Extension {
         const button = new PanelMenu.Button(0.16, '系统监控');
         this._button = button;
         button.add_style_class_name('panel-stats');
+        this._frame = ringTargets(0, 0);
         this._rings = drawing(button, 'width: 16px; height: 16px;', (cr, w, h) =>
-            drawRings(cr, w, h, this._panelCpu, this._panelMemory));
+            drawRings(cr, w, h, this._frame));
         this._panelTicks = 0;
         this._history = [];
         this._details = new Details(button.menu, this._history);
@@ -240,6 +241,43 @@ export default class PanelStats extends Extension {
         this._timer = GLib.timeout_add(GLib.PRIORITY_DEFAULT, INTERVAL_MS, () => {
             this._refresh(this._cancellable);
             return GLib.SOURCE_CONTINUE;
+        });
+    }
+
+    _stopAnimation() {
+        if (this._animationId) {
+            GLib.Source.remove(this._animationId);
+            this._animationId = 0;
+        }
+    }
+
+    _updateRings(cpu, memory) {
+        if (cpu === this._panelCpu && memory === this._panelMemory)
+            return;
+
+        this._panelCpu = cpu;
+        this._panelMemory = memory;
+        this._button.accessible_name = `CPU ${cpu ?? '–'}%，内存 ${memory ?? '–'}%`;
+
+        this._stopAnimation();
+        const from = this._frame;
+        const to = ringTargets(cpu, memory);
+        if (!this._rings.mapped || St.Settings.get().reducedMotion === St.ReducedMotion.REDUCE) {
+            this._frame = to;
+            this._rings.queue_repaint();
+            return;
+        }
+
+        const start = GLib.get_monotonic_time();
+        this._animationId = GLib.timeout_add(GLib.PRIORITY_DEFAULT, FRAME_MS, () => {
+            const elapsed = (GLib.get_monotonic_time() - start) / 1000;
+            this._frame = ringFrame(from, to, elapsed / TRANSITION_MS);
+            this._rings.queue_repaint();
+            if (elapsed < TRANSITION_MS)
+                return GLib.SOURCE_CONTINUE;
+
+            this._animationId = 0;
+            return GLib.SOURCE_REMOVE;
         });
     }
 
@@ -271,10 +309,7 @@ export default class PanelStats extends Extension {
 
             if (previous && ++this._panelTicks * INTERVAL_MS >= PANEL_INTERVAL_MS) {
                 this._panelTicks = 0;
-                this._panelCpu = cpu?.busy;
-                this._panelMemory = memory?.percent;
-                this._button.accessible_name = `CPU ${this._panelCpu ?? '–'}%，内存 ${this._panelMemory ?? '–'}%`;
-                this._rings.queue_repaint();
+                this._updateRings(cpu?.busy, memory?.percent);
             }
             if (this._button.menu.isOpen)
                 this._details.update(this._sample);
@@ -289,10 +324,11 @@ export default class PanelStats extends Extension {
 
     disable() {
         GLib.Source.remove(this._timer);
+        this._stopAnimation();
         this._cancellable.cancel();
         this._reading = false;
         this._button.destroy();
-        this._button = this._rings = this._details = null;
+        this._button = this._rings = this._details = this._frame = null;
         this._panelCpu = this._panelMemory = null;
         this._sample = this._history = this._cancellable = null;
     }

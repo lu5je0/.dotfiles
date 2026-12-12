@@ -40,6 +40,33 @@ export function ringColor(percent, baseColor) {
     return baseColor;
 }
 
+export const RING_WIDTH = 2.2;
+
+export function ringTargets(cpu, memory) {
+    function target(radius, percent, baseColor) {
+        // 先算出端点再做插值，满载时也能平滑闭合圆头之间的缺口。
+        const turn = 2 * Math.PI;
+        const sweep = percent === 100 ? turn : (turn - RING_WIDTH / radius) * percent / 100;
+        const rgb = Number.parseInt(ringColor(percent, baseColor).slice(1), 16);
+        return {radius, sweep, color: [rgb >> 16, (rgb >> 8) & 255, rgb & 255]};
+    }
+
+    return [target(6.85, cpu ?? 0, '#63caff'), target(3.55, memory ?? 0, '#65edbb')];
+}
+
+export function ringFrame(from, to, progress) {
+    if (progress >= 1)
+        return to;
+
+    const eased = 1 - (1 - progress) ** 2;
+    const mix = (a, b) => a + (b - a) * eased;
+    return to.map(({radius, sweep, color}, i) => ({
+        radius,
+        sweep: mix(from[i].sweep, sweep),
+        color: color.map((channel, j) => mix(from[i].color[j], channel)),
+    }));
+}
+
 export function networkCounters(dev, include) {
     const counters = new Map();
     for (const line of dev.split('\n')) {

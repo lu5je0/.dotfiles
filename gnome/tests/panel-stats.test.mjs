@@ -5,7 +5,7 @@ import {fileURLToPath, pathToFileURL} from 'node:url';
 
 const directory = process.env.EXTENSION_DIR ??
     fileURLToPath(new URL('../panel-stats@lu5je0/', import.meta.url));
-const {cpuCounters, cpuUsage, formatRate, memoryUsage, networkCounters, networkRates, ringColor} =
+const {cpuCounters, cpuUsage, formatRate, memoryUsage, networkCounters, networkRates, ringColor, ringFrame, ringTargets} =
     await import(pathToFileURL(path.join(directory, 'stats.js')));
 
 test('CPU 使用累计值的差，包含 nice 和中断，避免重复计算 guest', () => {
@@ -29,6 +29,44 @@ test('双环保留各自的基础色，并在 60%、75%、90% 切换颜色', () 
         assert.deepEqual(percent.map(value => ringColor(value, base)), [
             base, base, '#ffda55', '#ffda55', '#ff983d', '#ff983d', '#ff534e', '#ff534e',
         ]);
+    }
+});
+
+test('外环升高、内环降低时弧长与颜色都按相同进度缓出', () => {
+    const start = ringTargets(15, 95);
+    const end = ringTargets(85, 35);
+    assert.deepEqual(ringFrame(start, end, 0), start);
+    const halfway = ringFrame(start, end, 0.5);
+    for (const [i, ring] of halfway.entries()) {
+        const expected = start[i].sweep * 0.25 + end[i].sweep * 0.75;
+        assert.ok(Math.abs(ring.sweep - expected) < 1e-10);
+    }
+    assert.deepEqual(halfway[0].color, [216, 164.5, 109.5]);
+    assert.deepEqual(halfway[1].color, [139.5, 198.5, 159.75]);
+    assert.deepEqual(ringFrame(start, end, 1), end);
+    assert.deepEqual(ringFrame(start, end, 1.2), end);
+});
+
+test('单环跨阈值过渡不影响另一环，中途反向从已显示的帧开始', () => {
+    const start = ringTargets(59, 42);
+    const end = ringTargets(60, 42);
+    const mid = ringFrame(start, end, 0.25);
+    assert.notDeepEqual(mid[0].color, start[0].color);
+    assert.notDeepEqual(mid[0].color, end[0].color);
+    assert.deepEqual(mid[1], start[1]);
+    assert.deepEqual(ringFrame(mid, start, 0), mid);
+    assert.deepEqual(ringFrame(mid, start, 1), start);
+});
+
+test('空载和满载之间连续变化，延迟帧也不会越界', () => {
+    const empty = ringTargets(undefined, 0);
+    const full = ringTargets(100, 100);
+    const mid = ringFrame(empty, full, 0.5);
+    for (const i of [0, 1]) {
+        assert.equal(empty[i].sweep, 0);
+        assert.equal(mid[i].sweep, Math.PI * 1.5);
+        assert.equal(full[i].sweep, Math.PI * 2);
+        assert.equal(ringFrame(full, empty, 1.05)[i].sweep, 0);
     }
 });
 
