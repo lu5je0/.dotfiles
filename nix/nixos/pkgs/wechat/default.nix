@@ -2,6 +2,7 @@
   lib,
   symlinkJoin,
   writeShellApplication,
+  glib,
   systemd,
   jq,
   wechat,
@@ -11,6 +12,7 @@ let
   launcher = writeShellApplication {
     name = "wechat";
     runtimeInputs = [
+      glib.bin
       systemd
       jq
     ];

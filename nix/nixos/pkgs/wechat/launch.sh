@@ -29,3 +29,10 @@ if [[ $# -eq 0 ]] && tray_items="$(busctl --user --timeout=2 --auto-start=no --j
         fi
     done < <(jq -r '.data[]' <<< "$tray_items")
 fi
+
+# GNOME 设为 25 时，微信把 Adwaita 的 48px 光标按 1 倍显示；指定 24 才会按 2 倍缩放。
+if [[ -n ${WAYLAND_DISPLAY:-} && ${QT_QPA_PLATFORM:-wayland} == wayland* &&
+      ${XDG_CURRENT_DESKTOP:-} == *GNOME* && -z ${XCURSOR_SIZE:-} ]] &&
+    [[ "$(gsettings get org.gnome.desktop.interface cursor-size 2>/dev/null)" == 25 ]]; then
+    export XCURSOR_SIZE=24
+fi
