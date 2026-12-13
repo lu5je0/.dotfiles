@@ -15,5 +15,6 @@ vim/nvim.log
 /vim/tests/.results/
 .qoder/
 git/ignore
+/kitty/local.conf
 gnome/*/schemas/gschemas.compiled
 .pi/
