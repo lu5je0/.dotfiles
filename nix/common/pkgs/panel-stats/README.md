@@ -5,18 +5,27 @@ GNOME 顶栏与 macOS 菜单栏使用同一套双环和图表。外环为 CPU，
 在「通用」的「状态栏主题」中选择「深底」（默认）或「浅底」，调整双环底色和低负载配色。高负载警示色和弹窗外观保持不变。
 两端使用 `$XDG_CONFIG_HOME/panel-stats.json`，默认路径为 `~/.config/panel-stats.json`。
 
-- `shared/` 包含 SVG、图表、采样计算、进程排序和显示设置。
-- `linux/` 包含 GNOME 扩展 `panel-stats@lu5je0`、系统传感器和进程管理。
-- `darwin/` 包含 AppKit 应用，通过 JavaScriptCore 运行共用逻辑。无传感器读数时显示短横线。
+- `shared/` 包含 SVG 和两端共用的 TypeScript 逻辑，负责采样计算、图表过渡、进程排序和显示设置。
+- `linux/` 包含 GNOME 扩展 `panel-stats@lu5je0`、系统传感器和进程管理。CPU 频率取 `/proc/cpuinfo` 中各逻辑核心报告的 MHz 均值。
+- `darwin/` 包含 AppKit 应用，通过 JavaScriptCore 运行共用逻辑。弹窗展开时在应用进程内读取
+  AppleSMC 温度和风扇转速，以及 IOReport 的 CPU、GPU 能量计数。温度取各组有效读数的平均值，
+  风扇显示最高转速。CPU 频率按各核心在每个频率档位的活跃时间加权，从第二次采样开始与功耗一起显示。
+  接口因机型和系统版本而异，缺失时显示短横线。菜单栏双环由 Core Animation 在 250 ms 内平滑过渡到最新弧长和颜色。
   “结束”仅向当前用户的桌面应用请求正常退出，其他进程请在活动监视器中管理。
 
 nix-darwin 将应用安装到 `/Applications/Nix Apps/Panel Stats.app`。默认登录时启动，可在设置页关闭。
 通过用户 profile 单独安装时，首次从“应用程序”打开后由应用管理
 `~/Library/LaunchAgents/com.lu5je0.panel-stats.plist`。用 `nix run .#panel-stats` 试用不会为临时 store 路径创建登录项。
 
-在仓库根目录运行 `nix build .#panel-stats --no-link` 构建本机版本。在包目录运行测试。
+在仓库根目录运行 `nix build .#panel-stats --no-link` 构建本机版本。Nix 先用 TypeScript 做严格类型检查，
+再用 esbuild 为 GNOME Shell 的 GJS 生成 ES 模块，为 JavaScriptCore 生成独立脚本。两端运行时均不依赖 Node.js。
+
+在包目录单独检查两端类型和运行测试时，使用 Node.js 24 及以上版本。
 
 ```sh
+npm ci --prefix linux --ignore-scripts
+tsc -p linux
+tsc -p darwin
 node --test shared/stats.test.mjs linux/tests/linux.test.mjs darwin/model.test.mjs
 python3 -B linux/tests/test_panel_monitor.py
 ```

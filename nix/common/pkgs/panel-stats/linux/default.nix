@@ -1,5 +1,8 @@
 {
   lib,
+  esbuild,
+  typescript,
+  importNpmLock,
   src,
   stdenvNoCC,
   nodejs,
@@ -8,12 +11,28 @@
 
 let
   uuid = "panel-stats@lu5je0";
+  types = importNpmLock.buildNodeModules {
+    npmRoot = ./.;
+    inherit nodejs;
+  };
 in
 stdenvNoCC.mkDerivation {
   pname = "gnome-shell-extension-panel-stats";
   version = "1";
   inherit src;
-  dontBuild = true;
+  nativeBuildInputs = [
+    typescript
+    esbuild
+  ];
+
+  buildPhase = ''
+    runHook preBuild
+    ln -s ${types}/node_modules linux/node_modules
+    tsc -p linux
+    esbuild linux/${uuid}/extension.ts --bundle --format=esm --packages=external \
+      --platform=neutral --target=es2022 --outfile=extension.js
+    runHook postBuild
+  '';
 
   doCheck = true;
   nativeCheckInputs = [
@@ -22,7 +41,7 @@ stdenvNoCC.mkDerivation {
   ];
   checkPhase = ''
     runHook preCheck
-    for file in linux/${uuid}/*.js; do node --check "$file"; done
+    node --check extension.js
     node --test shared/stats.test.mjs linux/tests/linux.test.mjs
     python3 -B linux/tests/test_panel_monitor.py
     runHook postCheck
@@ -30,10 +49,12 @@ stdenvNoCC.mkDerivation {
 
   installPhase = ''
     runHook preInstall
-    substituteInPlace linux/${uuid}/monitor.js \
+    substituteInPlace extension.js \
       --replace-fail /run/current-system/sw/bin/python3 ${python3}/bin/python3
-    mkdir -p "$out/share/gnome-shell/extensions"
-    cp -rLT linux/${uuid} "$out/share/gnome-shell/extensions/${uuid}"
+    dest="$out/share/gnome-shell/extensions/${uuid}"
+    mkdir -p "$dest"
+    cp extension.js linux/${uuid}/{metadata.json,monitor.py,stylesheet.css} "$dest/"
+    cp -r shared/icons "$dest/"
     runHook postInstall
   '';
 

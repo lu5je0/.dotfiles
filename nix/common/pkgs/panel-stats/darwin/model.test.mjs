@@ -1,11 +1,8 @@
 import assert from 'node:assert/strict';
-import {readFileSync} from 'node:fs';
 import {test} from 'node:test';
-import {runInNewContext} from 'node:vm';
-import * as stats from '../shared/stats.js';
+import {createModel} from './model.ts';
+import * as stats from '../shared/stats.ts';
 
-const script = readFileSync(new URL('./model.js', import.meta.url), 'utf8');
-const createModel = runInNewContext(script + '\ncreateModel', {...stats});
 const card = (model, key) => model.cards().find(item => item.key === key);
 
 test('状态栏双环默认深底，保留已选主题并兼容旧配置', () => {
@@ -88,7 +85,7 @@ test('面板按共用顺序排列六张卡片，缺少传感器时保留单位',
     const model = createModel();
     assert.deepEqual(Array.from(model.cards(), c => c.key), ['cpu', 'memory', 'network', 'disk', 'gpu', 'fan']);
     assert.equal(card(model, 'fan').value, '– RPM');
-    assert.equal(card(model, 'cpu').detail, '– °C  ·  – W');
+    assert.equal(card(model, 'cpu').detail, '– °C · – GHz · – W');
     model.usage({network: {en0: {label: 'Wi-Fi', rx: 1, tx: 3}}}, 1, true, true);
     assert.equal(card(model, 'network').value, 'Wi-Fi');
     model.toggle('fan');
@@ -107,4 +104,71 @@ test('进程计数、行数、排序和背景条宽度与 GNOME 一致', () => {
     assert.equal(rows[6].width, 87);
     assert.equal(rows[6].value, '6 KiB');
     assert.equal(model.processes('', 'cpu')[0].width, 0);
+});
+
+test('CPU 和 GPU 各自按能量差和采样时间计算功率，收起后重建基线', () => {
+    const model = createModel();
+    const sensors = {cpuTemperature: 41600, gpuTemperature: 38870, gpu: 0, gpuMemory: 2 ** 30};
+    model.details({...sensors, energyTime: 2, cpuJoules: 10, gpuJoules: 3}, 3);
+    assert.equal(card(model, 'cpu').detail, '42 °C · – GHz · – W');
+    model.details({...sensors, cpuMHz: 1868, energyTime: 4, cpuJoules: 13, gpuJoules: 3.8}, 4);
+    assert.equal(card(model, 'cpu').detail, '42 °C · 1.87 GHz · 1.5 W');
+    assert.equal(card(model, 'gpu').detail, '1.0 GiB  ·  39 °C  ·  0.4 W');
+    model.details({energyTime: 5, cpuJoules: 1}, 5);
+    assert.equal(card(model, 'cpu').detail, '– °C · – GHz · – W');
+    assert.equal(card(model, 'gpu').detail, '– GiB  ·  – °C  ·  – W');
+    model.resetDetails();
+    model.details({energyTime: 10, cpuJoules: 21}, 10);
+    assert.equal(card(model, 'cpu').detail, '– °C · – GHz · – W');
+});
+
+test('风扇区分停转和缺失，多风扇取最高值并绘制历史', () => {
+    const model = createModel();
+    model.details({fans: [0]}, 1);
+    assert.equal(card(model, 'fan').value, '0 RPM');
+    model.details({fans: [1460, 1200]}, 2);
+    assert.equal(card(model, 'fan').value, '1460 RPM');
+    assert.deepEqual(card(model, 'fan').chart.lines[0].points, [[0, 1], [1, 0]]);
+    model.resetDetails();
+    model.details({fans: []}, 3);
+    assert.equal(card(model, 'fan').value, '– RPM');
+    assert.deepEqual(card(model, 'fan').chart.lines, []);
+});
+
+test('启动缺少 CPU 差值时，下一次有效读数能从空环过渡到目标', () => {
+    const model = createModel();
+    const sample = (user, idle) => model.usage({
+        cpu: {user, system: 0, idle}, memory: {used: 67, total: 100},
+    }, user, true, false);
+    const a = sample(1, 1), b = sample(13, 89);
+    assert.equal(a.cpu, undefined);
+    assert.equal(b.cpu, 12);
+    const from = model.targets(a.cpu, a.memory), to = model.targets(b.cpu, b.memory);
+    assert.equal(from[0].sweep, 0);
+    assert.ok(to[0].sweep > 0);
+    assert.deepEqual(from[1], to[1]);
+});
+
+test('每个百分点都对应不同的双环目标弧长，警戒阈值切换颜色', () => {
+    const model = createModel();
+    for (let i = 0; i < 100; i++) {
+        const before = model.targets(i, 100 - i);
+        const after = model.targets(i + 1, 99 - i);
+        assert.ok(after[0].sweep > before[0].sweep);
+        assert.ok(after[1].sweep < before[1].sweep);
+    }
+    for (const threshold of [60, 75, 90]) {
+        const before = model.targets(threshold - 1, threshold - 1);
+        const after = model.targets(threshold, threshold);
+        for (const i of [0, 1])
+            assert.notDeepEqual(before[i].color, after[i].color);
+    }
+});
+
+test('两路采样分别传递有变化的折线，首次构建仍有整套图表', () => {
+    const model = createModel();
+    const keys = update => model.cards(update).filter(c => c.chart).map(c => c.key);
+    assert.deepEqual(keys('usage'), ['cpu', 'network']);
+    assert.deepEqual(keys('details'), ['disk', 'fan']);
+    assert.deepEqual(keys(), ['cpu', 'network', 'disk', 'fan']);
 });

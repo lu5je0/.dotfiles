@@ -6,6 +6,7 @@
 #import <mach/mach.h>
 #import <mach/mach_time.h>
 #import <net/if.h>
+#import <net/if_dl.h>
 #import <net/route.h>
 #import <sys/mount.h>
 #import <sys/sysctl.h>
@@ -69,9 +70,17 @@ static NSDictionary *networkCounters(void) {
     if (getifaddrs(&addresses) != 0)
         return nil;
     NSMutableSet *active = [NSMutableSet set];
+    NSMutableDictionary *names = [NSMutableDictionary dictionary];
     for (struct ifaddrs *a = addresses; a; a = a->ifa_next) {
-        if (a->ifa_addr && (a->ifa_addr->sa_family == AF_INET || a->ifa_addr->sa_family == AF_INET6))
+        if (!a->ifa_addr || strncmp(a->ifa_name, "en", 2))
+            continue;
+        // if_indextoname 会为每个接口重新枚举所有地址。复用这次读取到的链路索引。
+        if (a->ifa_addr->sa_family == AF_LINK) {
+            const struct sockaddr_dl *link = (const struct sockaddr_dl *)a->ifa_addr;
+            names[@(link->sdl_index)] = @(a->ifa_name);
+        } else if (a->ifa_addr->sa_family == AF_INET || a->ifa_addr->sa_family == AF_INET6) {
             [active addObject:@(a->ifa_name)];
+        }
     }
     freeifaddrs(addresses);
     NSMutableDictionary *interfaces = [NSMutableDictionary dictionary];
@@ -86,10 +95,10 @@ static NSDictionary *networkCounters(void) {
         if (msg->ifm_type != RTM_IFINFO2 || msg->ifm_msglen < sizeof(*msg) ||
             (msg->ifm_flags & flags) != flags)
             continue;
-        char name[IF_NAMESIZE];
-        if (if_indextoname(msg->ifm_index, name) && !strncmp(name, "en", 2) && [active containsObject:@(name)])
-            interfaces[@(name)] = @{@"rx": @(msg->ifm_data.ifi_ibytes), @"tx": @(msg->ifm_data.ifi_obytes),
-                                   @"label": networkLabels()[@(name)] ?: @"以太网"};
+        NSString *name = names[@(msg->ifm_index)];
+        if (name && [active containsObject:name])
+            interfaces[name] = @{@"rx": @(msg->ifm_data.ifi_ibytes), @"tx": @(msg->ifm_data.ifi_obytes),
+                                 @"label": networkLabels()[name] ?: @"以太网"};
     }
     return interfaces;
 }
@@ -157,7 +166,7 @@ static NSArray *processCounters(void) {
     return rows;
 }
 
-NSDictionary *ReadDetails(BOOL disk, BOOL gpu, BOOL processes) {
+NSMutableDictionary *ReadDetails(BOOL disk, BOOL gpu, BOOL processes) {
     NSMutableDictionary *result = [NSMutableDictionary dictionary];
     if (disk) {
         struct statfs fs;

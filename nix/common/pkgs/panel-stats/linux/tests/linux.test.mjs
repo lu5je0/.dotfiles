@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
-import {cpuUsage, formatBytes, formatCpu, formatGpu, networkRates} from '../../shared/stats.js';
+import {cpuUsage, formatBytes, formatCpu, formatGpu, networkRates} from '../../shared/stats.ts';
 import {
-    cpuCounters, memoryUsage, networkCounters, packageWatts,
-} from '../panel-stats@lu5je0/linux.js';
+    cpuCounters, cpuMHz, memoryUsage, networkCounters, packageWatts,
+} from '../panel-stats@lu5je0/linux.ts';
 
 test('CPU 使用累计值的差，包含 nice 和中断，避免重复计算 guest', () => {
     const start = cpuCounters('cpu  200 0 300 1000 0 0 0 0 0 0\ncpu0 1 2 3\n');
@@ -33,12 +33,14 @@ test('首次采样、读取失败、时间过短或计数器重置时不显示�
     assert.equal(packageWatts(start, end, 1_000_000_000), null);
 });
 
-test('展开时保留温度、功率和占用率三列，第二次采样只填充功率', () => {
-    assert.deepEqual(formatCpu(), ['– °C', '– W', '–%']);
-    assert.deepEqual(formatCpu(18, 41600, null), ['42 °C', '– W', '18%']);
-    assert.deepEqual(formatCpu(18, 41600, 32.48), ['42 °C', '32.5 W', '18%']);
-    assert.deepEqual(formatCpu(100, null, 0), ['– °C', '0.0 W', '100%']);
-    assert.deepEqual(formatCpu(0, NaN, Infinity), ['– °C', '– W', '0%']);
+test('CPU 频率取有效核心的均值，缺少读数时保留单位', () => {
+    assert.equal(cpuMHz('cpu MHz\t: 1500.00\ncpu MHz : 2500.5\ncpu MHz : 0\n'), 2000.25);
+    assert.equal(cpuMHz('processor : 0\n'), null);
+    assert.deepEqual(formatCpu(), ['–%', '– °C · – GHz · – W']);
+    assert.deepEqual(formatCpu(18, 41600, null), ['18%', '42 °C · – GHz · – W']);
+    assert.deepEqual(formatCpu(18, 41600, 32.48, 1852), ['18%', '42 °C · 1.85 GHz · 32.5 W']);
+    assert.deepEqual(formatCpu(100, null, 0), ['100%', '– °C · – GHz · 0.0 W']);
+    assert.deepEqual(formatCpu(0, NaN, Infinity, NaN), ['0%', '– °C · – GHz · – W']);
 });
 
 test('内存按 MemAvailable 计算，缺失读数不显示虚假的满载', () => {

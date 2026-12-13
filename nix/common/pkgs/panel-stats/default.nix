@@ -11,8 +11,9 @@ callPackage platform {
   src = lib.fileset.toSource {
     root = ./.;
     fileset = lib.fileset.unions [
+      ./tsconfig.json
       ./shared
-      platform
+      (lib.fileset.difference platform (lib.fileset.maybeMissing (platform + "/node_modules")))
     ];
   };
 }

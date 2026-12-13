@@ -1,6 +1,7 @@
 #import "Dashboard.h"
 #import "Login.h"
 #import "Sampler.h"
+#import "Sensors.h"
 
 static NSURL *preferencesURL(void) {
     NSString *dir = NSProcessInfo.processInfo.environment[@"XDG_CONFIG_HOME"];
@@ -25,9 +26,10 @@ static NSURL *preferencesURL(void) {
     FloatingPanel *_floating;
     Dashboard *_dashboard;
     NSString *_statusTheme;
-    JSValue *_model, *_frame;
+    JSValue *_model;
     NSDictionary *_last;
-    NSTimer *_animation;
+    RingView *_rings;
+    PanelSensors *_sensors;
     BOOL _panelDue, _reading;
     NSUInteger _generation, _samples;
     double _nextDetail;
@@ -45,19 +47,20 @@ static NSURL *preferencesURL(void) {
     NSString *script = [NSString stringWithContentsOfURL:url encoding:NSUTF8StringEncoding error:nil];
     if (script)
         [context evaluateScript:script];
-    if (context[@"createModel"].isUndefined) {
+    JSValue *createModel = context[@"PanelStats"][@"createModel"];
+    if (createModel.isUndefined) {
         NSLog(@"无法加载监控脚本");
         [NSApp terminate:nil];
         return;
     }
     NSData *data = [NSData dataWithContentsOfURL:preferencesURL()];
     id saved = data ? [NSJSONSerialization JSONObjectWithData:data options:0 error:nil] : nil;
-    _model = [context[@"createModel"] callWithArguments:@[saved ?: @{}]];
+    _model = [createModel callWithArguments:@[saved ?: @{}]];
     _statusTheme = [_model[@"prefs"][@"statusTheme"] toString];
     _item = [NSStatusBar.systemStatusBar statusItemWithLength:NSSquareStatusItemLength];
     _item.button.target = self;
     _item.button.action = @selector(toggle);
-    [self drawFrame:[self ringTargets]];
+    _rings = [[RingView alloc] initWithButton:_item.button rings:[self ringTargets] width:[_model[@"width"] toDouble]];
 
     __weak PanelStats *weakSelf = self;
     _dashboard = [[Dashboard alloc] initWithModel:_model onChange:^(BOOL save) {
@@ -99,8 +102,7 @@ static NSURL *preferencesURL(void) {
     NSString *theme = [_model[@"prefs"][@"statusTheme"] toString];
     if (![_statusTheme isEqual:theme]) {
         _statusTheme = theme;
-        [_animation invalidate];
-        [self drawFrame:[self ringTargets]];
+        [_rings showRings:[self ringTargets] theme:theme animated:NO];
         return;
     }
     [self resetDetails];
@@ -127,10 +129,9 @@ static NSURL *preferencesURL(void) {
         _popover.contentSize = size;
         if (!_popover.shown) {
             // 取消固定时直接接回视图，之后的正常收起仍使用系统动画。
-            BOOL animate = !NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion;
-            _popover.animates = !unpinning && animate;
+            _popover.animates = !unpinning;
             [_popover showRelativeToRect:_item.button.bounds ofView:_item.button preferredEdge:NSRectEdgeMinY];
-            _popover.animates = animate;
+            _popover.animates = YES;
             // 菜单栏弹窗再次展开时，AppKit 不一定会自动把焦点交给它。
             NSWindow *window = _dashboard.view.window;
             if (window) {
@@ -182,6 +183,7 @@ static NSURL *preferencesURL(void) {
 
 - (void)resetDetails {
     _generation++;
+    _sensors = nil;
     _samples = 0;
     _nextDetail = 0;
     [_model invokeMethod:@"resetDetails" withArguments:@[]];
@@ -201,37 +203,18 @@ static NSURL *preferencesURL(void) {
         [self resetDetails];
 }
 
-- (JSValue *)ringTargets {
-    return [_model invokeMethod:@"targets" withArguments:@[_last[@"cpu"] ?: @0, _last[@"memory"] ?: @0]];
-}
-
-- (void)drawFrame:(JSValue *)frame {
-    _frame = frame;
-    _item.button.image = RingImage(frame.toArray, [_model[@"width"] toDouble], _statusTheme);
+- (NSArray *)ringTargets {
+    return [_model invokeMethod:@"targets" withArguments:@[_last[@"cpu"] ?: @0, _last[@"memory"] ?: @0]].toArray;
 }
 
 - (void)updateRings:(NSDictionary *)values {
     if ([_last isEqual:values])
         return;
+    BOOL animate = _last && (_item.button.window.occlusionState & NSWindowOcclusionStateVisible);
     _last = values;
     [_item.button setAccessibilityLabel:values[@"label"]];
     _item.button.toolTip = values[@"label"];
-    [_animation invalidate];
-    JSValue *from = _frame;
-    JSValue *to = [self ringTargets];
-    if (NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion ||
-        !(_item.button.window.occlusionState & NSWindowOcclusionStateVisible)) {
-        [self drawFrame:to];
-        return;
-    }
-    double start = NSProcessInfo.processInfo.systemUptime;
-    _animation = [NSTimer timerWithTimeInterval:0.032 repeats:YES block:^(NSTimer *timer) {
-        double progress = (NSProcessInfo.processInfo.systemUptime - start) / 0.25;
-        [self drawFrame:[self->_model invokeMethod:@"frame" withArguments:@[from, to, @(progress)]]];
-        if (progress >= 1)
-            [timer invalidate];
-    }];
-    [NSRunLoop.mainRunLoop addTimer:_animation forMode:NSRunLoopCommonModes];
+    [_rings showRings:[self ringTargets] theme:_statusTheme animated:animate];
 }
 
 - (void)tick:(NSTimer *)timer {
@@ -244,7 +227,7 @@ static NSURL *preferencesURL(void) {
         [self updateRings:values.toDictionary];
     _panelDue = !_panelDue;
     if (open) {
-        [_dashboard refresh];
+        [_dashboard refreshDetails:NO];
         [self poll];
     }
 }
@@ -255,13 +238,18 @@ static NSURL *preferencesURL(void) {
         return;
     JSValue *visible = _model[@"prefs"][@"visible"];
     BOOL disk = [visible[@"disk"] toBool], gpu = [visible[@"gpu"] toBool], processes = [visible[@"processes"] toBool];
-    if (!disk && !gpu && !processes)
+    BOOL cpu = [visible[@"cpu"] toBool], fan = [visible[@"fan"] toBool];
+    if (!disk && !gpu && !processes && !cpu && !fan)
         return;
 
+    if (!_sensors && (cpu || gpu || fan))
+        _sensors = [PanelSensors new];
+    PanelSensors *sensors = _sensors;
     _reading = YES;
     NSUInteger generation = _generation;
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
-        NSDictionary *sample = ReadDetails(disk, gpu, processes);
+        NSMutableDictionary *sample = ReadDetails(disk, gpu, processes);
+        [sensors sampleInto:sample cpu:cpu gpu:gpu fan:fan];
         dispatch_async(dispatch_get_main_queue(), ^{
             self->_reading = NO;
             // 采样期间可能已收起、重新展开或切换了项目。
@@ -270,7 +258,7 @@ static NSURL *preferencesURL(void) {
             [self->_model invokeMethod:@"details" withArguments:@[sample, @(now)]];
             double interval = [self->_model[@"prefs"][@"interval"] toDouble];
             self->_nextDetail = now + (self->_samples++ ? interval - 0.05 : 0.25);
-            [self->_dashboard refresh];
+            [self->_dashboard refreshDetails:YES];
         });
     });
 }

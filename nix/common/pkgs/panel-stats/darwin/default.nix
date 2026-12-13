@@ -1,5 +1,7 @@
 {
   lib,
+  esbuild,
+  typescript,
   libicns,
   resvg,
   src,
@@ -13,6 +15,8 @@ stdenv.mkDerivation {
   version = "1";
   inherit src;
   nativeBuildInputs = [
+    esbuild
+    typescript
     libicns
     makeWrapper
     resvg
@@ -28,11 +32,11 @@ stdenv.mkDerivation {
     done
     icnsutil -c icns -o PanelStats.icns PanelStats.iconset
 
-    # JavaScriptCore 的 JSContext 加载普通脚本，和扩展复用同一份计算逻辑。
-    sed 's/^export //' shared/stats.js > darwin/panel-stats.js
-    cat darwin/model.js >> darwin/panel-stats.js
-    $CC -O2 -Wall -fobjc-arc -framework AppKit -framework QuartzCore -framework SystemConfiguration -framework IOKit -framework JavaScriptCore \
-      darwin/main.m darwin/Login.m darwin/Dashboard.m darwin/Sampler.m -o panel-stats
+    tsc -p darwin
+    esbuild darwin/model.ts --bundle --format=iife --global-name=PanelStats \
+      --platform=neutral --target=es2022 --outfile=darwin/panel-stats.js
+    $CC -O2 -Wall -fobjc-arc -weak-lIOReport -framework AppKit -framework QuartzCore -framework SystemConfiguration -framework IOKit -framework JavaScriptCore \
+      darwin/main.m darwin/Login.m darwin/Dashboard.m darwin/Sampler.m darwin/Sensors.m -o panel-stats
     runHook postBuild
   '';
 
@@ -51,7 +55,7 @@ stdenv.mkDerivation {
     mkdir -p "$app/MacOS" "$app/Resources" "$out/bin"
     cp darwin/Info.plist "$app/"
     cp -r shared/icons "$app/Resources/"
-    cp darwin/panel-stats.js PanelStats.icns "$app/Resources/"
+    cp darwin/panel-stats.js darwin/macmon-LICENSE PanelStats.icns "$app/Resources/"
     cp panel-stats "$app/MacOS/"
     makeWrapper "$app/MacOS/panel-stats" "$out/bin/panel-stats"
     runHook postInstall
