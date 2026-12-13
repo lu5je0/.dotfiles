@@ -262,7 +262,7 @@ hs.hotkey.bind({ "ctrl", "option" }, "K", size_focused_window('maximize'))
 
 local minimized_others = {}
 local restore_raise_timer
-hs.hotkey.bind({ "ctrl", "option" }, "M", function()
+hs.hotkey.bind({ "ctrl", "option" }, "O", function()
   if restore_raise_timer then
     restore_raise_timer:stop()
     restore_raise_timer = nil
@@ -359,7 +359,7 @@ hs.hotkey.bind({ "ctrl", "option" }, "M", function()
     win:minimize()
   end
 end)
-hs.hotkey.bind({ "ctrl", "option" }, "O", function()
+hs.hotkey.bind({ "ctrl", "option" }, "S", function()
   local win_win = require('win_win')
   local win = hs.window.focusedWindow()
   if not win then

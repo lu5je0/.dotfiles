@@ -26,7 +26,7 @@
       <summary>Minimize window</summary>
     </key>
     <key name="minimize-other-windows" type="as">
-      <default>['&lt;Control&gt;&lt;Super&gt;m']</default>
+      <default>['&lt;Control&gt;&lt;Super&gt;o']</default>
       <summary>Minimize or restore other windows on the focused window's monitor</summary>
     </key>
     <key name="toggle-above" type="as">
@@ -45,21 +45,13 @@
       <default>['&lt;Control&gt;&lt;Super&gt;Right']</default>
       <summary>Switch to right workspace</summary>
     </key>
-    <key name="workspace-next" type="as">
-      <default>['&lt;Control&gt;&lt;Super&gt;n']</default>
-      <summary>Switch to next workspace</summary>
-    </key>
-    <key name="workspace-previous" type="as">
-      <default>['&lt;Control&gt;&lt;Super&gt;p']</default>
-      <summary>Switch to previous workspace</summary>
-    </key>
     <key name="move-window-next-workspace" type="as">
-      <default>['&lt;Control&gt;&lt;Super&gt;&lt;Shift&gt;n']</default>
-      <summary>Move focused window to next workspace</summary>
+      <default>['&lt;Control&gt;&lt;Super&gt;n']</default>
+      <summary>Move focused window to next workspace and follow it</summary>
     </key>
     <key name="move-window-previous-workspace" type="as">
-      <default>['&lt;Control&gt;&lt;Super&gt;&lt;Shift&gt;p']</default>
-      <summary>Move focused window to previous workspace</summary>
+      <default>['&lt;Control&gt;&lt;Super&gt;p']</default>
+      <summary>Move focused window to previous workspace and follow it</summary>
     </key>
   </schema>
 </schemalist>

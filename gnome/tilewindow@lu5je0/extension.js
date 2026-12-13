@@ -448,7 +448,7 @@ function sendModifierReleases() {
         virtualKeyboard.notify_keyval(time, keyval, Clutter.KeyState.RELEASED);
 }
 
-// 必须等用户真正松手才能补发，否则会打断按住 Ctrl+Super 连按 N/P 的连续切换
+// 必须等用户真正松手才能补发，否则会打断按住 Ctrl+Super 连按方向键的连续切换
 function scheduleModifierResync() {
     if (resyncTimeoutId)
         return;
@@ -567,8 +567,6 @@ export default class TileWindowExtension extends Extension {
         });
         bind('workspace-left', () => switchWorkspace(-1));
         bind('workspace-right', () => switchWorkspace(1));
-        bind('workspace-next', () => switchWorkspace(1));
-        bind('workspace-previous', () => switchWorkspace(-1));
         bind('move-window-next-workspace', () => moveFocusedWindowToWorkspace(1));
         bind('move-window-previous-workspace', () => moveFocusedWindowToWorkspace(-1));
         bind('window-info', () => {

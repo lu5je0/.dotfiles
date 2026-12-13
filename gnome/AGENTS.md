@@ -79,8 +79,9 @@ GNOME Shell 下的窗口管理扩展，是 `kwin/tilewindow` 的移植，逻辑�
 ## 快捷键
 
 与 kwin 版一致：Ctrl+Super + H/L（贴边交换）、I/J（居中大/小）、K（最大化）、T（置顶）、W（窗口信息到 journal），Alt+M（最小化）。
-Ctrl+Super+M 保留焦点窗口，最小化当前工作区内同一屏幕上的其他普通窗口。该屏只剩上次保留的窗口时，再按还原由快捷键最小化的窗口。
-Ctrl+Super+N/P 循环切换下一个/上一个工作区，Ctrl+Super+Shift+N/P 将当前窗口移到下一个/上一个工作区并跟随；Ctrl+Super+Left/Right 也循环切换左右工作区。切换由 workspace_manager 激活目标工作区，并复刻 `_showWorkspaceSwitcher` 的 WorkspaceSwitcherPopup 指示器；新版 gnome-shell 已移除 `Main.wm.actionMoveWorkspace*`。
+Ctrl+Super+O 保留焦点窗口，最小化当前工作区内同一屏幕上的其他普通窗口。该屏只剩上次保留的窗口时，再按还原由快捷键最小化的窗口。
+Ctrl+Super+N/P 将当前窗口移到下一个/上一个工作区并跟随。Ctrl+Super+Left/Right 循环切换左右工作区。
+切换由 workspace_manager 激活目标工作区，并复刻 `_showWorkspaceSwitcher` 的 WorkspaceSwitcherPopup 指示器；新版 gnome-shell 已移除 `Main.wm.actionMoveWorkspace*`。
 动态工作区只有一个实际桌面时可进入末尾空白桌面以创建第二个；已有两个或更多实际桌面时，末尾空白占位桌面不参与快捷键循环。
 快捷键定义在 gschema 里，可用 dconf 改（`/org/gnome/shell/extensions/tilewindow/`）。
 
@@ -140,7 +141,7 @@ hammerspoon/kwin/gnome 共用的统一配置（JSONC，支持 `//` 与 `/* */` �
 - `bind()` 在每个快捷键处理函数跑完后调 `scheduleModifierResync()`，绕过 mutter 上游 bug
   （mutter#3636、#3672）：mutter 处理带修饰键的快捷键后，客户端可能收不到 release，
   导致点击被当作 Ctrl+点击。通过虚拟键盘补发 RELEASED 恢复状态。
-  必须轮询等到修饰键真正松开才补发，否则会打断按住 Ctrl+Super 连按 N/P 的连续切换；
+  必须轮询等到修饰键真正松开才补发，否则会打断按住 Ctrl+Super 连按方向键的连续切换；
   长按超过 3s 就放弃本次重同步。刻意不含 Super——卡住的 Super 在 GTK 侧无默认点击行为，
   而合成它的 release 会让 `overlay-key` 误弹 Overview
 

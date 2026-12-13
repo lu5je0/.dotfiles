@@ -33,7 +33,7 @@ minimizedOtherWindows := Map()
 }
 
 ; 最小化或还原焦点窗口所在屏幕和桌面的其他窗口
-$#^m::
+$#^o::
 {
     global minimizedOtherWindows
     Critical

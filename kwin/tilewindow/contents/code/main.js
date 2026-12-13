@@ -335,7 +335,7 @@ registerShortcut("TileWindow: Minimize", "TileWindow: Minimize", "Alt+M", functi
 });
 
 const minimizedOtherWindows = new Map();
-registerShortcut("TileWindow: Minimize Other Windows on Current Desktop", "TileWindow: Minimize or Restore Other Windows", "Ctrl+Meta+M", function() {
+registerShortcut("TileWindow: Minimize or Restore Other Windows", "TileWindow: Minimize or Restore Other Windows", "Ctrl+Meta+O", function() {
     const client = workspace.activeWindow;
     if (!client || !client.normalWindow || !client.output) return;
 
@@ -415,18 +415,10 @@ registerShortcut("TileWindow: Desktop Right", "TileWindow: Desktop Right", "Ctrl
     switchDesktop(1);
 });
 
-registerShortcut("TileWindow: Desktop Next", "TileWindow: Desktop Next", "Ctrl+Meta+N", function() {
-    switchDesktop(1);
-});
-
-registerShortcut("TileWindow: Desktop Previous", "TileWindow: Desktop Previous", "Ctrl+Meta+P", function() {
-    switchDesktop(-1);
-});
-
-registerShortcut("TileWindow: Move Window to Next Desktop", "TileWindow: Move Window to Next Desktop", "Ctrl+Meta+Shift+N", function() {
+registerShortcut("TileWindow: Move Window and Follow to Next Desktop", "TileWindow: Move Window and Follow to Next Desktop", "Ctrl+Meta+N", function() {
     moveActiveWindowToDesktop(1);
 });
 
-registerShortcut("TileWindow: Move Window to Previous Desktop", "TileWindow: Move Window to Previous Desktop", "Ctrl+Meta+Shift+P", function() {
+registerShortcut("TileWindow: Move Window and Follow to Previous Desktop", "TileWindow: Move Window and Follow to Previous Desktop", "Ctrl+Meta+P", function() {
     moveActiveWindowToDesktop(-1);
 });
