@@ -392,72 +392,87 @@ hs.hotkey.bind({ "ctrl", "option" }, "S", function()
   end
 end)
 
--- N/P 虚拟桌面切换先停用：hs.spaces.gotoSpace 只能靠「打开 Mission Control + 按辅助功能树里的
--- 桌面缩略图」（新版 macOS 上该元素树有迁移，见 hammerspoon#3897），而注入原生 Ctrl+Left/Right
--- 在实机上也没触发系统「切换桌面」快捷键。要切桌面用系统自带的 Ctrl+Left/Right（下面两条绑定）。
---[[
--- 返回屏幕上的用户桌面 id 列表，以及当前桌面在列表中的下标
-local function user_spaces(screen)
-  local spaces = {}
-  for _, space_id in ipairs(hs.spaces.spacesForScreen(screen:getUUID()) or {}) do
-    if hs.spaces.spaceType(space_id) == "user" then
-      spaces[#spaces + 1] = space_id
+local function adjacent_space(screen, current, offset)
+  local spaces, index = {}
+  for _, id in ipairs(hs.spaces.spacesForScreen(screen) or {}) do
+    if hs.spaces.spaceType(id) == "user" then
+      spaces[#spaces + 1] = id
+      if id == current then
+        index = #spaces
+      end
     end
   end
-
-  local active_spaces = hs.spaces.activeSpaces()
-  local active = active_spaces and active_spaces[screen:getUUID()]
-  for index, space_id in ipairs(spaces) do
-    if space_id == active then
-      return spaces, index
-    end
-  end
-  return spaces, nil
-end
-
--- 循环切到 offset 个之后的桌面：原生快捷键到边缘不绕回，按方向 + 步数换算补上绕回
-local function switch_space(offset)
-  local win = hs.window.focusedWindow()
-  local screen = win and win:screen() or hs.screen.mainScreen()
-  local spaces, index = user_spaces(screen)
-  if #spaces < 2 or not index then
-    return
-  end
-
-  local delta = (index - 1 + offset) % #spaces + 1 - index
-  for _ = 1, math.abs(delta) do
-    hs.eventtap.keyStroke({ "ctrl" }, delta > 0 and "right" or "left")
+  if index and #spaces > 1 then
+    return spaces[(index - 1 + offset) % #spaces + 1]
   end
 end
 
-local function move_window_to_space(offset)
-  local win = hs.window.focusedWindow()
-  if not win then
-    return
+-- macOS 27 上 hs.spaces.moveWindowToSpace 可能返回成功却没有移窗。
+-- 通过 JXA 调用 SkyLight，窗口 ID 必须用原生整数封装。
+local function move_to_space(id, target)
+  local ok, _, err = hs.osascript.javascript(([[
+    const windows = $.NSArray.arrayWithObject($.NSNumber.numberWithUnsignedInt(%d))
+    const move = $.NSClassFromString("SLSBridgedMoveWindowsToManagedSpaceOperation")
+    move.alloc.initWithWindowsSpaceID(windows, %d).performWithWMBridgeDelegate
+  ]]):format(id, target))
+  if not ok then
+    print("移窗失败", hs.inspect(err))
+    hs.alert.show("无法移动窗口到目标桌面")
   end
-  local screen = win:screen()
-  local spaces, index = user_spaces(screen)
-  if #spaces < 2 or not index then
+  return ok
+end
+
+local move_timer
+local function move_window_and_follow(offset)
+  local win = hs.window.focusedWindow()
+  if move_timer or not win or not win:isStandard() or win:isFullScreen() then
     return
   end
 
-  hs.spaces.moveWindowToSpace(win:id(), spaces[(index - 1 + offset) % #spaces + 1])
-  switch_space(offset)
+  local id, screen = win:id(), win:screen()
+  local current = screen and hs.spaces.activeSpaceOnScreen(screen)
+  local source = id and hs.spaces.windowSpaces(id)
+  if not current or not source or #source ~= 1 or source[1] ~= current then
+    return
+  end
+  local target = adjacent_space(screen, current, offset)
+  if not target or not move_to_space(id, target) then
+    return
+  end
+
+  -- 先确认移窗完成再聚焦，等桌面切换结束后才接受下一次按键。
+  local deadline = hs.timer.secondsSinceEpoch() + 1.5
+  local moved = false
+  move_timer = hs.timer.doEvery(0.04, function()
+    if not moved then
+      local spaces = hs.spaces.windowSpaces(id)
+      if spaces and #spaces == 1 and spaces[1] == target then
+        moved = true
+        win:focus():raise()
+      end
+    end
+    if moved and hs.spaces.activeSpaceOnScreen(screen) == target then
+      -- 移走应用的唯一窗口时，切换动画结束后焦点可能落到桌面。
+      local focused = hs.window.focusedWindow()
+      if not focused or focused:id() ~= id then
+        win:focus():raise()
+      end
+    elseif hs.timer.secondsSinceEpoch() < deadline then
+      return
+    else
+      hs.alert.show(moved and "窗口已移动，未能跟随到目标桌面" or "未能确认窗口已移到目标桌面")
+    end
+    move_timer:stop()
+    move_timer = nil
+  end)
 end
 
 hs.hotkey.bind({ "ctrl", "option" }, "N", function()
-  switch_space(1)
+  move_window_and_follow(1)
 end)
 hs.hotkey.bind({ "ctrl", "option" }, "P", function()
-  switch_space(-1)
+  move_window_and_follow(-1)
 end)
-hs.hotkey.bind({ "ctrl", "option", "shift" }, "N", function()
-  move_window_to_space(1)
-end)
-hs.hotkey.bind({ "ctrl", "option", "shift" }, "P", function()
-  move_window_to_space(-1)
-end)
-]]
 
 -- 切换虚拟桌面：模拟系统默认的 Ctrl+Left/Right
 hs.hotkey.bind({ "ctrl", "option" }, "Left", function()
