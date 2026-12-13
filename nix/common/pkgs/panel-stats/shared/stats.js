@@ -25,7 +25,7 @@ export function ringColor(percent, baseColor) {
 
 export const RING_WIDTH = 2.2;
 
-export function ringTargets(cpu, memory) {
+export function ringTargets(cpu, memory, cpuColor = '#63caff', memoryColor = '#65edbb') {
     function target(radius, percent, baseColor) {
         // 先算出端点再做插值，满载时也能平滑闭合圆头之间的缺口。
         const turn = 2 * Math.PI;
@@ -34,7 +34,7 @@ export function ringTargets(cpu, memory) {
         return {radius, sweep, color: [rgb >> 16, (rgb >> 8) & 255, rgb & 255]};
     }
 
-    return [target(6.85, cpu ?? 0, '#63caff'), target(3.55, memory ?? 0, '#65edbb')];
+    return [target(6.85, cpu ?? 0, cpuColor), target(3.55, memory ?? 0, memoryColor)];
 }
 
 export function ringFrame(from, to, progress) {

@@ -8,15 +8,29 @@ const script = readFileSync(new URL('./model.js', import.meta.url), 'utf8');
 const createModel = runInNewContext(script + '\ncreateModel', {...stats});
 const card = (model, key) => model.cards().find(item => item.key === key);
 
-test('状态栏双环默认浅底，保留已选主题并兼容旧配置', () => {
-    assert.equal(createModel().prefs.statusTheme, 'white');
-    assert.equal(createModel({interval: 2}).prefs.statusTheme, 'white');
-    assert.equal(createModel({statusTheme: 'unknown'}).prefs.statusTheme, 'white');
+test('状态栏双环默认深底，保留已选主题并兼容旧配置', () => {
+    assert.equal(createModel().prefs.statusTheme, 'dark');
+    assert.equal(createModel({interval: 2}).prefs.statusTheme, 'dark');
+    assert.equal(createModel({statusTheme: 'unknown'}).prefs.statusTheme, 'dark');
     for (const statusTheme of ['white', 'dark']) {
         const model = createModel({statusTheme, visible: {disk: false}});
         assert.equal(model.prefs.statusTheme, statusTheme);
         assert.equal(model.prefs.visible.disk, false);
     }
+});
+
+test('仅浅底加深蓝绿进度弧，切换时保留弧长和高负载警示色', () => {
+    const model = createModel();
+    const original = stats.ringTargets(36, 54);
+    assert.deepEqual(model.targets(36, 54), original);
+    model.prefs.statusTheme = 'white';
+    assert.deepEqual(model.targets(36, 54), [
+        {...original[0], color: [0, 122, 255]},
+        {...original[1], color: [0, 173, 118]},
+    ]);
+    assert.deepEqual(model.targets(60, 90), stats.ringTargets(60, 90));
+    model.prefs.statusTheme = 'dark';
+    assert.deepEqual(model.targets(36, 54), original);
 });
 
 test('双环和卡片使用相同的 CPU 与内存百分比', () => {

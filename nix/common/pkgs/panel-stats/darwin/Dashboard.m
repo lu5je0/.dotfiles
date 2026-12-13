@@ -474,8 +474,8 @@ static NSView *groupBox(NSView *body, CGFloat y, CGFloat height) {
     y += 20;
     NSView *general = groupBox(_body, y, 2 * height);
     label(general, NSMakeRect(10, 14, 140, 19), 12, YES).stringValue = @"状态栏主题";
-    NSArray *themes = @[@"white", @"dark"];
-    NSArray *titles = @[@"浅底", @"深底"];
+    NSArray *themes = @[@"dark", @"white"];
+    NSArray *titles = @[@"深底", @"浅底"];
     for (NSUInteger i = 0; i < themes.count; ++i) {
         PanelButton *choice = button(general, NSMakeRect(_width - 96 + i * 45, 12, 39, 22),
             titles[i], self, @selector(statusTheme:));

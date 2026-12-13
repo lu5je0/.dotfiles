@@ -57,8 +57,7 @@ static NSURL *preferencesURL(void) {
     _item = [NSStatusBar.systemStatusBar statusItemWithLength:NSSquareStatusItemLength];
     _item.button.target = self;
     _item.button.action = @selector(toggle);
-    _frame = [_model invokeMethod:@"targets" withArguments:@[@0, @0]];
-    [self drawFrame:_frame];
+    [self drawFrame:[self ringTargets]];
 
     __weak PanelStats *weakSelf = self;
     _dashboard = [[Dashboard alloc] initWithModel:_model onChange:^(BOOL save) {
@@ -100,7 +99,8 @@ static NSURL *preferencesURL(void) {
     NSString *theme = [_model[@"prefs"][@"statusTheme"] toString];
     if (![_statusTheme isEqual:theme]) {
         _statusTheme = theme;
-        [self drawFrame:_frame];
+        [_animation invalidate];
+        [self drawFrame:[self ringTargets]];
         return;
     }
     [self resetDetails];
@@ -201,6 +201,10 @@ static NSURL *preferencesURL(void) {
         [self resetDetails];
 }
 
+- (JSValue *)ringTargets {
+    return [_model invokeMethod:@"targets" withArguments:@[_last[@"cpu"] ?: @0, _last[@"memory"] ?: @0]];
+}
+
 - (void)drawFrame:(JSValue *)frame {
     _frame = frame;
     _item.button.image = RingImage(frame.toArray, [_model[@"width"] toDouble], _statusTheme);
@@ -214,7 +218,7 @@ static NSURL *preferencesURL(void) {
     _item.button.toolTip = values[@"label"];
     [_animation invalidate];
     JSValue *from = _frame;
-    JSValue *to = [_model invokeMethod:@"targets" withArguments:@[values[@"cpu"] ?: @0, values[@"memory"] ?: @0]];
+    JSValue *to = [self ringTargets];
     if (NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion ||
         !(_item.button.window.occlusionState & NSWindowOcclusionStateVisible)) {
         [self drawFrame:to];
