@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
 import {
-    chart, cpuUsage, formatMemory, formatRate, memorySample, preferences, ringColor, ringFrame, ringTargets,
+    chart, chartReader, cpuUsage, formatMemory, formatRate, memorySample, preferences, ringColor, ringFrame, ringTargets,
     samplingPlan, topProcesses, updateUsage, WORKER_SECTIONS,
-} from './stats.js';
+} from './stats.ts';
 
 test('CPU 分项取整后之和与总使用率一致', () => {
     const usage = cpuUsage({user: 0, system: 0, idle: 0}, {user: 1, system: 1, idle: 1});
@@ -146,4 +146,18 @@ test('CPU 分项共用纵轴，上传下载独立缩放，磁盘按最近一分�
     assert.deepEqual(network.lines[1].points, [[0, 1], [1, 0.5]]);
     const disk = chart('disk', [{time: 2, read: 0, write: 0}, {time: 5, read: 10, write: 0}]);
     assert.equal(disk.lines[0].points[0][0], 0.95);
+});
+
+test('折线按采样时间滑动，旧点退出，新点从右端延伸，同一批数据只过渡一次', () => {
+    const read = chartReader();
+    const data = [1, 2, 3, 4].map(time => ({time, rpm: time * 350}));
+    const a = read('fan', data.slice(0, 2));
+    const b = read('fan', data.slice(0, 3));
+    assert.deepEqual(b.lines[0].from, [...a.lines[0].points, [1, 0.5]]);
+    const c = read('fan', data.slice(1));
+    assert.deepEqual(c.lines[0].from, [[0, 0.75], [0.5, 0.5], [1, 0.25], [1, 0.25]]);
+    assert.deepEqual(c.lines[0].points, [[0, 0.5], [0, 0.5], [0.5, 0.25], [1, 0]]);
+    assert.equal(c, read('fan', data.slice(1)));
+    assert.deepEqual(read('fan', []).lines, []);
+    assert.equal(read('fan', data).lines[0].from, undefined);
 });

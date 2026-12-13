@@ -1,4 +1,9 @@
-export function cpuUsage(before, after) {
+import type {
+    Charts, CpuCounters, CpuUsage, Gpu, History, Memory, Network, Preferences, Process, Reading, Ring,
+    Sample, SavedPreferences, Section, Sort, Theme, Timed, Usage, Visibility,
+} from './types.ts';
+
+export function cpuUsage(before?: CpuCounters | null, after?: CpuCounters | null): CpuUsage | null {
     if (!before || !after)
         return null;
 
@@ -13,7 +18,7 @@ export function cpuUsage(before, after) {
     return {busy, user: busy - kernel, system: kernel};
 }
 
-export function ringColor(percent, baseColor) {
+export function ringColor(percent: number, baseColor: string) {
     if (percent >= 90)
         return '#ff534e';
     if (percent >= 75)
@@ -24,9 +29,10 @@ export function ringColor(percent, baseColor) {
 }
 
 export const RING_WIDTH = 2.2;
+const RING_RADIUS = {cpu: 6.85, memory: 3.55};
 
-export function ringTargets(cpu, memory, statusTheme = 'dark') {
-    function target(radius, percent, baseColor) {
+export function ringTargets(cpu: Reading, memory: Reading, statusTheme: Theme = 'dark'): Ring[] {
+    function target(radius: number, percent: number, baseColor: string) {
         // 先算出端点再做插值，满载时也能平滑闭合圆头之间的缺口。
         const turn = 2 * Math.PI;
         const sweep = percent === 100 ? turn : (turn - RING_WIDTH / radius) * percent / 100;
@@ -37,17 +43,17 @@ export function ringTargets(cpu, memory, statusTheme = 'dark') {
     const light = statusTheme === 'white';
     const green = '#00ad76';
     return [
-        target(6.85, cpu ?? 0, light ? green : '#63caff'),
-        target(3.55, memory ?? 0, light ? green : '#65edbb'),
+        target(RING_RADIUS.cpu, cpu ?? 0, light ? green : '#63caff'),
+        target(RING_RADIUS.memory, memory ?? 0, light ? green : '#65edbb'),
     ];
 }
 
-export function ringFrame(from, to, progress) {
+export function ringFrame(from: Ring[], to: Ring[], progress: number) {
     if (progress >= 1)
         return to;
 
     const eased = 1 - (1 - progress) ** 2;
-    const mix = (a, b) => a + (b - a) * eased;
+    const mix = (a: number, b: number) => a + (b - a) * eased;
     return to.map(({radius, sweep, color}, i) => ({
         radius,
         sweep: mix(from[i].sweep, sweep),
@@ -55,7 +61,7 @@ export function ringFrame(from, to, progress) {
     }));
 }
 
-export function networkRates(before, after, seconds) {
+export function networkRates(before: Network | null | undefined, after: Network, seconds: number) {
     let up = 0;
     let down = 0;
     if (before && seconds > 0) {
@@ -72,7 +78,7 @@ export function networkRates(before, after, seconds) {
     return {up, down};
 }
 
-export function formatRate(bytes) {
+export function formatRate(bytes: number) {
     const units = ['B/s', 'KB/s', 'MB/s', 'GB/s'];
     let unit = 0;
     while (bytes >= 1000 && unit < units.length - 1) {
@@ -82,8 +88,8 @@ export function formatRate(bytes) {
     return `${bytes.toFixed(unit && bytes < 100 ? 1 : 0)} ${units[unit]}`;
 }
 
-export function formatBytes(bytes) {
-    if (!Number.isFinite(bytes))
+export function formatBytes(bytes: Reading) {
+    if (bytes == null || !Number.isFinite(bytes))
         return '–';
     if (bytes >= 1024 ** 3)
         return `${(bytes / 1024 ** 3).toFixed(1)} GiB`;
@@ -92,25 +98,24 @@ export function formatBytes(bytes) {
     return `${Math.round(bytes / 1024)} KiB`;
 }
 
-export function formatCpu(busy, temperature, watts) {
-    return [
-        `${Number.isFinite(temperature) ? Math.round(temperature / 1000) : '–'} °C`,
-        `${Number.isFinite(watts) ? watts.toFixed(1) : '–'} W`,
-        `${busy ?? '–'}%`,
-    ];
+export function formatCpu(busy?: Reading, temperature?: Reading, watts?: Reading, mhz?: Reading) {
+    const temp = temperature != null && Number.isFinite(temperature) ? Math.round(temperature / 1000) : '–';
+    const power = watts != null && Number.isFinite(watts) ? watts.toFixed(1) : '–';
+    const frequency = mhz != null && mhz > 0 && Number.isFinite(mhz) ? (mhz / 1000).toFixed(2) : '–';
+    return [`${busy ?? '–'}%`, `${temp} °C · ${frequency} GHz · ${power} W`];
 }
 
-export function formatGpu(gpu) {
+export function formatGpu(gpu: Gpu) {
     const {busy, vram, temperature, watts} = gpu;
     return [
         `${busy ?? '–'}%`,
         Number.isFinite(vram) ? formatBytes(vram) : '– GiB',
-        `${Number.isFinite(temperature) ? Math.round(temperature / 1000) : '–'} °C`,
-        `${Number.isFinite(watts) ? Math.round(watts) : '–'} W`,
+        `${temperature != null && Number.isFinite(temperature) ? Math.round(temperature / 1000) : '–'} °C`,
+        `${watts != null && Number.isFinite(watts) ? Number(watts.toFixed(watts < 10 ? 1 : 0)) : '–'} W`,
     ];
 }
 
-export function topProcesses(rows, query, sort, count) {
+export function topProcesses<T extends Process>(rows: T[], query: string, sort: Sort, count: number) {
     const term = query.trim().toLowerCase();
     return rows.filter(row => !term || String(row.pid).includes(term) ||
         row.name.toLowerCase().includes(term) || row.title?.toLowerCase().includes(term))
@@ -121,18 +126,20 @@ export function topProcesses(rows, query, sort, count) {
 export const SECTIONS = {
     cpu: 'CPU', memory: '内存', network: '网络', disk: '磁盘', gpu: 'GPU', fan: '风扇', processes: '进程',
 };
+export const sectionKeys = Object.keys(SECTIONS) as Section[];
+export const cardKeys = sectionKeys.filter(key => key !== 'processes');
 export const INTERVALS = [1, 2, 5];
-export const WORKER_SECTIONS = ['disk', 'gpu', 'fan', 'processes'];
+export const WORKER_SECTIONS: Section[] = ['disk', 'gpu', 'fan', 'processes'];
 
-export function preferences(saved) {
+export function preferences(saved?: SavedPreferences): Preferences {
     return {
         statusTheme: saved?.statusTheme === 'white' ? 'white' : 'dark',
-        interval: INTERVALS.includes(saved?.interval) ? saved.interval : 1,
-        visible: Object.fromEntries(Object.keys(SECTIONS).map(key => [key, saved?.visible?.[key] !== false])),
+        interval: saved?.interval != null && INTERVALS.includes(saved.interval) ? saved.interval : 1,
+        visible: Object.fromEntries(sectionKeys.map(key => [key, saved?.visible?.[key] !== false])) as Visibility,
     };
 }
 
-export function samplingPlan(visible, panelDue, open) {
+export function samplingPlan(visible: Visibility, panelDue: boolean, open: boolean) {
     return {
         cpu: panelDue || visible.cpu,
         memory: panelDue || (open && visible.memory),
@@ -140,27 +147,28 @@ export function samplingPlan(visible, panelDue, open) {
     };
 }
 
-export function memorySample(used, total) {
+export function memorySample(used: number, total: number) {
     if (!(total > 0 && used >= 0 && used <= total))
         return null;
     return {used, total, percent: Math.round(100 * used / total)};
 }
 
-export function formatMemory(memory) {
-    const gib = bytes => (bytes / 1024 ** 3).toFixed(1);
+export function formatMemory(memory?: Memory | null) {
+    const gib = (bytes: number) => (bytes / 1024 ** 3).toFixed(1);
     return memory ? `${gib(memory.used)} / ${gib(memory.total)} GiB` : '– / – GiB';
 }
 
-export function addPoint(history, time, point) {
+export function addPoint<T>(history: Timed<T>[], time: number, point: T) {
     history.push({time, ...point});
     while (time - history[0].time > 60)
         history.shift();
 }
 
 // 未安排采样时保留上一次读数；采样失败则清空基线。
-export function updateUsage(previous, history, visible, plan, {time, counters, memory, network}) {
+export function updateUsage(previous: Usage | undefined, history: History, visible: Visibility,
+    plan: ReturnType<typeof samplingPlan>, {time, counters, memory, network}: Sample): Usage {
     const cpu = plan.cpu ? cpuUsage(previous?.counters, counters) : previous?.cpu;
-    const rates = network && networkRates(previous?.network, network, time - previous?.time);
+    const rates = network && networkRates(previous?.network, network, time - (previous?.time ?? time));
     if (visible.cpu && plan.cpu && cpu)
         addPoint(history.cpu, time, cpu);
     if (visible.network && rates)
@@ -173,7 +181,7 @@ export function updateUsage(previous, history, visible, plan, {time, counters, m
 }
 
 export const PANEL = {
-    width: 336, rows: 7, rowHeight: 36, rowGap: 2, columnGap: 6, cardGap: 7, settingHeight: 46,
+    transitionMs: 360, width: 336, rows: 7, rowHeight: 36, rowGap: 2, columnGap: 6, cardGap: 7, settingHeight: 46,
 };
 
 export const COLORS = {
@@ -185,7 +193,7 @@ export const COLORS = {
     fill: '#3a4c60', pid: '#b9bec6', link: '#83c5ff', warning: '#ff9d92',
 };
 
-export function processDisplay(row, sort, max) {
+export function processDisplay(row: Pick<Process, Sort>, sort: Sort, max: Reading) {
     const value = sort === 'rss' ? formatBytes(row.rss) :
         row.cpu == null ? '–%' : `${row.cpu.toFixed(1)}%`;
     const width = Math.round(PANEL.width * 0.52 * (row[sort] ?? 0) / (max || 1));
@@ -193,19 +201,20 @@ export function processDisplay(row, sort, max) {
 }
 
 // 用归一化坐标描述图形，Cairo 和 AppKit 只负责按实际尺寸绘制。
-export function chart(kind, samples) {
+export function chart<K extends keyof Charts>(kind: K, samples: Charts[K]) {
     const base = kind === 'network' ? 0.5 : 1;
-    const lines = [];
+    const lines: {color: string; opacity: number; points: number[][]}[] = [];
     if (samples.length < 2)
         return {base, lines};
 
-    const last = samples.at(-1);
-    const x = kind === 'disk'
-        ? i => 1 - (last.time - samples[i].time) / 60
-        : i => i / (samples.length - 1);
-    function trace(key, color, floor, opacity, direction = 1) {
-        const max = Math.max(floor, ...samples.map(s => s[key]));
-        const points = samples.map((s, i) => [x(i), base * (1 - direction * s[key] / max)]);
+    const data: Record<string, number>[] = samples;
+    const last = data[data.length - 1];
+    const x = (i: number) => kind === 'disk'
+        ? 1 - (last.time - data[i].time) / 60
+        : i / (data.length - 1);
+    function trace(key: string, color: string, floor: number, opacity: number, direction = 1) {
+        const max = Math.max(floor, ...data.map(s => s[key]));
+        const points = data.map((s, i) => [x(i), base * (1 - direction * s[key] / max)]);
         lines.push({color, opacity, points});
         return max;
     }
@@ -222,4 +231,42 @@ export function chart(kind, samples) {
         trace('rpm', '#57e1d7', 1400, 0.06);
     }
     return {base, lines};
+}
+
+export type Plot = {
+    time: number | null;
+    base: number;
+    lines: {color: string; opacity: number; points: number[][]; from?: number[][]}[];
+};
+
+// 按采样时间对齐两帧。过期点收拢到左端，新增点从上一帧的右端展开。
+export function chartReader() {
+    const last = new Map<keyof Charts, {graph: ReturnType<typeof chart>; plot: Plot}>();
+    return function read<K extends keyof Charts>(kind: K, samples: Charts[K]): Plot {
+        const previous = last.get(kind);
+        const time = samples.at(-1)?.time ?? null;
+        if (previous && previous.plot.time === time)
+            return previous.plot;
+
+        const graph = chart(kind, samples);
+        const plot: Plot = {...graph, time};
+        const overlap = samples.findIndex(s => s.time === previous?.plot.time) + 1;
+        if (previous && overlap > 0) {
+            plot.lines = graph.lines.map((line, i) => {
+                const old = previous.graph.lines[i]?.points;
+                if (!old)
+                    return {...line, from: line.points.map(([x]) => [x, graph.base])};
+                const added = samples.length - overlap;
+                const dropped = old.length - overlap;
+                if (dropped < 0)
+                    return line;
+                return {...line,
+                    from: old.concat(Array<number[]>(added).fill(old[old.length - 1])),
+                    points: Array<number[]>(dropped).fill(line.points[0]).concat(line.points),
+                };
+            });
+        }
+        last.set(kind, {graph, plot});
+        return plot;
+    };
 }

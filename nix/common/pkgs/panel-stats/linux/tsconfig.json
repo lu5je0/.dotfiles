@@ -1,0 +1,8 @@
+{
+    "extends": "../tsconfig.json",
+    "compilerOptions": {
+        "skipLibCheck": true,
+        "types": ["@girs/gjs/dom", "@girs/gjs/console", "@girs/gnome-shell/ambient", "@girs/gnome-shell/extensions/global"]
+    },
+    "include": ["panel-stats@lu5je0/*.ts"]
+}

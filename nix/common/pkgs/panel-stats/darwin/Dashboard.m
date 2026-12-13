@@ -12,28 +12,65 @@ static NSColor *hexColor(NSString *hex) {
     return rgb((unsigned)strtoul(hex.UTF8String + 1, NULL, 16));
 }
 
-NSImage *RingImage(NSArray *rings, CGFloat width, NSString *theme) {
-    NSColor *track = [theme isEqual:@"dark"] ? rgb(0x4d555e) : [NSColor.whiteColor colorWithAlphaComponent:0.48];
-    return [NSImage imageWithSize:NSMakeSize(16, 16) flipped:YES drawingHandler:^BOOL(NSRect rect) {
-        CGContextRef cr = NSGraphicsContext.currentContext.CGContext;
-        CGContextSetLineWidth(cr, width);
-        CGContextSetLineCap(cr, kCGLineCapRound);
-        for (NSDictionary *ring in rings) {
-            CGFloat radius = [ring[@"radius"] doubleValue], sweep = [ring[@"sweep"] doubleValue];
-            CGContextSetStrokeColorWithColor(cr, track.CGColor);
-            CGContextAddArc(cr, 8, 8, radius, 0, 2 * M_PI, 0);
-            CGContextStrokePath(cr);
-            if (sweep <= 0)
-                continue;
-            NSArray *c = ring[@"color"];
-            CGContextSetRGBStrokeColor(cr, [c[0] doubleValue] / 255, [c[1] doubleValue] / 255,
-                                       [c[2] doubleValue] / 255, MIN(1, sweep / 0.05));
-            CGContextAddArc(cr, 8, 8, radius, -M_PI_2, sweep - M_PI_2, 0);
-            CGContextStrokePath(cr);
-        }
-        return YES;
-    }];
+@implementation RingView {
+    NSArray<CAShapeLayer *> *_tracks;
+    NSArray<CAShapeLayer *> *_arcs;
 }
+
+- (instancetype)initWithButton:(NSStatusBarButton *)button rings:(NSArray *)rings width:(CGFloat)width {
+    NSRect frame = NSMakeRect(round(NSMidX(button.bounds) - 8), round(NSMidY(button.bounds) - 8), 16, 16);
+    if ((self = [super initWithFrame:frame])) {
+        self.autoresizingMask = NSViewMinXMargin | NSViewMaxXMargin | NSViewMinYMargin | NSViewMaxYMargin;
+        self.wantsLayer = YES;
+        NSMutableArray *tracks = [NSMutableArray array], *arcs = [NSMutableArray array];
+        for (NSDictionary *ring in rings) {
+            CGMutablePathRef path = CGPathCreateMutable();
+            CGPathAddArc(path, NULL, 8, 8, [ring[@"radius"] doubleValue], -M_PI_2, 3 * M_PI_2, false);
+            for (NSMutableArray *layers in @[tracks, arcs]) {
+                CAShapeLayer *circle = [CAShapeLayer layer];
+                circle.frame = self.bounds;
+                circle.path = path;
+                circle.lineWidth = width;
+                circle.lineCap = kCALineCapRound;
+                circle.fillColor = NULL;
+                [self.layer addSublayer:circle];
+                [layers addObject:circle];
+            }
+            CGPathRelease(path);
+        }
+        _tracks = tracks;
+        _arcs = arcs;
+        [button addSubview:self];
+    }
+    return self;
+}
+
+- (BOOL)isFlipped { return YES; }
+- (NSView *)hitTest:(NSPoint)point { return nil; }
+
+// 每次采样只提交目标弧长和颜色，交给 Core Animation 生成中间帧。
+- (void)showRings:(NSArray *)rings theme:(NSString *)theme animated:(BOOL)animated {
+    NSColor *track = [theme isEqual:@"dark"] ? rgb(0x4d555e) : [NSColor.whiteColor colorWithAlphaComponent:0.48];
+    [CATransaction begin];
+    [CATransaction setDisableActions:!animated];
+    [CATransaction setAnimationDuration:0.25];
+    [CATransaction setAnimationTimingFunction:[CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseOut]];
+    for (NSUInteger i = 0; i < rings.count; i++) {
+        NSArray *c = rings[i][@"color"];
+        double sweep = [rings[i][@"sweep"] doubleValue];
+        CAShapeLayer *arc = _arcs[i];
+        if (!animated) {
+            [arc removeAllAnimations];
+            _tracks[i].strokeColor = track.CGColor;
+        }
+        arc.strokeColor = [NSColor colorWithSRGBRed:[c[0] doubleValue] / 255 green:[c[1] doubleValue] / 255
+                                              blue:[c[2] doubleValue] / 255 alpha:1].CGColor;
+        arc.strokeEnd = sweep / (2 * M_PI);
+        arc.opacity = MIN(1, sweep / 0.05);
+    }
+    [CATransaction commit];
+}
+@end
 
 @interface FlippedView : NSView
 @end
@@ -91,6 +128,8 @@ static NSImage *sectionImage(NSString *key) {
     return image;
 }
 
+static NSTimeInterval transitionDuration;
+
 @interface Card : FlippedView
 @property (nonatomic, strong) NSDictionary *data;
 @end
@@ -98,11 +137,20 @@ static NSImage *sectionImage(NSString *key) {
 @implementation Card {
     NSTextField *_title, *_value, *_detail, *_down;
     NSImageView *_icon;
+    CALayer *_plot;
 }
 
 - (instancetype)initWithFrame:(NSRect)frame {
     if ((self = [super initWithFrame:frame])) {
         CGFloat width = frame.size.width;
+        self.wantsLayer = YES;
+        self.layer.backgroundColor = colors[@"card"].CGColor;
+        self.layer.borderColor = colors[@"cardBorder"].CGColor;
+        self.layer.borderWidth = 1;
+        self.layer.cornerRadius = 10;
+        _plot = [CALayer layer];
+        _plot.frame = CGRectMake(9, 29, width - 18, 16);
+        [self.layer addSublayer:_plot];
         _icon = [[NSImageView alloc] initWithFrame:NSMakeRect(9, 9, 15, 15)];
         _icon.contentTintColor = colors[@"icon"];
         [self addSubview:_icon];
@@ -129,69 +177,121 @@ static NSImage *sectionImage(NSString *key) {
             _detail.alignment = NSTextAlignmentCenter;
         if ([data[@"key"] isEqual:@"gpu"])
             self.toolTip = @"GPU 占用的共享内存、温度和功率";
+        if ([data[@"key"] isEqual:@"cpu"])
+            self.toolTip = @"温度、各核心按活跃时间加权的平均频率和功率";
     }
+    if (data[@"chart"] && ![_data[@"chart"][@"time"] isEqual:data[@"chart"][@"time"]])
+        [self updateChart:data[@"chart"]];
+    else if (data[@"color"] && ![_data[@"meter"] isEqual:data[@"meter"]])
+        [self updateMeter:data];
+    if (![_data[@"title"] isEqual:data[@"title"]])
+        _title.stringValue = data[@"title"];
+    if (![_data[@"value"] isEqual:data[@"value"]])
+        _value.stringValue = data[@"value"];
+    BOOL changed = ![_data[@"detail"] isEqual:data[@"detail"]] || ![_data[@"down"] isEqual:data[@"down"]];
     _data = data;
-    _title.stringValue = data[@"title"];
-    _value.stringValue = data[@"value"];
+    if (!changed)
+        return;
     _detail.stringValue = data[@"detail"];
     _down.stringValue = data[@"down"];
     if (_down.stringValue.length) {
         _detail.font = _down.font = [NSFont systemFontOfSize:11];
         if (_detail.intrinsicContentSize.width + _down.intrinsicContentSize.width > NSWidth(_detail.frame))
             _detail.font = _down.font = [NSFont systemFontOfSize:10];
+    } else if ([data[@"key"] isEqual:@"gpu"] || [data[@"key"] isEqual:@"cpu"]) {
+        _detail.font = [NSFont systemFontOfSize:11];
+        if (_detail.intrinsicContentSize.width > NSWidth(_detail.frame))
+            _detail.font = [NSFont systemFontOfSize:10];
     }
-    self.needsDisplay = YES;
 }
 
-- (void)drawChart:(NSDictionary *)chart {
-    CGFloat width = NSWidth(self.bounds) - 18;
-    CGFloat base = 29 + 16 * [chart[@"base"] doubleValue];
-    [[NSColor.whiteColor colorWithAlphaComponent:0.12] setFill];
-    NSRectFillUsingOperation(NSMakeRect(9, base, width, 1), NSCompositingOperationSourceOver);
+// 每批采样只提交一次路径。两端的点已按时间对齐，由 Core Animation 补间。
+static CGMutablePathRef linePath(NSArray *points, CGFloat width, CGFloat base, BOOL fill) {
+    CGMutablePathRef path = CGPathCreateMutable();
+    for (NSArray *point in points) {
+        CGFloat x = [point[0] doubleValue] * width, y = [point[1] doubleValue] * 16;
+        if (CGPathIsEmpty(path))
+            CGPathMoveToPoint(path, NULL, x, y);
+        else
+            CGPathAddLineToPoint(path, NULL, x, y);
+    }
+    if (fill) {
+        CGPathAddLineToPoint(path, NULL, width, base);
+        CGPathAddLineToPoint(path, NULL, [points.firstObject[0] doubleValue] * width, base);
+        CGPathCloseSubpath(path);
+    }
+    return path;
+}
+
+- (void)updateChart:(NSDictionary *)chart {
+    CGFloat width = CGRectGetWidth(_plot.bounds), base = [chart[@"base"] doubleValue] * 16;
+    [CATransaction begin];
+    [CATransaction setDisableActions:YES];
+    if (!_plot.sublayers.count) {
+        CALayer *axis = [CALayer layer];
+        axis.frame = CGRectMake(0, base, width, 1);
+        axis.backgroundColor = [NSColor.whiteColor colorWithAlphaComponent:0.12].CGColor;
+        [_plot addSublayer:axis];
+    }
+    NSUInteger index = 1;
     for (NSDictionary *line in chart[@"lines"]) {
-        NSBezierPath *path = [NSBezierPath bezierPath];
-        CGFloat start = 0;
-        for (NSArray *point in line[@"points"]) {
-            NSPoint p = NSMakePoint(9 + width * [point[0] doubleValue], 29 + 16 * [point[1] doubleValue]);
-            if (path.empty) {
-                start = p.x;
-                [path moveToPoint:p];
-            } else {
-                [path lineToPoint:p];
-            }
-        }
         NSColor *color = hexColor(line[@"color"]);
-        [color setStroke];
-        path.lineWidth = 1.6;
-        path.lineJoinStyle = NSLineJoinStyleRound;
-        [path stroke];
-        [path lineToPoint:NSMakePoint(9 + width, base)];
-        [path lineToPoint:NSMakePoint(start, base)];
-        [[color colorWithAlphaComponent:[line[@"opacity"] doubleValue]] setFill];
-        [path fill];
+        for (int part = 0; part < 2; part++) {
+            BOOL fill = part == 0;
+            CAShapeLayer *shape;
+            if (index < _plot.sublayers.count) {
+                shape = (CAShapeLayer *)_plot.sublayers[index];
+            } else {
+                shape = [CAShapeLayer layer];
+                shape.frame = _plot.bounds;
+                shape.lineJoin = kCALineJoinRound;
+                shape.lineWidth = 1.6;
+                shape.strokeColor = fill ? NULL : color.CGColor;
+                shape.fillColor = fill ? [color colorWithAlphaComponent:[line[@"opacity"] doubleValue]].CGColor : NULL;
+                [_plot addSublayer:shape];
+            }
+            index++;
+            CGPathRef path = linePath(line[@"points"], width, base, fill);
+            if (!shape.path || !CGPathEqualToPath(shape.path, path)) {
+                shape.path = path;
+                if (_data && self.window.visible && line[@"from"]) {
+                    CGPathRef from = linePath(line[@"from"], width, base, fill);
+                    CABasicAnimation *move = [CABasicAnimation animationWithKeyPath:@"path"];
+                    move.fromValue = (__bridge id)from;
+                    move.toValue = (__bridge id)path;
+                    move.duration = transitionDuration;
+                    move.timingFunction = [CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseOut];
+                    [shape addAnimation:move forKey:@"path"];
+                    CGPathRelease(from);
+                }
+            }
+            CGPathRelease(path);
+        }
     }
+    while (_plot.sublayers.count > index)
+        [_plot.sublayers.lastObject removeFromSuperlayer];
+    [CATransaction commit];
 }
 
-- (void)drawRect:(NSRect)dirty {
-    NSBezierPath *card = [NSBezierPath bezierPathWithRoundedRect:NSInsetRect(self.bounds, 0.5, 0.5)
-                                                       xRadius:10 yRadius:10];
-    [colors[@"card"] setFill];
-    [card fill];
-    [colors[@"cardBorder"] setStroke];
-    [card stroke];
-    if (_data[@"chart"]) {
-        [self drawChart:_data[@"chart"]];
-    } else {
-        NSRect bar = NSMakeRect(9, 34, NSWidth(self.bounds) - 18, 8);
-        [[NSColor.whiteColor colorWithAlphaComponent:0.16] setFill];
-        [[NSBezierPath bezierPathWithRoundedRect:bar xRadius:4 yRadius:4] fill];
-        [hexColor(_data[@"color"]) setFill];
-        CGFloat usage = [_data[@"meter"] doubleValue];
-        if (usage <= 0)
-            return;
-        bar.size.width = 8 + (bar.size.width - 8) * MIN(1, usage / 100);
-        [[NSBezierPath bezierPathWithRoundedRect:bar xRadius:4 yRadius:4] fill];
+- (void)updateMeter:(NSDictionary *)data {
+    [CATransaction begin];
+    [CATransaction setDisableActions:!_data || !self.window.visible];
+    [CATransaction setAnimationDuration:transitionDuration];
+    [CATransaction setAnimationTimingFunction:[CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseOut]];
+    if (!_plot.sublayers.count) {
+        _plot.frame = CGRectMake(9, 34, NSWidth(self.bounds) - 18, 8);
+        _plot.cornerRadius = 4;
+        _plot.backgroundColor = [NSColor.whiteColor colorWithAlphaComponent:0.16].CGColor;
+        CALayer *fill = [CALayer layer];
+        fill.cornerRadius = 4;
+        fill.anchorPoint = CGPointZero;
+        fill.backgroundColor = hexColor(data[@"color"]).CGColor;
+        [_plot addSublayer:fill];
     }
+    CGFloat percent = [data[@"meter"] doubleValue];
+    CGFloat width = percent <= 0 ? 0 : 8 + (NSWidth(_plot.bounds) - 8) * MIN(1, percent / 100);
+    _plot.sublayers.firstObject.bounds = CGRectMake(0, 0, width, 8);
+    [CATransaction commit];
 }
 @end
 
@@ -277,7 +377,7 @@ static NSView *groupBox(NSView *body, CGFloat y, CGFloat height) {
 @end
 
 @implementation ProcessRow {
-    NSView *_fill;
+    CALayer *_fill;
     NSTextField *_name, *_pid, *_value;
     NSImageView *_icon;
     PanelButton *_end;
@@ -286,7 +386,12 @@ static NSView *groupBox(NSView *body, CGFloat y, CGFloat height) {
 - (instancetype)initWithFrame:(NSRect)frame target:(id)target action:(SEL)action {
     if ((self = [super initWithFrame:frame])) {
         CGFloat width = frame.size.width;
-        _fill = box(self, NSZeroRect, @"fill", 4);
+        self.wantsLayer = YES;
+        _fill = [CALayer layer];
+        _fill.anchorPoint = CGPointZero;
+        _fill.backgroundColor = colors[@"fill"].CGColor;
+        _fill.cornerRadius = 4;
+        [self.layer addSublayer:_fill];
         _icon = [[NSImageView alloc] initWithFrame:NSMakeRect(7, 9, 19, 18)];
         [self addSubview:_icon];
         _name = label(self, NSMakeRect(31, 2, width - 152, 17), 12, YES);
@@ -318,9 +423,17 @@ static NSView *groupBox(NSView *body, CGFloat y, CGFloat height) {
         _end.alphaValue = _end.enabled ? 1 : 0.34;
         _end.toolTip = _end.enabled ? @"请求应用正常退出" : @"仅支持退出当前用户的桌面应用";
     }
+    if (![_row[@"width"] isEqual:row[@"width"]]) {
+        [CATransaction begin];
+        [CATransaction setDisableActions:!_row || !self.window.visible];
+        [CATransaction setAnimationDuration:transitionDuration];
+        [CATransaction setAnimationTimingFunction:[CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseOut]];
+        _fill.bounds = CGRectMake(0, 0, [row[@"width"] doubleValue], NSHeight(self.bounds));
+        [CATransaction commit];
+    }
+    if (![_row[@"value"] isEqual:row[@"value"]])
+        _value.stringValue = row[@"value"];
     _row = row;
-    _value.stringValue = row[@"value"];
-    _fill.frame = NSMakeRect(0, 0, [row[@"width"] doubleValue], NSHeight(self.bounds));
 }
 @end
 
@@ -347,6 +460,7 @@ static NSView *groupBox(NSView *body, CGFloat y, CGFloat height) {
         _onChange = [onChange copy];
         _layout = model[@"panel"].toDictionary;
         _width = [_layout[@"width"] doubleValue];
+        transitionDuration = [_layout[@"transitionMs"] doubleValue] / 1000;
         NSMutableDictionary *palette = [NSMutableDictionary dictionary];
         [model[@"colors"].toDictionary enumerateKeysAndObjectsUsingBlock:^(NSString *key, NSString *hex, BOOL *stop) {
             palette[key] = hexColor(hex);
@@ -694,12 +808,13 @@ static NSView *groupBox(NSView *body, CGFloat y, CGFloat height) {
         _status.stringValue = @"进程已变化或无法退出";
 }
 
-- (void)refresh {
+- (void)refreshDetails:(BOOL)details {
     if (_showingSettings)
         return;
-    NSArray *data = [_model invokeMethod:@"cards" withArguments:@[]].toArray;
+    NSArray *data = [_model invokeMethod:@"cards" withArguments:@[details ? @"details" : @"usage"]].toArray;
     for (NSUInteger i = 0; i < _cards.count; ++i)
         _cards[i].data = data[i];
-    [self renderProcesses];
+    if (details)
+        [self renderProcesses];
 }
 @end

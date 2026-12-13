@@ -1,0 +1,8 @@
+{
+  "name": "panel-stats-gnome-types",
+  "private": true,
+  "type": "module",
+  "devDependencies": {
+    "@girs/gnome-shell": "51.0.1"
+  }
+}

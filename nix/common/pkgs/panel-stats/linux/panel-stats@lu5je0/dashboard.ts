@@ -8,11 +8,27 @@ import St from 'gi://St';
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 import * as PopupMenu from 'resource:///org/gnome/shell/ui/popupMenu.js';
 
-import {Monitor, terminate} from './monitor.js';
+import {Monitor, terminate, type DeviceSample, type LinuxProcess} from './monitor.ts';
 import {
-    addPoint, chart, COLORS, formatBytes, formatCpu, formatGpu, formatMemory, formatRate, INTERVALS,
+    addPoint, cardKeys, chartReader, type Plot, sectionKeys, COLORS, formatBytes, formatCpu, formatGpu, formatMemory, formatRate, INTERVALS,
     PANEL, preferences, processDisplay, SECTIONS, topProcesses, WORKER_SECTIONS,
-} from './stats.js';
+} from '../../shared/stats.ts';
+
+import type {
+    Card, Charts, History, Network, Preferences, Reading, Section, Sort, Usage,
+} from '../../shared/types.ts';
+
+type Paint = (cr: Cairo.Context, width: number, height: number) => void;
+type Tile = ReturnType<typeof card>;
+type AppProcess = LinuxProcess & {app?: Shell.App; title: string; icon: string};
+type Choice = 'interval' | 'statusTheme';
+
+// Shell 51 用选项对象控制过渡，并允许传 null 解除锚定。@girs 仍声明为旧签名。
+type PanelMenu = PopupMenu.PopupMenu & {
+    open(options: {animate: boolean}): void;
+    close(options: {animate: boolean}): void;
+    actor: {setPosition(anchor: null, alignment: number): void};
+};
 
 const CENTER = Clutter.ActorAlign.CENTER;
 const END = Clutter.ActorAlign.END;
@@ -32,35 +48,35 @@ function loadPreferences() {
     }
 }
 
-const ICONS = Gio.File.new_for_uri(import.meta.url).get_parent().get_child('icons');
+const ICONS = Gio.File.new_for_uri(import.meta.url).get_parent()!.get_child('icons');
 
-function add(parent, child) {
+function add<T extends Clutter.Actor>(parent: Clutter.Actor, child: T): T {
     parent.add_child(child);
     return child;
 }
 
-function box(parent, style = '', vertical = false) {
+function box(parent: Clutter.Actor, style = '', vertical = false) {
     return add(parent, new St.BoxLayout({
         orientation: vertical ? Clutter.Orientation.VERTICAL : Clutter.Orientation.HORIZONTAL,
         style,
     }));
 }
 
-function label(parent, text, style = '') {
+function label(parent: Clutter.Actor, text: string, style = '') {
     return add(parent, new St.Label({text, style, y_align: CENTER}));
 }
 
-function field(parent, width) {
+function field(parent: Clutter.Actor, width: number) {
     const value = new St.Label({x_expand: true, x_align: END, y_align: CENTER, style: MUTED});
     add(parent, new St.Bin({child: value, x_expand: false, style: `font-size: 11px; min-width: ${width}em;`}));
     return value;
 }
 
-function icon(name, size) {
+function icon(name: string, size: number) {
     return new St.Icon({icon_name: name, icon_size: size, y_align: CENTER, style: `color: ${COLORS.icon};`});
 }
 
-function button(parent, text, action, symbol = null) {
+function button(parent: Clutter.Actor, text: string, action: () => void, symbol?: string) {
     const control = add(parent, new St.Button({
         accessible_name: text, can_focus: true, y_align: CENTER,
         child: symbol ? icon(symbol, 15) : new St.Label({text}),
@@ -72,18 +88,18 @@ function button(parent, text, action, symbol = null) {
             (control.checked ? `${COLORS.active}; color: ${COLORS.selected};` :
                 selected ? `${COLORS.hover};` : `${COLORS.control};`);
     };
-    for (const signal of ['notify::hover', 'notify::checked', 'key-focus-in', 'key-focus-out'])
+    for (const signal of ['notify::hover', 'notify::checked', 'key-focus-in', 'key-focus-out'] as const)
         control.connect(signal, paint);
     paint();
     control.connect('clicked', action);
     return control;
 }
 
-function divider(parent) {
+function divider(parent: Clutter.Actor) {
     return add(parent, new St.Widget({style: `height: 1px; background-color: ${COLORS.divider};`}));
 }
 
-function drawing(parent, height, paint) {
+function drawing(parent: Clutter.Actor, height: number, paint: Paint) {
     const area = add(parent, new St.DrawingArea({style: `height: ${height}px;`}));
     area.connect('repaint', () => {
         const cr = area.get_context();
@@ -96,22 +112,47 @@ function drawing(parent, height, paint) {
     return area;
 }
 
-function color(cr, hex, opacity = 1) {
+function color(cr: Cairo.Context, hex: string, opacity = 1) {
     const n = Number.parseInt(hex.slice(1), 16);
     cr.setSourceRGBA((n >> 16) / 255, ((n >> 8) & 255) / 255, (n & 255) / 255, opacity);
 }
 
-function plot(cr, width, height, samples, kind) {
-    const {base, lines} = chart(kind, samples);
-    const y = value => 1 + value * (height - 2);
+function transition(actor: Clutter.Actor, frame: (t: number) => void) {
+    const timeline = Clutter.Timeline.new_for_actor(actor, PANEL.transitionMs);
+    timeline.set_progress_mode(Clutter.AnimationMode.EASE_OUT_QUAD);
+    timeline.connect('new-frame', () => frame(timeline.get_progress()));
+    actor.connect('notify::mapped', () => {
+        if (!actor.mapped && timeline.is_playing()) {
+            timeline.stop();
+            frame(1);
+        }
+    });
+    actor.connect('destroy', () => timeline.stop());
+    return (animate: boolean) => {
+        timeline.stop();
+        if (animate && actor.mapped) {
+            timeline.rewind();
+            timeline.start();
+        } else {
+            frame(1);
+        }
+    };
+}
+
+function plot(cr: Cairo.Context, width: number, height: number, {base, lines}: Plot, t: number) {
+    const y = (value: number) => 1 + value * (height - 2);
     color(cr, '#ffffff', 0.12);
     cr.rectangle(0, y(base), width, 1);
     cr.fill();
-    for (const {color: tint, opacity, points} of lines) {
-        const start = width * points[0][0];
-        cr.moveTo(start, y(points[0][1]));
+    for (const {color: tint, opacity, points, from} of lines) {
+        const at = (i: number, axis: number) => {
+            const end = points[i][axis];
+            return from && t < 1 ? end + (from[i][axis] - end) * (1 - t) : end;
+        };
+        const start = width * at(0, 0);
+        cr.moveTo(start, y(at(0, 1)));
         for (let i = 1; i < points.length; i++)
-            cr.lineTo(width * points[i][0], y(points[i][1]));
+            cr.lineTo(width * at(i, 0), y(at(i, 1)));
         cr.setLineJoin(Cairo.LineJoin.ROUND);
         cr.setLineWidth(1.6);
         color(cr, tint);
@@ -123,7 +164,7 @@ function plot(cr, width, height, samples, kind) {
     }
 }
 
-function meter(cr, width, height, percent, tint) {
+function meter(cr: Cairo.Context, width: number, height: number, percent: number, tint: string) {
     const r = height / 2;
     cr.setLineWidth(height);
     cr.setLineCap(Cairo.LineCap.ROUND);
@@ -139,32 +180,52 @@ function meter(cr, width, height, percent, tint) {
     }
 }
 
-function sectionIcon(key) {
+function sectionIcon(key: Card) {
     const file = ICONS.get_child(`${key}.svg`);
     return new St.Icon({gicon: new Gio.FileIcon({file}), icon_size: 15, y_align: CENTER});
 }
 
-function card(parent, key, paint, bar = false) {
+function card(parent: Clutter.Actor, key: Card, read: () => Plot | number) {
     const tile = box(parent, CARD, true);
     tile.x_expand = true;
     const heading = box(tile, 'spacing: 5px;');
     add(heading, sectionIcon(key));
     label(heading, SECTIONS[key], BOLD + 'font-size: 13px;').x_expand = true;
     const value = label(heading, '–', BOLD + 'font-size: 14px;');
-    const chart = drawing(tile, bar ? 8 : 18, paint);
-    if (bar)
-        chart.style += 'margin: 5px 0;';
+    let target = read();
+    let from = 0, progress = 1;
+    const percent = () => typeof target === 'number' ? from + (target - from) * progress : 0;
+    const area = drawing(tile, typeof target === 'number' ? 8 : 18, (cr, w, h) => {
+        if (typeof target === 'number')
+            meter(cr, w, h, percent(), key === 'gpu' ? COLORS.gpu : COLORS.memory);
+        else
+            plot(cr, w, h, target, progress);
+    });
+    if (typeof target === 'number')
+        area.style += 'margin: 5px 0;';
+    const play = transition(area, t => {
+        progress = t;
+        area.queue_repaint();
+    });
+    const refresh = () => {
+        const next = read();
+        if (next === target)
+            return;
+        from = percent();
+        target = next;
+        play(typeof next === 'number' || !!next.lines[0]?.from);
+    };
     const footer = box(tile, 'spacing: 0;');
-    return {tile, value, chart, footer};
+    return {tile, value, refresh, footer};
 }
 
-function networkName(network) {
+function networkName(network: Network) {
     const names = [...network.keys()].map(name =>
         name.startsWith('wl') ? 'Wi-Fi' : /^(en|eth)/.test(name) ? '以太网' : name);
     return [...new Set(names)].join(' · ') || '未连接';
 }
 
-const APP_NAMES = {
+const APP_NAMES: Record<string, [string, string]> = {
     chrome: ['Google Chrome', 'google-chrome'],
     'google-chrome': ['Google Chrome', 'google-chrome'],
     chromium: ['Chromium', 'chromium'],
@@ -179,27 +240,43 @@ const APP_NAMES = {
     nautilus: ['文件', 'org.gnome.Nautilus'],
 };
 
-function identify(rows) {
-    const apps = new Map();
+function identify(rows: LinuxProcess[]): AppProcess[] {
+    const apps = new Map<number, Shell.App>();
     for (const app of Shell.AppSystem.get_default().get_running()) {
         for (const pid of app.get_pids())
             apps.set(pid, app);
     }
-    for (const row of rows) {
+    return rows.map(row => {
         const key = row.name.toLowerCase().replace(/[0-9.]+$/, '');
         const known = Object.hasOwn(APP_NAMES, key) ? APP_NAMES[key] : null;
-        row.app = apps.get(row.pid);
-        row.title = row.app?.get_name() ?? known?.[0] ?? row.name;
-        row.icon = known?.[1] ?? 'application-x-executable-symbolic';
-    }
+        const app = apps.get(row.pid);
+        const title = app?.get_name() ?? known?.[0] ?? row.name;
+        return {...row, app, title, icon: known?.[1] ?? 'application-x-executable-symbolic'};
+    });
 }
 
 class ProcessRow {
-    constructor(parent, request) {
+    private actor: St.Widget;
+    private resize: (animate: boolean) => void;
+    private width = 0;
+    private from = 0;
+    private current = 0;
+    private icon: St.Bin;
+    private title: St.Label;
+    private pid: St.Label;
+    private value: St.Label;
+    private end: St.Button;
+    private row: AppProcess | null = null;
+
+    constructor(parent: Clutter.Actor, request: (row: AppProcess | null) => void) {
         this.actor = add(parent, new St.Widget({layout_manager: new Clutter.BinLayout(),
             style: `height: ${ROW_HEIGHT}px;`}));
-        this.fill = add(this.actor, new St.Widget({x_expand: true, x_align: Clutter.ActorAlign.START,
-            y_expand: true}));
+        const fill = add(this.actor, new St.Widget({x_expand: true, y_expand: true, scale_x: 0,
+            style: `background-color: ${COLORS.fill}; border-radius: 4px;`}));
+        this.resize = transition(fill, t => {
+            this.current = this.from + (this.width - this.from) * t;
+            fill.scale_x = this.current / CONTENT_WIDTH;
+        });
         const line = box(this.actor, 'spacing: 7px; padding: 0 2px 0 7px;');
         line.x_expand = line.y_expand = true;
         this.icon = add(line, new St.Bin({y_align: CENTER, style: 'width: 19px;'}));
@@ -212,7 +289,7 @@ class ProcessRow {
         this.end = button(line, '结束', () => request(this.row));
     }
 
-    show(row, sort, max) {
+    show(row: AppProcess | undefined, sort: Sort, max: number) {
         this.actor.visible = !!row;
         if (!row) {
             this.row = null;
@@ -225,26 +302,80 @@ class ProcessRow {
             const app = row.app ?? Shell.AppSystem.get_default().lookup_app(row.icon + '.desktop');
             this.icon.child = app?.create_icon_texture(18) ?? icon(row.icon, 18);
         }
-        this.row = row;
         this.end.reactive = this.end.can_focus = row.canEnd;
         this.end.opacity = row.canEnd ? 255 : 85;
         this.end.accessible_name = row.canEnd ? `结束 ${row.title} ${row.pid}` : '受保护的进程';
         const {value, width} = processDisplay(row, sort, max);
         this.value.text = value;
-        this.fill.style = `width: ${width}px; background-color: ${COLORS.fill}; border-radius: 4px;`;
+        if (width !== this.width) {
+            this.from = this.current;
+            this.width = width;
+            this.resize(!!this.row);
+        }
+        this.row = row;
     }
 }
 
 export class Dashboard {
-    constructor(menu, history, onChange) {
-        this.menu = menu;
+    readonly prefs = loadPreferences();
+    readonly visible = this.prefs.visible;
+    private menu: PanelMenu;
+    private onChange: (key: Section | Choice) => void;
+    private sort: Sort = 'cpu';
+    private processes: AppProcess[] = [];
+    private diskHistory: Charts['disk'] = [];
+    private fanHistory: Charts['fan'] = [];
+    private enabled: Section[] = [];
+    private monitor: Monitor | null = null;
+    private failed = false;
+    private pending: AppProcess | null = null;
+    private repositionId = 0;
+    private used = 0;
+    private gpuBusy = 0;
+    private switches = new Map<Section, St.Button>();
+    private handle: St.Bin;
+    private scroll: St.ScrollView;
+    private overview: St.BoxLayout;
+    private gridDivider: St.Widget;
+    private listSection: St.BoxLayout;
+    private noItems: St.Label;
+    private lines!: St.BoxLayout[];
+    private rows!: ProcessRow[];
+    private search!: St.Entry;
+    private pin!: St.Button;
+    private settings!: St.Button;
+    private back!: St.Button;
+    private cpuTab!: St.Button;
+    private ramTab!: St.Button;
+    private cancel!: St.Button;
+    private accept!: St.Button;
+    private launch!: St.Button;
+    private options!: St.BoxLayout;
+    private grid!: St.BoxLayout;
+    private hidden!: St.BoxLayout;
+    private title!: St.Label;
+    private cpuDetail!: St.Label;
+    private bytes!: St.Label;
+    private up!: St.Label;
+    private down!: St.Label;
+    private free!: St.Label;
+    private vram!: St.Label;
+    private gpuTemp!: St.Label;
+    private gpuPower!: St.Label;
+    private channel!: St.Label;
+    private count!: St.Label;
+    private empty!: St.Label;
+    private status!: St.Label;
+    private cpu!: Tile;
+    private memory!: Tile;
+    private network!: Tile;
+    private disk!: Tile;
+    private gpu!: Tile;
+    private fan!: Tile;
+
+    constructor(menu: PopupMenu.PopupMenu, history: History, onChange: (key: Section | Choice) => void) {
+        this.menu = menu as PanelMenu;
         this.onChange = onChange;
-        this.sort = 'cpu';
-        this.prefs = loadPreferences();
-        this.visible = this.prefs.visible;
-        this.processes = [];
-        this.diskHistory = [];
-        this.fanHistory = [];
         menu.actor.add_style_class_name('panel-stats-menu');
         menu.box.style = 'padding: 5px 11px;';
         this.handle = add(menu.box, new St.Bin({
@@ -274,7 +405,7 @@ export class Dashboard {
         this.layout();
     }
 
-    toolbar(root) {
+    toolbar(root: St.BoxLayout) {
         const tools = box(root, 'spacing: 6px;');
         this.title = label(tools, '系统监控', BOLD + 'font-size: 14px;');
         this.title.x_expand = true;
@@ -287,7 +418,7 @@ export class Dashboard {
         this.settings = button(tools, '监控设置', () => this.showSettings(true), 'preferences-system-symbolic');
     }
 
-    settingsPage(pages) {
+    settingsPage(pages: St.BoxLayout) {
         this.options = box(pages, 'spacing: 8px;', true);
         this.options.hide();
         const header = box(this.options);
@@ -299,8 +430,8 @@ export class Dashboard {
         divider(this.options);
         label(this.options, '显示项目', MUTED);
         const switches = box(this.options, CARD + 'padding: 0 12px; spacing: 0;', true);
-        this.switches = {};
-        for (const [key, name] of Object.entries(SECTIONS)) {
+        for (const key of sectionKeys) {
+            const name = SECTIONS[key];
             if (key !== 'cpu')
                 divider(switches);
             const row = new St.BoxLayout({x_expand: true, style: 'spacing: 10px;'});
@@ -319,11 +450,11 @@ export class Dashboard {
                     `background-color: ${control.checked ? COLORS.switchOn : COLORS.switchOff};`;
             };
             control.connect('clicked', () => this.toggle(key));
-            for (const signal of ['notify::hover', 'notify::checked', 'key-focus-in', 'key-focus-out'])
+            for (const signal of ['notify::hover', 'notify::checked', 'key-focus-in', 'key-focus-out'] as const)
                 control.connect(signal, paint);
             control.checked = this.visible[key];
             paint();
-            this.switches[key] = control;
+            this.switches.set(key, control);
         }
         label(this.options, '采样', MUTED);
         this.choiceRow('进程与设备刷新间隔', 'interval', INTERVALS.map(seconds => [seconds, `${seconds} 秒`]));
@@ -331,7 +462,7 @@ export class Dashboard {
         this.choiceRow('状态栏主题', 'statusTheme', [['dark', '深底'], ['white', '浅底']]);
     }
 
-    choiceRow(title, key, options) {
+    choiceRow<K extends Choice>(title: string, key: K, options: [Preferences[K], string][]) {
         const row = box(this.options, CARD + 'padding: 12px; spacing: 6px;');
         label(row, title, 'font-size: 12px;').x_expand = true;
         const choices = options.map(([value, text]) => {
@@ -349,7 +480,7 @@ export class Dashboard {
         });
     }
 
-    showSettings(show) {
+    showSettings(show: boolean) {
         this.confirm(null);
         if (show) {
             const scale = St.ThemeContext.get_for_stage(global.stage).scale_factor;
@@ -365,17 +496,16 @@ export class Dashboard {
         try {
             GLib.file_set_contents(PREFS, JSON.stringify(this.prefs));
         } catch (error) {
-            Main.notify('无法保存面板设置', error.message);
+            Main.notify('无法保存面板设置', error instanceof Error ? error.message : String(error));
         }
     }
 
     layout() {
-        const cards = Object.keys(SECTIONS).filter(key => key !== 'processes');
         let count = 0;
-        for (const key of cards) {
+        for (const key of cardKeys) {
             const tile = this[key].tile;
             const line = this.visible[key] ? this.lines[Math.floor(count++ / 2)] : this.hidden;
-            tile.get_parent().remove_child(tile);
+            tile.get_parent()?.remove_child(tile);
             line.add_child(tile);
         }
         this.lines.forEach((line, i) => line.visible = i * 2 < count);
@@ -386,9 +516,9 @@ export class Dashboard {
         this.enabled = WORKER_SECTIONS.filter(key => this.visible[key]);
     }
 
-    toggle(key) {
+    toggle(key: Section) {
         this.visible[key] = !this.visible[key];
-        this.switches[key].checked = this.visible[key];
+        this.switches.get(key)!.checked = this.visible[key];
         this.layout();
         this.save();
         this.onChange(key);
@@ -414,7 +544,7 @@ export class Dashboard {
             const pan = new Clutter.PanGesture();
             pan.set_required_button(Clutter.BUTTON_PRIMARY);
             pan.set_begin_threshold(0);
-            let startX, startY;
+            let startX = 0, startY = 0;
             pan.connect('recognize', () => {
                 startX = actor.x;
                 startY = actor.y;
@@ -440,7 +570,7 @@ export class Dashboard {
         global.display.connectObject('workareas-changed', keepVisible, actor);
     }
 
-    movePanel(x, y, monitor) {
+    movePanel(x: number, y: number, monitor: number) {
         const {actor} = this.menu;
         const area = Main.layoutManager.getWorkAreaForMonitor(monitor);
         actor.set_position(
@@ -467,22 +597,21 @@ export class Dashboard {
         }
     }
 
-    cards(root, history) {
+    cards(root: St.BoxLayout, history: History) {
         const grid = this.grid = box(root, `spacing: ${PANEL.cardGap}px;`, true);
         const pair = () => {
             const line = box(grid, `spacing: ${PANEL.columnGap}px;`);
             line.layout_manager.homogeneous = true;
             return line;
         };
-        const plotter = (kind, samples) =>
-            (cr, w, h) => plot(cr, w, h, samples, kind);
+        const read = chartReader();
+        const plotter = <K extends keyof Charts>(kind: K, samples: Charts[K]) => () => read(kind, samples);
         const top = pair();
         this.cpu = card(top, 'cpu', plotter('cpu', history.cpu));
-        this.temperature = field(this.cpu.footer, 3.2);
-        label(this.cpu.footer, '  · ', MUTED);
-        this.power = field(this.cpu.footer, 4.1);
-        this.memory = card(top, 'memory',
-            (cr, w, h) => meter(cr, w, h, this.used, COLORS.memory), true);
+        this.cpuDetail = label(this.cpu.footer, '', MUTED);
+        this.cpuDetail.x_expand = true;
+        this.cpuDetail.x_align = CENTER;
+        this.memory = card(top, 'memory', () => this.used);
         this.bytes = label(this.memory.footer, '– / – GiB', MUTED);
 
         const middle = pair();
@@ -496,8 +625,7 @@ export class Dashboard {
         this.free = label(this.disk.footer, '可用 –', MUTED);
 
         const bottom = pair();
-        this.gpu = card(bottom, 'gpu',
-            (cr, w, h) => meter(cr, w, h, this.gpuBusy, COLORS.gpu), true);
+        this.gpu = card(bottom, 'gpu', () => this.gpuBusy);
         this.vram = field(this.gpu.footer, 4.2);
         label(this.gpu.footer, '  · ', MUTED);
         this.gpuTemp = field(this.gpu.footer, 3.1);
@@ -510,7 +638,7 @@ export class Dashboard {
         this.hidden.hide();
     }
 
-    list(root) {
+    list(root: St.BoxLayout) {
         const header = box(root, 'spacing: 9px;');
         label(header, '进程', BOLD + 'font-size: 14px;');
         this.count = label(header, '–', MUTED);
@@ -526,16 +654,16 @@ export class Dashboard {
         this.rows = Array.from({length: ROWS}, () => new ProcessRow(list, row => this.confirm(row)));
     }
 
-    changeSort(sort) {
+    changeSort(sort: Sort) {
         this.sort = sort;
         this.cpuTab.checked = sort === 'cpu';
-        this.cpuTab.child.text = this.cpuTab.checked ? 'CPU ↓' : 'CPU';
+        (this.cpuTab.child as St.Label).text = this.cpuTab.checked ? 'CPU ↓' : 'CPU';
         this.ramTab.checked = sort === 'rss';
-        this.ramTab.child.text = this.ramTab.checked ? '内存 ↓' : '内存';
+        (this.ramTab.child as St.Label).text = this.ramTab.checked ? '内存 ↓' : '内存';
         this.confirm(null);
     }
 
-    footer(root) {
+    footer(root: St.BoxLayout) {
         const footer = box(root, 'spacing: 6px; height: 23px;');
         this.status = label(footer, '', MUTED);
         this.status.x_expand = true;
@@ -556,7 +684,7 @@ export class Dashboard {
         this.confirm(null);
     }
 
-    confirm(row) {
+    confirm(row: AppProcess | null) {
         this.pending = row;
         this.accept.visible = this.cancel.visible = !!row;
         this.launch.visible = !row;
@@ -577,7 +705,7 @@ export class Dashboard {
             if (monitor === this.monitor)
                 this.poll(true);
         } catch (error) {
-            Main.notify('无法结束进程', `${row.title}（${row.pid}） · ${error.message}`);
+            Main.notify('无法结束进程', `${row.title}（${row.pid}） · ${error instanceof Error ? error.message : String(error)}`);
         }
     }
 
@@ -593,7 +721,7 @@ export class Dashboard {
         this.rows.forEach((row, i) => row.show(top[i], this.sort, max));
     }
 
-    setOpen(open) {
+    setOpen(open: boolean) {
         if (!open) {
             this.monitor?.stop();
             this.monitor = null;
@@ -641,8 +769,7 @@ export class Dashboard {
             this.failed = false;
             this.updateDevices(sample);
             if (sample.processes) {
-                this.processes = sample.processes;
-                identify(this.processes);
+                this.processes = identify(sample.processes);
                 this.render();
             }
         } catch (error) {
@@ -658,21 +785,18 @@ export class Dashboard {
         }
     }
 
-    updateDevices({gpu = {}, rpm, fan, disk, free}) {
+    updateDevices({gpu = {}, rpm, fan, disk, free}: DeviceSample) {
         if (this.visible.gpu) {
             this.gpuBusy = gpu.busy ?? 0;
             [this.gpu.value.text, this.vram.text, this.gpuTemp.text, this.gpuPower.text] = formatGpu(gpu);
-            this.gpu.chart.queue_repaint();
+            this.gpu.refresh();
         }
         if (this.visible.fan) {
             this.fan.value.text = `${rpm ?? '–'} RPM`;
             this.channel.text = fan ? `主板风扇 ${fan}` : '主板风扇';
-            if (rpm != null) {
-                this.fanHistory.push({rpm});
-                if (this.fanHistory.length > 60)
-                    this.fanHistory.shift();
-            }
-            this.fan.chart.queue_repaint();
+            if (rpm != null)
+                addPoint(this.fanHistory, GLib.get_monotonic_time() / 1e6, {rpm});
+            this.fan.refresh();
         }
         if (this.visible.disk) {
             this.free.text = `可用 ${formatBytes(free)}`;
@@ -681,26 +805,26 @@ export class Dashboard {
                 const time = GLib.get_monotonic_time() / 1e6;
                 addPoint(this.diskHistory, time, disk);
             }
-            this.disk.chart.queue_repaint();
+            this.disk.refresh();
         }
     }
 
-    update({cpu, memory, network, rates}, temperature, watts) {
+    update({cpu, memory, network, rates}: Usage, temperature?: Reading, watts?: Reading, mhz?: Reading) {
         if (this.visible.cpu) {
-            [this.temperature.text, this.power.text, this.cpu.value.text] = formatCpu(cpu?.busy, temperature, watts);
-            this.cpu.chart.queue_repaint();
+            [this.cpu.value.text, this.cpuDetail.text] = formatCpu(cpu?.busy, temperature, watts, mhz);
+            this.cpu.refresh();
         }
         if (this.visible.memory) {
             this.used = memory?.percent ?? 0;
             this.memory.value.text = `${memory?.percent ?? '–'}%`;
             this.bytes.text = formatMemory(memory);
-            this.memory.chart.queue_repaint();
+            this.memory.refresh();
         }
         if (this.visible.network && network && rates) {
             this.network.value.text = networkName(network);
             this.up.text = `↑ ${formatRate(rates.up)}`;
             this.down.text = `↓ ${formatRate(rates.down)}`;
-            this.network.chart.queue_repaint();
+            this.network.refresh();
         }
     }
 }

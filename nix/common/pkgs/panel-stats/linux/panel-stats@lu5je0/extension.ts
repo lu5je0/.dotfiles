@@ -1,5 +1,5 @@
 import Cairo from 'cairo';
-import Clutter from 'gi://Clutter';
+import type Clutter from 'gi://Clutter';
 import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
 import St from 'gi://St';
@@ -7,10 +7,13 @@ import St from 'gi://St';
 import {Extension} from 'resource:///org/gnome/shell/extensions/extension.js';
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 import * as PanelMenu from 'resource:///org/gnome/shell/ui/panelMenu.js';
-import {Dashboard} from './dashboard.js';
+import type {PopupMenu} from 'resource:///org/gnome/shell/ui/popupMenu.js';
+import type {History, Reading, Ring, Theme, Usage} from '../../shared/types.ts';
+import type {EnergySample} from './linux.ts';
+import {Dashboard} from './dashboard.ts';
 
-import {cpuCounters, memoryUsage, networkCounters, packageWatts} from './linux.js';
-import {RING_WIDTH, ringFrame, ringTargets, samplingPlan, updateUsage} from './stats.js';
+import {cpuCounters, cpuMHz, memoryUsage, networkCounters, packageWatts} from './linux.ts';
+import {RING_WIDTH, ringFrame, ringTargets, samplingPlan, updateUsage} from '../../shared/stats.ts';
 
 Gio._promisify(Gio.File.prototype, 'load_contents_async');
 Gio._promisify(Gio.File.prototype, 'enumerate_children_async');
@@ -19,12 +22,12 @@ const INTERVAL_MS = 500;
 const PANEL_INTERVAL_MS = 1000;
 const TRANSITION_MS = 250;
 const FRAME_MS = 32;
-async function read(path, cancellable) {
+async function read(path: string, cancellable: Gio.Cancellable) {
     const [bytes] = await Gio.File.new_for_path(path).load_contents_async(cancellable);
     return new TextDecoder().decode(bytes);
 }
 
-async function findSensor(root, pattern, names, cancellable) {
+async function findSensor(root: string, pattern: RegExp, names: string[], cancellable: Gio.Cancellable) {
     const entries = await Gio.File.new_for_path(root).enumerate_children_async('standard::name',
         Gio.FileQueryInfoFlags.NOFOLLOW_SYMLINKS, GLib.PRIORITY_DEFAULT, cancellable);
     for await (const entry of entries) {
@@ -38,7 +41,7 @@ async function findSensor(root, pattern, names, cancellable) {
     return null;
 }
 
-async function readNumber(path, cancellable) {
+async function readNumber(path: string | null, cancellable: Gio.Cancellable) {
     if (!path)
         return null;
     const text = await read(path, cancellable).catch(() => '');
@@ -46,7 +49,7 @@ async function readNumber(path, cancellable) {
     return text.trim() && Number.isFinite(value) ? value : null;
 }
 
-async function cpuSensors(cancellable) {
+async function cpuSensors(cancellable: Gio.Cancellable) {
     const [hwmon, rapl] = await Promise.all([
         findSensor('/sys/class/hwmon', /^hwmon\d+$/, ['coretemp', 'k10temp', 'zenpower'], cancellable)
             .catch(() => null),
@@ -56,11 +59,11 @@ async function cpuSensors(cancellable) {
     return {
         temperature: hwmon && `${hwmon}/temp1_input`,
         energy: rapl && `${rapl}/energy_uj`,
-        range: rapl && await readNumber(`${rapl}/max_energy_range_uj`, cancellable),
+        range: rapl ? await readNumber(`${rapl}/max_energy_range_uj`, cancellable) : null,
     };
 }
 
-async function activeNetwork(dev, cancellable) {
+async function activeNetwork(dev: string, cancellable: Gio.Cancellable) {
     // 只累计已连接的物理网卡，避免 VPN、容器和网桥重复计算。
     const counters = networkCounters(dev, name =>
         GLib.file_test(`/sys/class/net/${name}/device`, GLib.FileTest.EXISTS));
@@ -73,7 +76,8 @@ async function activeNetwork(dev, cancellable) {
     return counters;
 }
 
-function drawing(parent, style, paint) {
+function drawing(parent: Clutter.Actor, style: string,
+    paint: (cr: Cairo.Context, width: number, height: number) => void) {
     const area = new St.DrawingArea({style});
     parent.add_child(area);
     area.connect('repaint', () => {
@@ -87,12 +91,12 @@ function drawing(parent, style, paint) {
     return area;
 }
 
-function setColor(cr, color) {
+function setColor(cr: Cairo.Context, color: string) {
     const rgb = Number.parseInt(color.slice(1), 16);
     cr.setSourceRGB((rgb >> 16) / 255, ((rgb >> 8) & 255) / 255, (rgb & 255) / 255);
 }
 
-function drawRings(cr, width, height, rings, statusTheme) {
+function drawRings(cr: Cairo.Context, width: number, height: number, rings: Ring[], statusTheme: Theme) {
     const scale = Math.min(width, height) / 16;
     cr.translate(width / 2, height / 2);
     cr.scale(scale, scale);
@@ -117,14 +121,44 @@ function drawRings(cr, width, height, rings, statusTheme) {
     }
 }
 
+type Sensors = {reading?: boolean; previous?: EnergySample | null};
+
 export default class PanelStats extends Extension {
+    private indicator?: Indicator;
+
     enable() {
+        this.indicator = new Indicator(this.uuid);
+    }
+
+    disable() {
+        this.indicator?.destroy();
+        this.indicator = undefined;
+    }
+}
+
+class Indicator {
+    private _button: PanelMenu.Button;
+    private _details: Dashboard;
+    private _rings: St.DrawingArea;
+    private _frame: Ring[];
+    private _panelTicks = 0;
+    private _panelCpu: Reading;
+    private _panelMemory: Reading;
+    private _history: History = {cpu: [], network: []};
+    private _sample?: Usage;
+    private _sensors: Sensors | null = null;
+    private _sensorPaths?: ReturnType<typeof cpuSensors>;
+    private _cancellable = new Gio.Cancellable();
+    private _reading = false;
+    private _timer: number;
+    private _animationId = 0;
+
+    constructor(uuid: string) {
         const button = new PanelMenu.Button(0.16, '系统监控');
         this._button = button;
         button.add_style_class_name('panel-stats');
-        this._panelTicks = 0;
-        this._history = {cpu: [], network: []};
-        this._details = new Dashboard(button.menu, this._history, key => {
+        const menu = button.menu as PopupMenu;
+        this._details = new Dashboard(menu, this._history, key => {
             if (key === 'statusTheme') {
                 this._updateRings(this._panelCpu, this._panelMemory, false);
                 return;
@@ -135,25 +169,24 @@ export default class PanelStats extends Extension {
                 this._sensors = {};
                 this._refreshDetails(this._sensors);
             }
-            if (this._history[key])
+            if (key === 'cpu' || key === 'network')
                 this._history[key].length = 0;
         });
         this._frame = ringTargets(0, 0, this._details.prefs.statusTheme);
         this._rings = drawing(button, 'width: 16px; height: 16px;', (cr, w, h) =>
             drawRings(cr, w, h, this._frame, this._details.prefs.statusTheme));
-        button.menu.connect('open-state-changed', (_menu, open) => {
+        menu.connect('open-state-changed', (_menu, open) => {
             // 每次展开重新取能耗基线，避免把菜单收起期间的负载算进去。
             this._sensors = open ? {} : null;
             this._details.setOpen(open);
-            if (open) {
+            if (this._sensors) {
                 if (this._sample)
                     this._details.update(this._sample);
                 this._refreshDetails(this._sensors);
             }
         });
-        Main.panel.addToStatusArea(this.uuid, button, 1, 'left');
+        Main.panel.addToStatusArea(uuid, button, 1, 'left');
 
-        this._cancellable = new Gio.Cancellable();
         this._refresh(this._cancellable);
         this._timer = GLib.timeout_add(GLib.PRIORITY_DEFAULT, INTERVAL_MS, () => {
             this._refresh(this._cancellable);
@@ -168,7 +201,7 @@ export default class PanelStats extends Extension {
         }
     }
 
-    _updateRings(cpu, memory, animate = true) {
+    _updateRings(cpu: Reading, memory: Reading, animate = true) {
         if (animate && cpu === this._panelCpu && memory === this._panelMemory)
             return;
 
@@ -179,7 +212,7 @@ export default class PanelStats extends Extension {
         this._stopAnimation();
         const from = this._frame;
         const to = ringTargets(cpu, memory, this._details.prefs.statusTheme);
-        if (!animate || !this._rings.mapped || St.Settings.get().reducedMotion === St.ReducedMotion.REDUCE) {
+        if (!animate || !this._rings.mapped) {
             this._frame = to;
             this._rings.queue_repaint();
             return;
@@ -198,7 +231,7 @@ export default class PanelStats extends Extension {
         });
     }
 
-    async _refreshDetails(sensors, readCpu = this._details.visible.cpu) {
+    async _refreshDetails(sensors: Sensors, readCpu = this._details.visible.cpu) {
         if (!readCpu) {
             if (this._sample)
                 this._details.update(this._sample);
@@ -213,8 +246,9 @@ export default class PanelStats extends Extension {
         if (sensors !== this._sensors)
             return;
 
-        const [temperature, current] = await Promise.all([
+        const [temperature, frequency, current] = await Promise.all([
             readNumber(paths.temperature, cancellable),
+            read('/proc/cpuinfo', cancellable).then(cpuMHz).catch(() => null),
             readNumber(paths.energy, cancellable).then(energy =>
                 energy === null ? null : {energy, time: GLib.get_monotonic_time()}),
         ]);
@@ -225,10 +259,10 @@ export default class PanelStats extends Extension {
         sensors.previous = current;
         sensors.reading = false;
         if (this._sample)
-            this._details.update(this._sample, temperature, watts);
+            this._details.update(this._sample, temperature, watts, frequency);
     }
 
-    async _refresh(cancellable) {
+    async _refresh(cancellable: Gio.Cancellable) {
         if (this._reading)
             return;
         this._reading = true;
@@ -247,8 +281,8 @@ export default class PanelStats extends Extension {
 
             this._sample = updateUsage(previous, this._history, visible, plan, {
                 time: GLib.get_monotonic_time() / 1e6,
-                counters: stat && cpuCounters(stat),
-                memory: meminfo && memoryUsage(meminfo),
+                counters: stat ? cpuCounters(stat) : null,
+                memory: meminfo ? memoryUsage(meminfo) : null,
                 network,
             });
             if (previous) {
@@ -269,18 +303,13 @@ export default class PanelStats extends Extension {
         }
     }
 
-    disable() {
+    destroy() {
         if (this._timer)
             GLib.Source.remove(this._timer);
-        this._timer = 0;
         this._stopAnimation();
-        this._cancellable?.cancel();
-        this._sensors = this._sensorPaths = null;
-        this._reading = false;
-        this._details?.setOpen(false);
-        this._button?.destroy();
-        this._button = this._rings = this._details = this._frame = null;
-        this._panelCpu = this._panelMemory = null;
-        this._sample = this._history = this._cancellable = null;
+        this._cancellable.cancel();
+        this._sensors = null;
+        this._details.setOpen(false);
+        this._button.destroy();
     }
 }
