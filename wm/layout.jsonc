@@ -38,8 +38,8 @@
         "host": "paladin",
         "screen": "main",
         "size": {
-          "center_i": { "w": 1251, "h": 843, "x": { "offset": 30 } },
-          "center_j": { "w": 989, "h": 807, "x": { "offset": 30 } }
+          "center_i": { "w": 1251, "h": 847, "x": { "offset": 30 } },
+          "center_j": { "w": 990, "h": 809, "x": { "offset": 30 } }
         }
       },
       {
