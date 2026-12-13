@@ -43,6 +43,7 @@
     stylua
     zoxide
     nixd
+    qrencode
     nixfmt
     nixfmt-tree
     opencc
