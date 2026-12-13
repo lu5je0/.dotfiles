@@ -55,7 +55,7 @@
     gh
     cargo
     gnumake
-    pkgsUnstable.neovim
+    (pkgs.callPackage ./pkgs/neovim { })
     imagemagick
     pkgsUnstable.pi-coding-agent
     rustc
