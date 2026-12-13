@@ -25,7 +25,7 @@ export function ringColor(percent, baseColor) {
 
 export const RING_WIDTH = 2.2;
 
-export function ringTargets(cpu, memory, cpuColor = '#63caff', memoryColor = '#65edbb') {
+export function ringTargets(cpu, memory, statusTheme = 'dark') {
     function target(radius, percent, baseColor) {
         // 先算出端点再做插值，满载时也能平滑闭合圆头之间的缺口。
         const turn = 2 * Math.PI;
@@ -34,7 +34,11 @@ export function ringTargets(cpu, memory, cpuColor = '#63caff', memoryColor = '#6
         return {radius, sweep, color: [rgb >> 16, (rgb >> 8) & 255, rgb & 255]};
     }
 
-    return [target(6.85, cpu ?? 0, cpuColor), target(3.55, memory ?? 0, memoryColor)];
+    const light = statusTheme === 'white';
+    return [
+        target(6.85, cpu ?? 0, light ? '#007aff' : '#63caff'),
+        target(3.55, memory ?? 0, light ? '#00ad76' : '#65edbb'),
+    ];
 }
 
 export function ringFrame(from, to, progress) {
@@ -121,6 +125,7 @@ export const WORKER_SECTIONS = ['disk', 'gpu', 'fan', 'processes'];
 
 export function preferences(saved) {
     return {
+        statusTheme: saved?.statusTheme === 'white' ? 'white' : 'dark',
         interval: INTERVALS.includes(saved?.interval) ? saved.interval : 1,
         visible: Object.fromEntries(Object.keys(SECTIONS).map(key => [key, saved?.visible?.[key] !== false])),
     };

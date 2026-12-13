@@ -15,7 +15,6 @@ function diskRates(before, after, seconds) {
 
 function createModel(saved) {
     const prefs = preferences(saved);
-    prefs.statusTheme = saved?.statusTheme === 'white' ? 'white' : 'dark';
     const {visible} = prefs;
     const history = {cpu: [], network: [], disk: [], fan: []};
     let sample = {};
@@ -99,7 +98,6 @@ function createModel(saved) {
         panel: PANEL, colors: COLORS, count: () => rows.length,
         sectionKeys: sections, sections: SECTIONS, intervals: INTERVALS,
         plan: (panelDue, open) => samplingPlan(visible, panelDue, open),
-        targets: (cpu, memory) => prefs.statusTheme === 'white'
-            ? ringTargets(cpu, memory, '#007aff', '#00ad76') : ringTargets(cpu, memory),
+        targets: (cpu, memory) => ringTargets(cpu, memory, prefs.statusTheme),
         frame: ringFrame, width: RING_WIDTH};
 }

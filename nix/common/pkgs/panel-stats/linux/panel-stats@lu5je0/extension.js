@@ -92,7 +92,7 @@ function setColor(cr, color) {
     cr.setSourceRGB((rgb >> 16) / 255, ((rgb >> 8) & 255) / 255, (rgb & 255) / 255);
 }
 
-function drawRings(cr, width, height, rings) {
+function drawRings(cr, width, height, rings, statusTheme) {
     const scale = Math.min(width, height) / 16;
     cr.translate(width / 2, height / 2);
     cr.scale(scale, scale);
@@ -100,7 +100,10 @@ function drawRings(cr, width, height, rings) {
     cr.setLineCap(Cairo.LineCap.ROUND);
 
     for (const {radius, sweep, color: [r, g, b]} of rings) {
-        setColor(cr, '#4d555e');
+        if (statusTheme === 'white')
+            cr.setSourceRGBA(1, 1, 1, 0.48);
+        else
+            setColor(cr, '#4d555e');
         cr.arc(0, 0, radius, 0, 2 * Math.PI);
         cr.stroke();
         if (sweep <= 0)
@@ -119,12 +122,13 @@ export default class PanelStats extends Extension {
         const button = new PanelMenu.Button(0.16, '系统监控');
         this._button = button;
         button.add_style_class_name('panel-stats');
-        this._frame = ringTargets(0, 0);
-        this._rings = drawing(button, 'width: 16px; height: 16px;', (cr, w, h) =>
-            drawRings(cr, w, h, this._frame));
         this._panelTicks = 0;
         this._history = {cpu: [], network: []};
         this._details = new Dashboard(button.menu, this._history, key => {
+            if (key === 'statusTheme') {
+                this._updateRings(this._panelCpu, this._panelMemory, false);
+                return;
+            }
             if (key === 'network' && this._sample)
                 this._sample.network = new Map();
             if (key === 'cpu') {
@@ -134,6 +138,9 @@ export default class PanelStats extends Extension {
             if (this._history[key])
                 this._history[key].length = 0;
         });
+        this._frame = ringTargets(0, 0, this._details.prefs.statusTheme);
+        this._rings = drawing(button, 'width: 16px; height: 16px;', (cr, w, h) =>
+            drawRings(cr, w, h, this._frame, this._details.prefs.statusTheme));
         button.menu.connect('open-state-changed', (_menu, open) => {
             // 每次展开重新取能耗基线，避免把菜单收起期间的负载算进去。
             this._sensors = open ? {} : null;
@@ -161,8 +168,8 @@ export default class PanelStats extends Extension {
         }
     }
 
-    _updateRings(cpu, memory) {
-        if (cpu === this._panelCpu && memory === this._panelMemory)
+    _updateRings(cpu, memory, animate = true) {
+        if (animate && cpu === this._panelCpu && memory === this._panelMemory)
             return;
 
         this._panelCpu = cpu;
@@ -171,8 +178,8 @@ export default class PanelStats extends Extension {
 
         this._stopAnimation();
         const from = this._frame;
-        const to = ringTargets(cpu, memory);
-        if (!this._rings.mapped || St.Settings.get().reducedMotion === St.ReducedMotion.REDUCE) {
+        const to = ringTargets(cpu, memory, this._details.prefs.statusTheme);
+        if (!animate || !this._rings.mapped || St.Settings.get().reducedMotion === St.ReducedMotion.REDUCE) {
             this._frame = to;
             this._rings.queue_repaint();
             return;

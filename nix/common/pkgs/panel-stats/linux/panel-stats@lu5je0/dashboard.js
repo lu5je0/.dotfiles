@@ -236,13 +236,12 @@ class ProcessRow {
 }
 
 export class Dashboard {
-    constructor(menu, history, onToggle) {
+    constructor(menu, history, onChange) {
         this.menu = menu;
-        this.onToggle = onToggle;
+        this.onChange = onChange;
         this.sort = 'cpu';
-        const {interval, visible} = loadPreferences();
-        this.visible = visible;
-        this.interval = interval;
+        this.prefs = loadPreferences();
+        this.visible = this.prefs.visible;
         this.processes = [];
         this.diskHistory = [];
         this.fanHistory = [];
@@ -327,16 +326,25 @@ export class Dashboard {
             this.switches[key] = control;
         }
         label(this.options, '采样', MUTED);
-        const timing = box(this.options, CARD + 'padding: 12px; spacing: 6px;');
-        label(timing, '进程与设备刷新间隔', 'font-size: 12px;').x_expand = true;
-        this.speeds = INTERVALS.map(seconds => {
-            const choice = button(timing, `${seconds} 秒`, () => {
-                this.interval = seconds;
-                for (const other of this.speeds)
+        this.choiceRow('进程与设备刷新间隔', 'interval', INTERVALS.map(seconds => [seconds, `${seconds} 秒`]));
+        label(this.options, '通用', MUTED);
+        this.choiceRow('状态栏主题', 'statusTheme', [['dark', '深底'], ['white', '浅底']]);
+    }
+
+    choiceRow(title, key, options) {
+        const row = box(this.options, CARD + 'padding: 12px; spacing: 6px;');
+        label(row, title, 'font-size: 12px;').x_expand = true;
+        const choices = options.map(([value, text]) => {
+            const choice = button(row, text, () => {
+                if (this.prefs[key] === value)
+                    return;
+                this.prefs[key] = value;
+                for (const other of choices)
                     other.checked = other === choice;
                 this.save();
+                this.onChange(key);
             });
-            choice.checked = seconds === this.interval;
+            choice.checked = value === this.prefs[key];
             return choice;
         });
     }
@@ -355,7 +363,7 @@ export class Dashboard {
 
     save() {
         try {
-            GLib.file_set_contents(PREFS, JSON.stringify({visible: this.visible, interval: this.interval}));
+            GLib.file_set_contents(PREFS, JSON.stringify(this.prefs));
         } catch (error) {
             Main.notify('无法保存面板设置', error.message);
         }
@@ -383,7 +391,7 @@ export class Dashboard {
         this.switches[key].checked = this.visible[key];
         this.layout();
         this.save();
-        this.onToggle(key);
+        this.onChange(key);
         if (key === 'processes') {
             this.processes = [];
             this.search.text = '';
@@ -627,7 +635,7 @@ export class Dashboard {
         try {
             this.monitor ??= new Monitor(this.enabled);
             monitor = this.monitor;
-            const sample = await monitor.sample(force ? 0 : this.interval - 0.05);
+            const sample = await monitor.sample(force ? 0 : this.prefs.interval - 0.05);
             if (!sample || monitor !== this.monitor)
                 return;
             this.failed = false;

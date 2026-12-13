@@ -20,6 +20,17 @@ test('双环保留各自的基础色，并在 60%、75%、90% 切换颜色', () 
     }
 });
 
+test('切换状态栏主题只改变低负载的双环颜色，弧长和警示色保持一致', () => {
+    const dark = ringTargets(35, 57, 'dark');
+    assert.deepEqual(dark.map(ring => ring.color), [[99, 202, 255], [101, 237, 187]]);
+    assert.deepEqual(ringTargets(35, 57, 'white'), [
+        {...dark[0], color: [0, 122, 255]},
+        {...dark[1], color: [0, 173, 118]},
+    ]);
+    for (const load of [60, 75, 90])
+        assert.deepEqual(ringTargets(load, load, 'white'), ringTargets(load, load, 'dark'));
+});
+
 test('外环升高、内环降低时弧长与颜色都按相同进度缓出', () => {
     const start = ringTargets(15, 95);
     const end = ringTargets(85, 35);
@@ -83,8 +94,12 @@ test('进程按 CPU 或 RSS 降序，先搜索全部进程再取前几项', () =
 test('设置省略的项目默认开启，显式关闭和采样间隔可保存', () => {
     const defaults = preferences();
     assert.equal(defaults.interval, 1);
+    assert.equal(defaults.statusTheme, 'dark');
+    assert.equal(preferences({interval: 2}).statusTheme, 'dark');
+    assert.equal(preferences({statusTheme: 'unknown'}).statusTheme, 'dark');
     assert.ok(Object.values(defaults.visible).every(Boolean));
-    const saved = preferences({visible: {fan: false, processes: false}, interval: 5});
+    const saved = preferences({visible: {fan: false, processes: false}, interval: 5, statusTheme: 'white'});
+    assert.equal(saved.statusTheme, 'white');
     assert.deepEqual(WORKER_SECTIONS.filter(key => saved.visible[key]), ['disk', 'gpu']);
     assert.deepEqual(preferences(JSON.parse(JSON.stringify(saved))), saved);
     assert.equal(preferences({interval: 0}).interval, 1);
