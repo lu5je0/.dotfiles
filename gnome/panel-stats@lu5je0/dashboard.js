@@ -25,6 +25,7 @@ const CONTENT_WIDTH = 336;
 const ROWS = 7;
 const ROW_HEIGHT = 36;
 const ROW_GAP = 2;
+const DISK_WINDOW_SECONDS = 60;
 const PREFS = GLib.build_filenamev([GLib.get_user_config_dir(), 'panel-stats.json']);
 
 function loadPreferences() {
@@ -120,13 +121,23 @@ function color(cr, hex, opacity = 1) {
 
 function plot(cr, width, height, samples, kind) {
     const base = kind === 'net' ? height / 2 : height - 1;
-    const dx = width / Math.max(1, samples.length - 1);
-    const start = width - (samples.length - 1) * dx;
+    color(cr, '#ffffff', 0.12);
+    cr.rectangle(0, base, width, 1);
+    cr.fill();
+    if (samples.length < 2)
+        return;
+
+    // 磁盘只在展开时采样，按实际时间靠右绘制，避免把最初几秒拉满整张图。
+    const last = samples.at(-1);
+    const x = kind === 'disk'
+        ? i => width * (1 - (last.time - samples[i].time) / DISK_WINDOW_SECONDS)
+        : i => width * i / (samples.length - 1);
+    const start = x(0);
     function trace(key, tint, floor, opacity, direction = 1) {
         const scale = (base - 1) * direction / Math.max(floor, ...samples.map(s => s[key]));
         cr.moveTo(start, base - scale * samples[0][key]);
-        for (const [i, sample] of samples.entries())
-            cr.lineTo(start + dx * i, base - scale * sample[key]);
+        for (let i = 1; i < samples.length; i++)
+            cr.lineTo(x(i), base - scale * samples[i][key]);
         cr.setLineJoin(Cairo.LineJoin.ROUND);
         cr.setLineWidth(1.6);
         color(cr, tint);
@@ -136,11 +147,6 @@ function plot(cr, width, height, samples, kind) {
         color(cr, tint, opacity);
         cr.fill();
     }
-    color(cr, '#ffffff', 0.12);
-    cr.rectangle(0, base, width, 1);
-    cr.fill();
-    if (samples.length < 2)
-        return;
     if (kind === 'cpu') {
         trace('busy', '#60baff', 25, 0.94);
         trace('system', '#bda0ff', Math.max(25, ...samples.map(s => s.busy)), 0.97);
@@ -646,20 +652,23 @@ export class Dashboard {
         if (this.visible.fan) {
             this.fan.value.text = `${rpm ?? '–'} RPM`;
             this.channel.text = fan ? `主板风扇 ${fan}` : '主板风扇';
-            if (rpm != null)
+            if (rpm != null) {
                 this.fanHistory.push({rpm});
+                if (this.fanHistory.length > 60)
+                    this.fanHistory.shift();
+            }
             this.fan.chart.queue_repaint();
         }
         if (this.visible.disk) {
             this.free.text = `可用 ${formatBytes(free)}`;
             this.disk.value.text = disk ? formatRate(disk.read + disk.write) : '– MB/s';
-            if (disk)
-                this.diskHistory.push(disk);
+            if (disk) {
+                const time = GLib.get_monotonic_time() / 1e6;
+                this.diskHistory.push({...disk, time});
+                while (time - this.diskHistory[0].time > DISK_WINDOW_SECONDS)
+                    this.diskHistory.shift();
+            }
             this.disk.chart.queue_repaint();
-        }
-        for (const history of [this.diskHistory, this.fanHistory]) {
-            if (history.length > 60)
-                history.shift();
         }
     }
 
