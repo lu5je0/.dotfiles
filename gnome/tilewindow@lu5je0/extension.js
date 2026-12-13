@@ -485,14 +485,21 @@ export default class TileWindowExtension extends Extension {
         configPath = GLib.build_filenamev([GLib.get_home_dir(), '.dotfiles', 'wm', 'layout.jsonc']);
 
         const bind = (name, handler) => {
-            Main.wm.addKeybinding(name, this._settings,
+            // 解锁时旧代码可能读到新版 schema，向 Mutter 传入缺失的键会导致 Shell 崩溃。
+            if (!this._settings.settings_schema.has_key(name)) {
+                console.warn(`TileWindow: skipping keybinding "${name}" missing from settings schema`);
+                return;
+            }
+
+            const action = Main.wm.addKeybinding(name, this._settings,
                 Meta.KeyBindingFlags.IGNORE_AUTOREPEAT,
                 Shell.ActionMode.NORMAL,
                 (...args) => {
                     handler(...args);
                     scheduleModifierResync();
                 });
-            this._names.push(name);
+            if (action !== Meta.KeyBindingAction.NONE)
+                this._names.push(name);
         };
 
         bind('snap-left', () => snapWithSwap('left'));
