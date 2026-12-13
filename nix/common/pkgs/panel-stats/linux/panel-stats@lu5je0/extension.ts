@@ -10,9 +10,9 @@ import * as PanelMenu from 'resource:///org/gnome/shell/ui/panelMenu.js';
 import type {PopupMenu} from 'resource:///org/gnome/shell/ui/popupMenu.js';
 import type {History, Reading, Ring, Theme, Usage} from '../../shared/types.ts';
 import type {EnergySample} from './linux.ts';
-import {Dashboard} from './dashboard.ts';
+import {canAnimate, Dashboard} from './dashboard.ts';
 
-import {cpuCounters, cpuMHz, memoryUsage, networkCounters, packageWatts} from './linux.ts';
+import {cpuCounters, cpuMHz, memoryUsage, networkCounters, packageWatts, ringSteps} from './linux.ts';
 import {RING_WIDTH, ringFrame, ringTargets, samplingPlan, updateUsage} from '../../shared/stats.ts';
 
 Gio._promisify(Gio.File.prototype, 'load_contents_async');
@@ -21,7 +21,7 @@ Gio._promisify(Gio.File.prototype, 'enumerate_children_async');
 const INTERVAL_MS = 500;
 const PANEL_INTERVAL_MS = 1000;
 const TRANSITION_MS = 250;
-const FRAME_MS = 32;
+
 async function read(path: string, cancellable: Gio.Cancellable) {
     const [bytes] = await Gio.File.new_for_path(path).load_contents_async(cancellable);
     return new TextDecoder().decode(bytes);
@@ -165,26 +165,21 @@ class Indicator {
             }
             if (key === 'network' && this._sample)
                 this._sample.network = new Map();
-            if (key === 'cpu') {
-                this._sensors = {};
-                this._refreshDetails(this._sensors);
-            }
             if (key === 'cpu' || key === 'network')
                 this._history[key].length = 0;
-        });
-        this._frame = ringTargets(0, 0, this._details.prefs.statusTheme);
-        this._rings = drawing(button, 'width: 16px; height: 16px;', (cr, w, h) =>
-            drawRings(cr, w, h, this._frame, this._details.prefs.statusTheme));
-        menu.connect('open-state-changed', (_menu, open) => {
-            // 每次展开重新取能耗基线，避免把菜单收起期间的负载算进去。
-            this._sensors = open ? {} : null;
-            this._details.setOpen(open);
+        }, active => {
+            // 从设置页返回或重新展开时重取能耗基线。
+            this._sensors = active ? {} : null;
             if (this._sensors) {
                 if (this._sample)
                     this._details.update(this._sample);
                 this._refreshDetails(this._sensors);
             }
         });
+        this._frame = ringTargets(0, 0, this._details.prefs.statusTheme);
+        this._rings = drawing(button, 'width: 16px; height: 16px;', (cr, w, h) =>
+            drawRings(cr, w, h, this._frame, this._details.prefs.statusTheme));
+        menu.connect('open-state-changed', (_menu, open) => this._details.setOpen(open));
         Main.panel.addToStatusArea(uuid, button, 1, 'left');
 
         this._refresh(this._cancellable);
@@ -212,14 +207,16 @@ class Indicator {
         this._stopAnimation();
         const from = this._frame;
         const to = ringTargets(cpu, memory, this._details.prefs.statusTheme);
-        if (!animate || !this._rings.mapped) {
+        if (!animate || !canAnimate(this._rings)) {
             this._frame = to;
             this._rings.queue_repaint();
             return;
         }
 
+        const scale = St.ThemeContext.get_for_stage(global.stage).scale_factor;
+        const frameMs = Math.ceil(TRANSITION_MS / ringSteps(from, to, scale));
         const start = GLib.get_monotonic_time();
-        this._animationId = GLib.timeout_add(GLib.PRIORITY_DEFAULT, FRAME_MS, () => {
+        this._animationId = GLib.timeout_add(GLib.PRIORITY_DEFAULT, frameMs, () => {
             const elapsed = (GLib.get_monotonic_time() - start) / 1000;
             this._frame = ringFrame(from, to, elapsed / TRANSITION_MS);
             this._rings.queue_repaint();

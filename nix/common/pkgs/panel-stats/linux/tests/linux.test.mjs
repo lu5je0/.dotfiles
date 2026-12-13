@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
-import {cpuUsage, formatBytes, formatCpu, formatGpu, networkRates} from '../../shared/stats.ts';
+import {chartReader, cpuUsage, formatBytes, formatCpu, formatGpu, networkRates, ringTargets} from '../../shared/stats.ts';
 import {
-    cpuCounters, cpuMHz, memoryUsage, networkCounters, packageWatts,
+    chartMotion, cpuCounters, cpuMHz, memoryUsage, networkCounters, packageWatts, ringSteps,
 } from '../panel-stats@lu5je0/linux.ts';
 
 test('CPU 使用累计值的差，包含 nice 和中断，避免重复计算 guest', () => {
@@ -77,4 +77,40 @@ test('GPU 卡片固定显存、温度和功率的位置，保留零读数', () =
     assert.deepEqual(formatGpu({watts: 0}), ['–%', '– GiB', '– °C', '0 W']);
     assert.deepEqual(formatGpu({}), ['–%', '– GiB', '– °C', '– W']);
     assert.equal(formatBytes(250 * 1024 ** 2), '250 MiB');
+});
+
+test('双环小幅变化减少重绘，变色、圆头淡入和大幅变化保留完整动画', () => {
+    const base = ringTargets(10, 20);
+    assert.equal(ringSteps(base, ringTargets(11, 20), 1), 2);
+    assert.equal(ringSteps(base, ringTargets(11, 20), 2), 4);
+    assert.equal(ringSteps(base, ringTargets(10, 50), 1), 8);
+    assert.equal(ringSteps(ringTargets(10, 59), ringTargets(10, 60), 1), 8);
+    assert.equal(ringSteps(ringTargets(0, 10), ringTargets(1, 10), 1), 8);
+});
+
+test('图表只在横轴可整体变换时复用绘制结果，缩放纵轴或缺少中间帧时重新插值', () => {
+    const read = chartReader();
+    const points = Array.from({length: 10}, (_, i) => ({time: i, busy: i, user: i, system: 0}));
+    assert.equal(chartMotion(read('cpu', points)), null);
+    points.push({time: 10, busy: 10, user: 10, system: 0});
+    const growing = chartMotion(read('cpu', points));
+    assert.equal(growing.shift, 0);
+    assert.equal(growing.scale, 10 / 9);
+    points.shift();
+    points.push({time: 11, busy: 11, user: 11, system: 0});
+    const sliding = chartMotion(read('cpu', points));
+    assert.ok(Math.abs(sliding.shift - 0.1) < 1e-6);
+    points.push({time: 12, busy: 90, user: 90, system: 0});
+    assert.equal(chartMotion(read('cpu', points)), null);
+    points.push(...[13, 14].map(time => ({time, busy: 15, user: 15, system: 0})));
+    assert.equal(chartMotion(read('cpu', points)), null);
+});
+
+test('磁盘按固定时间轴平移，横向偏移与采样间隔一致', () => {
+    const read = chartReader();
+    const data = [0, 2, 4].map(time => ({time, read: 3, write: 4}));
+    read('disk', data);
+    data.push({time: 9, read: 4, write: 5});
+    const motion = chartMotion(read('disk', data));
+    assert.ok(Math.abs(motion.shift - 5 / 60) < 1e-6);
 });

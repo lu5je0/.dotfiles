@@ -9,6 +9,7 @@ import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 import * as PopupMenu from 'resource:///org/gnome/shell/ui/popupMenu.js';
 
 import {Monitor, terminate, type DeviceSample, type LinuxProcess} from './monitor.ts';
+import {chartMotion} from './linux.ts';
 import {
     addPoint, cardKeys, chartReader, type Plot, sectionKeys, COLORS, formatBytes, formatCpu, formatGpu, formatMemory, formatRate, INTERVALS,
     PANEL, preferences, processDisplay, SECTIONS, topProcesses, WORKER_SECTIONS,
@@ -100,7 +101,7 @@ function divider(parent: Clutter.Actor) {
 }
 
 function drawing(parent: Clutter.Actor, height: number, paint: Paint) {
-    const area = add(parent, new St.DrawingArea({style: `height: ${height}px;`}));
+    const area = add(parent, new St.DrawingArea({x_expand: true, style: `height: ${height}px;`}));
     area.connect('repaint', () => {
         const cr = area.get_context();
         try {
@@ -117,10 +118,31 @@ function color(cr: Cairo.Context, hex: string, opacity = 1) {
     cr.setSourceRGBA((n >> 16) / 255, ((n >> 8) & 255) / 255, (n & 255) / 255, opacity);
 }
 
+export function canAnimate(actor: Clutter.Actor) {
+    const settings = St.Settings.get();
+    return actor.mapped && settings.enable_animations && settings.reduced_motion !== St.ReducedMotion.REDUCE;
+}
+
+function transform(actor: Clutter.Actor, scale: number, offset: number, animate: boolean) {
+    actor.save_easing_state();
+    actor.set_easing_duration(animate ? PANEL.transitionMs : 0);
+    actor.set_easing_mode(Clutter.AnimationMode.EASE_OUT_QUAD);
+    actor.scale_x = scale;
+    actor.translation_x = offset;
+    actor.restore_easing_state();
+}
+
 function transition(actor: Clutter.Actor, frame: (t: number) => void) {
     const timeline = Clutter.Timeline.new_for_actor(actor, PANEL.transitionMs);
     timeline.set_progress_mode(Clutter.AnimationMode.EASE_OUT_QUAD);
-    timeline.connect('new-frame', () => frame(timeline.get_progress()));
+    let last = 0;
+    timeline.connect('new-frame', () => {
+        const elapsed = timeline.get_elapsed_time();
+        if (elapsed - last < 30 && elapsed < PANEL.transitionMs)
+            return;
+        last = elapsed;
+        frame(timeline.get_progress());
+    });
     actor.connect('notify::mapped', () => {
         if (!actor.mapped && timeline.is_playing()) {
             timeline.stop();
@@ -130,7 +152,8 @@ function transition(actor: Clutter.Actor, frame: (t: number) => void) {
     actor.connect('destroy', () => timeline.stop());
     return (animate: boolean) => {
         timeline.stop();
-        if (animate && actor.mapped) {
+        if (animate && canAnimate(actor)) {
+            last = 0;
             timeline.rewind();
             timeline.start();
         } else {
@@ -139,13 +162,16 @@ function transition(actor: Clutter.Actor, frame: (t: number) => void) {
     };
 }
 
-function plot(cr: Cairo.Context, width: number, height: number, {base, lines}: Plot, t: number) {
+function plot(cr: Cairo.Context, width: number, height: number, {base, lines}: Plot, t: number, shift: number) {
     const y = (value: number) => 1 + value * (height - 2);
     color(cr, '#ffffff', 0.12);
     cr.rectangle(0, y(base), width, 1);
     cr.fill();
     for (const {color: tint, opacity, points, from} of lines) {
         const at = (i: number, axis: number) => {
+            // 一次画入旧曲线和右端新增点。横向平移时由 Clutter 裁掉两端越界的部分。
+            if (shift && from && i < points.length - 1)
+                return axis === 0 ? from[i][0] / (1 + shift) : from[i][1];
             const end = points[i][axis];
             return from && t < 1 ? end + (from[i][axis] - end) * (1 - t) : end;
         };
@@ -193,16 +219,17 @@ function card(parent: Clutter.Actor, key: Card, read: () => Plot | number) {
     label(heading, SECTIONS[key], BOLD + 'font-size: 13px;').x_expand = true;
     const value = label(heading, '–', BOLD + 'font-size: 14px;');
     let target = read();
-    let from = 0, progress = 1;
+    let from = 0, progress = 1, shift = 0;
     const percent = () => typeof target === 'number' ? from + (target - from) * progress : 0;
-    const area = drawing(tile, typeof target === 'number' ? 8 : 18, (cr, w, h) => {
+    const viewport = add(tile, new St.Widget({clip_to_allocation: true, layout_manager: new Clutter.BinLayout()}));
+    const area = drawing(viewport, typeof target === 'number' ? 8 : 18, (cr, w, h) => {
         if (typeof target === 'number')
             meter(cr, w, h, percent(), key === 'gpu' ? COLORS.gpu : COLORS.memory);
         else
-            plot(cr, w, h, target, progress);
+            plot(cr, w, h, target, progress, shift);
     });
     if (typeof target === 'number')
-        area.style += 'margin: 5px 0;';
+        viewport.style = 'margin: 5px 0;';
     const play = transition(area, t => {
         progress = t;
         area.queue_repaint();
@@ -213,6 +240,16 @@ function card(parent: Clutter.Actor, key: Card, read: () => Plot | number) {
             return;
         from = percent();
         target = next;
+        if (typeof next !== 'number') {
+            const motion = canAnimate(area) && area.width > 0 ? chartMotion(next) : null;
+            shift = motion?.shift ?? 0;
+            transform(area, motion?.scale ?? 1, 0, false);
+            if (motion) {
+                play(false);
+                transform(area, 1 + shift, -shift * area.width, true);
+                return;
+            }
+        }
         play(typeof next === 'number' || !!next.lines[0]?.from);
     };
     const footer = box(tile, 'spacing: 0;');
@@ -257,10 +294,8 @@ function identify(rows: LinuxProcess[]): AppProcess[] {
 
 class ProcessRow {
     private actor: St.Widget;
-    private resize: (animate: boolean) => void;
+    private fill: St.Widget;
     private width = 0;
-    private from = 0;
-    private current = 0;
     private icon: St.Bin;
     private title: St.Label;
     private pid: St.Label;
@@ -271,12 +306,8 @@ class ProcessRow {
     constructor(parent: Clutter.Actor, request: (row: AppProcess | null) => void) {
         this.actor = add(parent, new St.Widget({layout_manager: new Clutter.BinLayout(),
             style: `height: ${ROW_HEIGHT}px;`}));
-        const fill = add(this.actor, new St.Widget({x_expand: true, y_expand: true, scale_x: 0,
+        this.fill = add(this.actor, new St.Widget({x_expand: true, y_expand: true, scale_x: 0,
             style: `background-color: ${COLORS.fill}; border-radius: 4px;`}));
-        this.resize = transition(fill, t => {
-            this.current = this.from + (this.width - this.from) * t;
-            fill.scale_x = this.current / CONTENT_WIDTH;
-        });
         const line = box(this.actor, 'spacing: 7px; padding: 0 2px 0 7px;');
         line.x_expand = line.y_expand = true;
         this.icon = add(line, new St.Bin({y_align: CENTER, style: 'width: 19px;'}));
@@ -302,15 +333,17 @@ class ProcessRow {
             const app = row.app ?? Shell.AppSystem.get_default().lookup_app(row.icon + '.desktop');
             this.icon.child = app?.create_icon_texture(18) ?? icon(row.icon, 18);
         }
-        this.end.reactive = this.end.can_focus = row.canEnd;
-        this.end.opacity = row.canEnd ? 255 : 85;
-        this.end.accessible_name = row.canEnd ? `结束 ${row.title} ${row.pid}` : '受保护的进程';
+        if (row.canEnd !== this.row?.canEnd || row.pid !== this.row?.pid || row.title !== this.row?.title) {
+            this.end.reactive = this.end.can_focus = row.canEnd;
+            this.end.opacity = row.canEnd ? 255 : 85;
+            this.end.accessible_name = row.canEnd ? `结束 ${row.title} ${row.pid}` : '受保护的进程';
+        }
         const {value, width} = processDisplay(row, sort, max);
-        this.value.text = value;
+        if (this.value.text !== value)
+            this.value.text = value;
         if (width !== this.width) {
-            this.from = this.current;
             this.width = width;
-            this.resize(!!this.row);
+            transform(this.fill, width / CONTENT_WIDTH, 0, !!this.row && canAnimate(this.fill));
         }
         this.row = row;
     }
@@ -373,7 +406,8 @@ export class Dashboard {
     private gpu!: Tile;
     private fan!: Tile;
 
-    constructor(menu: PopupMenu.PopupMenu, history: History, onChange: (key: Section | Choice) => void) {
+    constructor(menu: PopupMenu.PopupMenu, history: History, onChange: (key: Section | Choice) => void,
+        private onMonitoring: (active: boolean) => void) {
         this.menu = menu as PanelMenu;
         this.onChange = onChange;
         menu.actor.add_style_class_name('panel-stats-menu');
@@ -488,6 +522,7 @@ export class Dashboard {
         }
         this.overview.visible = !show;
         this.options.visible = show;
+        this.setMonitoring(!show);
         this.scroll.vadjustment?.set_value(0);
         (show ? this.back : this.settings).grab_key_focus();
     }
@@ -526,15 +561,6 @@ export class Dashboard {
             this.processes = [];
             this.search.text = '';
             this.confirm(null);
-        }
-        if (key === 'disk')
-            this.diskHistory.length = 0;
-        if (key === 'fan')
-            this.fanHistory.length = 0;
-        if (WORKER_SECTIONS.includes(key)) {
-            this.monitor?.stop();
-            this.monitor = null;
-            this.poll(true);
         }
     }
 
@@ -723,10 +749,8 @@ export class Dashboard {
 
     setOpen(open: boolean) {
         if (!open) {
-            this.monitor?.stop();
-            this.monitor = null;
+            this.setMonitoring(false);
             this.pending = null;
-            this.processes = [];
             if (this.pin.checked) {
                 if (this.repositionId) {
                     GLib.Source.remove(this.repositionId);
@@ -739,25 +763,35 @@ export class Dashboard {
             }
             return;
         }
-        this.processes = [];
         // PanelMenu.Button 每次展开都会重设最大高度，在它之后设置实色背景。
         this.menu.actor.style += `-arrow-background-color: ${COLORS.background}; -arrow-border-color: ${COLORS.border};`;
         if (this.pin.checked) {
             this.handle.visible = this.grid.reactive = true;
             this.menu.actor.style += '-arrow-rise: 0px;';
         }
-        this.diskHistory.length = this.fanHistory.length = 0;
         this.search.text = '';
         this.options.hide();
         this.overview.show();
         this.scroll.vadjustment?.set_value(0);
+        this.setMonitoring(true);
+    }
+
+    private setMonitoring(active: boolean) {
+        this.onMonitoring(active);
+        this.processes = [];
+        if (!active) {
+            this.monitor?.stop();
+            this.monitor = null;
+            return;
+        }
+        this.diskHistory.length = this.fanHistory.length = 0;
         this.confirm(null);
         this.updateDevices({gpu: {}});
         this.poll(true);
     }
 
     async poll(force = false) {
-        if (!this.menu.isOpen || !this.enabled.length || (this.failed && !force))
+        if (!this.menu.isOpen || !this.overview.visible || !this.enabled.length || (this.failed && !force))
             return;
         let monitor;
         try {

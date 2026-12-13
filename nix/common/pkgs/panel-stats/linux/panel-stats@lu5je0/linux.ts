@@ -1,4 +1,5 @@
-import type {Network} from '../../shared/types.ts';
+import type {Plot} from '../../shared/stats.ts';
+import type {Network, Ring} from '../../shared/types.ts';
 import {memorySample} from '../../shared/stats.ts';
 
 export function cpuCounters(stat: string) {
@@ -53,4 +54,42 @@ export function networkCounters(dev: string, include: (name: string) => boolean)
         counters.set(name, {rx: Number(fields[0]), tx: Number(fields[8])});
     }
     return counters;
+}
+
+// 弧端只挪动不到一个像素时减少重绘。变色和圆头淡入淡出仍使用完整帧数。
+export function ringSteps(from: Ring[], to: Ring[], scale: number) {
+    let steps = 2;
+    for (const [i, ring] of to.entries()) {
+        const previous = from[i];
+        if (ring.color.some((c, j) => c !== previous.color[j]) || (ring.sweep === 0) !== (previous.sweep === 0))
+            return 8;
+        const distance = Math.abs(ring.sweep - previous.sweep) * ring.radius * scale;
+        steps = Math.max(steps, Math.ceil(distance / 0.25));
+    }
+    return Math.min(8, steps);
+}
+
+// 新增一个点且纵轴没变时，整条曲线可共用一次横向变换。
+// 历史未填满时压缩横轴，滚动窗口则保留即将移出左侧的点，交给视口裁剪。
+export function chartMotion(plot: Plot) {
+    const first = plot.lines[0];
+    if (!first?.from || first.points.length < 3)
+        return null;
+    const end = first.points.length - 2;
+    const step = 1 - first.points[end][0];
+    if (step <= 0 || step > 0.2 || first.from[end][0] !== 1 || first.from[end - 1][0] === 1)
+        return null;
+    const growing = first.from[0][0] === 0 && first.points[1][0] > 0 && first.points[0][0] === 0;
+    for (const {points, from} of plot.lines) {
+        if (!from)
+            return null;
+        for (let i = 0; i <= end; i++) {
+            const x = growing ? from[i][0] * (1 - step) : from[i][0] - step;
+            if (x < 0 && points[i][0] === points[i + 1][0])
+                continue;
+            if (Math.abs(points[i][0] - x) > 1e-6 || points[i][1] !== from[i][1])
+                return null;
+        }
+    }
+    return growing ? {scale: 1 / (1 - step), shift: 0} : {scale: 1 + step, shift: step};
 }
