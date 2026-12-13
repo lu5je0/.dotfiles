@@ -30,8 +30,8 @@ static NSURL *preferencesURL(void) {
     NSDictionary *_last;
     RingView *_rings;
     PanelSensors *_sensors;
-    BOOL _panelDue, _reading;
-    NSUInteger _generation, _samples;
+    BOOL _panelDue, _reading, _closing;
+    NSUInteger _popoverTransition, _generation, _samples;
     double _nextDetail;
 }
 
@@ -69,7 +69,9 @@ static NSURL *preferencesURL(void) {
             [weakSelf preferencesChanged];
     }];
     _popover = [NSPopover new];
-    _popover.behavior = NSPopoverBehaviorTransient;
+    // 再点图标时由 toggle 收起，避免鼠标按下就自动关闭、松开又重新弹出。
+    _popover.behavior = NSPopoverBehaviorSemitransient;
+    _popover.animates = NO;
     _popover.appearance = [NSAppearance appearanceNamed:NSAppearanceNameDarkAqua];
     _popover.contentViewController = _dashboard;
     _popover.delegate = self;
@@ -86,7 +88,7 @@ static NSURL *preferencesURL(void) {
 - (BOOL)applicationShouldHandleReopen:(NSApplication *)app hasVisibleWindows:(BOOL)visible {
     if (_floating)
         [_floating makeKeyAndOrderFront:nil];
-    else if (!_popover.shown)
+    else if (!self.isOpen)
         [self toggle];
     return NO;
 }
@@ -110,7 +112,7 @@ static NSURL *preferencesURL(void) {
 }
 
 - (BOOL)isOpen {
-    return _popover.shown || _floating.visible;
+    return (_popover.shown && !_closing) || _floating.visible;
 }
 
 - (void)closeFloating {
@@ -128,14 +130,14 @@ static NSURL *preferencesURL(void) {
             [self closeFloating];
         _popover.contentSize = size;
         if (!_popover.shown) {
-            // 取消固定时直接接回视图，之后的正常收起仍使用系统动画。
-            _popover.animates = !unpinning;
             [_popover showRelativeToRect:_item.button.bounds ofView:_item.button preferredEdge:NSRectEdgeMinY];
-            _popover.animates = YES;
             // 菜单栏弹窗再次展开时，AppKit 不一定会自动把焦点交给它。
             NSWindow *window = _dashboard.view.window;
             if (window) {
+                window.alphaValue = unpinning ? 1 : 0;
                 [window makeKeyWindow];
+                if (!unpinning)
+                    [self fadePopoverIn:YES];
                 [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(popoverLostFocus:)
                     name:NSWindowDidResignKeyNotification object:window];
             }
@@ -156,7 +158,6 @@ static NSURL *preferencesURL(void) {
         _floating.opaque = NO;
         _floating.backgroundColor = NSColor.clearColor;
         _floating.hasShadow = YES;
-        _popover.animates = NO;
         [_popover close];
         _popover.contentViewController = nil;
         _floating.contentViewController = _dashboard;
@@ -168,12 +169,26 @@ static NSURL *preferencesURL(void) {
     [_floating makeKeyAndOrderFront:nil];
 }
 
+// 淡出结束前保持气泡与按钮关联，连点反向时系统高亮不会中断。
+- (void)fadePopoverIn:(BOOL)opening {
+    NSWindow *window = _dashboard.view.window;
+    _closing = !opening;
+    NSUInteger transition = ++_popoverTransition;
+    [NSAnimationContext runAnimationGroup:^(NSAnimationContext *context) {
+        context.duration = opening ? 0.12 : 0.09;
+        window.animator.alphaValue = opening ? 1 : 0;
+    } completionHandler:^{
+        if (!opening && transition == self->_popoverTransition)
+            [self->_popover close];
+    }];
+}
+
 - (void)toggle {
     if (_floating) {
         [self closeFloating];
         [self resetDetails];
     } else if (_popover.shown) {
-        [_popover performClose:nil];
+        [self fadePopoverIn:_closing];
     } else {
         [_dashboard prepareToShow];
         [self updatePresentation];
@@ -190,15 +205,17 @@ static NSURL *preferencesURL(void) {
 }
 
 - (void)popoverLostFocus:(NSNotification *)notification {
-    if (!_floating && _popover.shown)
+    if (!_floating && self.isOpen)
         [_popover performClose:nil];
 }
 
 - (void)popoverWillClose:(NSNotification *)notification {
+    _popoverTransition++;
     [NSNotificationCenter.defaultCenter removeObserver:self name:NSWindowDidResignKeyNotification object:nil];
 }
 
 - (void)popoverDidClose:(NSNotification *)notification {
+    _closing = NO;
     if (!_floating)
         [self resetDetails];
 }
