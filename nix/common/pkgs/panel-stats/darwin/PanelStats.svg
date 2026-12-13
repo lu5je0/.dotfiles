@@ -1,0 +1,45 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink"
+     width="1024" height="1024" viewBox="0 0 1024 1024">
+  <defs>
+    <path id="tile" d="M386 100H638C736 100 785 100 838 135
+      C859 149 875 165 889 186C924 239 924 288 924 386V638
+      C924 736 924 785 889 838C875 859 859 875 838 889
+      C785 924 736 924 638 924H386C288 924 239 924 186 889
+      C165 875 149 859 135 838C100 785 100 736 100 638V386
+      C100 288 100 239 135 186C149 165 165 149 186 135
+      C239 100 288 100 386 100Z"/>
+    <linearGradient id="base" x2="0.25" y2="1">
+      <stop stop-color="#38485e"/>
+      <stop offset="0.52" stop-color="#1b2639"/>
+      <stop offset="1" stop-color="#0c1322"/>
+    </linearGradient>
+    <linearGradient id="edge" x2="0" y2="1">
+      <stop stop-color="#ffffff" stop-opacity=".5"/>
+      <stop offset=".5" stop-color="#ffffff" stop-opacity=".08"/>
+      <stop offset="1" stop-color="#020714" stop-opacity=".6"/>
+    </linearGradient>
+    <linearGradient id="cpu" x1=".2" y1="1" x2=".6" y2="0">
+      <stop stop-color="#237aff"/>
+      <stop offset=".6" stop-color="#3fbaff"/>
+      <stop offset="1" stop-color="#8aeaff"/>
+    </linearGradient>
+    <linearGradient id="memory" x2=".25" y2="1">
+      <stop stop-color="#a1ffcf"/>
+      <stop offset=".55" stop-color="#4beab0"/>
+      <stop offset="1" stop-color="#0ac39f"/>
+    </linearGradient>
+    <filter id="shadow" x="-20%" y="-20%" width="140%" height="140%">
+      <feGaussianBlur stdDeviation="14"/>
+    </filter>
+  </defs>
+  <use xlink:href="#tile" y="14" fill="#010815" opacity=".32" filter="url(#shadow)"/>
+  <use xlink:href="#tile" fill="url(#base)" stroke="url(#edge)" stroke-width="5"/>
+  <g fill="none" stroke-width="94" stroke-linecap="round">
+    <g stroke="#a6bedb" stroke-opacity=".22">
+      <circle cx="512" cy="512" r="278"/>
+      <circle cx="512" cy="512" r="146"/>
+    </g>
+    <path stroke="url(#cpu)" d="M512 234A278 278 0 1 1 236.7 550.7"/>
+    <path stroke="url(#memory)" d="M512 366A146 146 0 0 1 557.1 650.9"/>
+  </g>
+</svg>
