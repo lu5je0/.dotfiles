@@ -35,9 +35,10 @@ export function ringTargets(cpu, memory, statusTheme = 'dark') {
     }
 
     const light = statusTheme === 'white';
+    const green = '#00ad76';
     return [
-        target(6.85, cpu ?? 0, light ? '#007aff' : '#63caff'),
-        target(3.55, memory ?? 0, light ? '#00ad76' : '#65edbb'),
+        target(6.85, cpu ?? 0, light ? green : '#63caff'),
+        target(3.55, memory ?? 0, light ? green : '#65edbb'),
     ];
 }
 

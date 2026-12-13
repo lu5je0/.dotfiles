@@ -20,13 +20,14 @@ test('双环保留各自的基础色，并在 60%、75%、90% 切换颜色', () 
     }
 });
 
-test('切换状态栏主题只改变低负载的双环颜色，弧长和警示色保持一致', () => {
+test('仅浅底在低负载时双环同为绿色，弧长和警示色保持一致', () => {
     const dark = ringTargets(35, 57, 'dark');
     assert.deepEqual(dark.map(ring => ring.color), [[99, 202, 255], [101, 237, 187]]);
     assert.deepEqual(ringTargets(35, 57, 'white'), [
-        {...dark[0], color: [0, 122, 255]},
+        {...dark[0], color: [0, 173, 118]},
         {...dark[1], color: [0, 173, 118]},
     ]);
+    assert.deepEqual(ringTargets(59, 60, 'white').map(ring => ring.color), [[0, 173, 118], [255, 218, 85]]);
     for (const load of [60, 75, 90])
         assert.deepEqual(ringTargets(load, load, 'white'), ringTargets(load, load, 'dark'));
 });

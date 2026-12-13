@@ -3,10 +3,11 @@
 <plist version="1.0">
 <dict>
     <key>CFBundleExecutable</key><string>panel-stats</string>
+    <key>CFBundleIconFile</key><string>PanelStats.icns</string>
     <key>CFBundleIdentifier</key><string>com.lu5je0.panel-stats</string>
     <key>CFBundleName</key><string>Panel Stats</string>
     <key>CFBundlePackageType</key><string>APPL</string>
-    <key>CFBundleVersion</key><string>1</string>
+    <key>CFBundleVersion</key><string>2</string>
     <key>LSUIElement</key><true/>
     <key>LSMultipleInstancesProhibited</key><true/>
 </dict>
