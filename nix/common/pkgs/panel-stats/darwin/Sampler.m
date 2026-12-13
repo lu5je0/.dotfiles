@@ -1,0 +1,180 @@
+#import "Sampler.h"
+#import <IOKit/IOKitLib.h>
+#import <libproc.h>
+#import <SystemConfiguration/SystemConfiguration.h>
+#import <ifaddrs.h>
+#import <mach/mach.h>
+#import <mach/mach_time.h>
+#import <net/if.h>
+#import <net/route.h>
+#import <sys/mount.h>
+#import <sys/sysctl.h>
+
+static NSDictionary *cpuCounters(mach_port_t host) {
+    host_cpu_load_info_data_t load;
+    mach_msg_type_number_t count = HOST_CPU_LOAD_INFO_COUNT;
+    if (host_statistics(host, HOST_CPU_LOAD_INFO, (host_info_t)&load, &count) != KERN_SUCCESS)
+        return nil;
+    return @{
+        @"user": @((uint64_t)load.cpu_ticks[CPU_STATE_USER] + load.cpu_ticks[CPU_STATE_NICE]),
+        @"system": @(load.cpu_ticks[CPU_STATE_SYSTEM]),
+        @"idle": @(load.cpu_ticks[CPU_STATE_IDLE]),
+    };
+}
+
+static NSDictionary *memoryUsage(mach_port_t host) {
+    vm_statistics64_data_t vm;
+    mach_msg_type_number_t count = HOST_VM_INFO64_COUNT;
+    if (host_statistics64(host, HOST_VM_INFO64, (host_info64_t)&vm, &count) != KERN_SUCCESS)
+        return nil;
+
+    // 排除文件缓存和可清除的匿名页，压缩内存按实际占用页数计算。
+    uint64_t pages = (uint64_t)vm.internal_page_count + vm.wire_count + vm.compressor_page_count;
+    uint64_t total = NSProcessInfo.processInfo.physicalMemory;
+    if (!total || pages < vm.purgeable_count)
+        return nil;
+    uint64_t used = MIN(total, (pages - vm.purgeable_count) * vm_kernel_page_size);
+    return @{@"used": @(used), @"total": @(total)};
+}
+
+static NSDictionary *networkLabels(void) {
+    static NSDictionary *labels;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        NSMutableDictionary *names = [NSMutableDictionary dictionary];
+        NSArray *interfaces = CFBridgingRelease(SCNetworkInterfaceCopyAll());
+        for (id item in interfaces) {
+            SCNetworkInterfaceRef iface = (__bridge SCNetworkInterfaceRef)item;
+            NSString *name = (__bridge NSString *)SCNetworkInterfaceGetBSDName(iface);
+            if ([name hasPrefix:@"en"])
+                names[name] = CFEqual(SCNetworkInterfaceGetInterfaceType(iface), kSCNetworkInterfaceTypeIEEE80211)
+                    ? @"Wi-Fi" : @"以太网";
+        }
+        labels = names;
+    });
+    return labels;
+}
+
+static NSDictionary *networkCounters(void) {
+    // NET_RT_IFLIST2 提供 64 位累计值。只取活动的 en 接口，跳过隧道和网桥。
+    int mib[] = {CTL_NET, PF_ROUTE, 0, 0, NET_RT_IFLIST2, 0};
+    size_t length = 0;
+    if (sysctl(mib, 6, NULL, &length, NULL, 0) != 0)
+        return nil;
+    NSMutableData *buffer = [NSMutableData dataWithLength:length];
+    if (sysctl(mib, 6, buffer.mutableBytes, &length, NULL, 0) != 0)
+        return nil;
+    // macOS 上未接线的端口也可能带有 IFF_RUNNING 标记。
+    struct ifaddrs *addresses;
+    if (getifaddrs(&addresses) != 0)
+        return nil;
+    NSMutableSet *active = [NSMutableSet set];
+    for (struct ifaddrs *a = addresses; a; a = a->ifa_next) {
+        if (a->ifa_addr && (a->ifa_addr->sa_family == AF_INET || a->ifa_addr->sa_family == AF_INET6))
+            [active addObject:@(a->ifa_name)];
+    }
+    freeifaddrs(addresses);
+    NSMutableDictionary *interfaces = [NSMutableDictionary dictionary];
+    const char *cursor = buffer.bytes;
+    const char *end = cursor + length;
+    while (end - cursor >= sizeof(struct if_msghdr)) {
+        const struct if_msghdr2 *msg = (const void *)cursor;
+        if (!msg->ifm_msglen || msg->ifm_msglen > end - cursor)
+            break;
+        cursor += msg->ifm_msglen;
+        int flags = IFF_UP | IFF_RUNNING;
+        if (msg->ifm_type != RTM_IFINFO2 || msg->ifm_msglen < sizeof(*msg) ||
+            (msg->ifm_flags & flags) != flags)
+            continue;
+        char name[IF_NAMESIZE];
+        if (if_indextoname(msg->ifm_index, name) && !strncmp(name, "en", 2) && [active containsObject:@(name)])
+            interfaces[@(name)] = @{@"rx": @(msg->ifm_data.ifi_ibytes), @"tx": @(msg->ifm_data.ifi_obytes),
+                                   @"label": networkLabels()[@(name)] ?: @"以太网"};
+    }
+    return interfaces;
+}
+
+NSDictionary *ReadUsage(BOOL cpu, BOOL memory, BOOL network) {
+    NSMutableDictionary *result = [NSMutableDictionary dictionary];
+    mach_port_t host = mach_host_self();
+    if (cpu)
+        result[@"cpu"] = cpuCounters(host);
+    if (memory)
+        result[@"memory"] = memoryUsage(host);
+    mach_port_deallocate(mach_task_self(), host);
+    if (network)
+        result[@"network"] = networkCounters();
+    return result;
+}
+
+static NSDictionary *deviceStats(const char *className, CFStringRef key) {
+    io_iterator_t iterator;
+    if (IOServiceGetMatchingServices(kIOMainPortDefault, IOServiceMatching(className), &iterator))
+        return nil;
+    NSMutableDictionary *result = [NSMutableDictionary dictionary];
+    io_service_t service;
+    while ((service = IOIteratorNext(iterator))) {
+        uint64_t identifier;
+        NSDictionary *stats = CFBridgingRelease(IORegistryEntryCreateCFProperty(service, key, NULL, 0));
+        if ([stats isKindOfClass:NSDictionary.class] && !IORegistryEntryGetRegistryEntryID(service, &identifier))
+            result[@(identifier).stringValue] = stats;
+        IOObjectRelease(service);
+    }
+    IOObjectRelease(iterator);
+    return result;
+}
+
+BOOL SameUserProcess(pid_t pid, uint64_t start) {
+    struct proc_bsdinfo bsd;
+    return pid > 1 && pid != getpid() && pid != getppid() &&
+        proc_pidinfo(pid, PROC_PIDTBSDINFO, 0, &bsd, sizeof(bsd)) == sizeof(bsd) &&
+        bsd.pbi_uid == getuid() && bsd.pbi_start_tvsec * 1000000 + bsd.pbi_start_tvusec == start;
+}
+
+static NSArray *processCounters(void) {
+    int capacity = proc_listallpids(NULL, 0) + 64;
+    NSMutableData *buffer = [NSMutableData dataWithLength:capacity * sizeof(pid_t)];
+    pid_t *pids = buffer.mutableBytes;
+    int count = proc_listallpids(pids, (int)buffer.length);
+    NSMutableArray *rows = [NSMutableArray array];
+    mach_timebase_info_data_t timebase;
+    mach_timebase_info(&timebase);
+    for (int i = 0; i < count; ++i) {
+        struct proc_taskallinfo info;
+        if (proc_pidinfo(pids[i], PROC_PIDTASKALLINFO, 0, &info, sizeof(info)) != sizeof(info))
+            continue;
+        struct proc_bsdinfo bsd = info.pbsd;
+        struct proc_taskinfo task = info.ptinfo;
+        if (!task.pti_resident_size)
+            continue;
+        const char *name = bsd.pbi_name[0] ? bsd.pbi_name : bsd.pbi_comm;
+        double seconds = (task.pti_total_user + task.pti_total_system) * 1e-9 * timebase.numer / timebase.denom;
+        [rows addObject:@{
+            @"pid": @(pids[i]), @"name": @(name) ?: @"–", @"rss": @(task.pti_resident_size),
+            @"start": @(bsd.pbi_start_tvsec * 1000000 + bsd.pbi_start_tvusec), @"seconds": @(seconds),
+        }];
+    }
+    return rows;
+}
+
+NSDictionary *ReadDetails(BOOL disk, BOOL gpu, BOOL processes) {
+    NSMutableDictionary *result = [NSMutableDictionary dictionary];
+    if (disk) {
+        struct statfs fs;
+        if (statfs("/", &fs) == 0)
+            result[@"free"] = @(fs.f_bavail * fs.f_bsize);
+        result[@"disks"] = deviceStats("IOBlockStorageDriver", CFSTR("Statistics"));
+    }
+    if (gpu) {
+        for (NSDictionary *stats in deviceStats("IOAccelerator", CFSTR("PerformanceStatistics")).allValues) {
+            if (stats[@"Device Utilization %"]) {
+                result[@"gpu"] = stats[@"Device Utilization %"];
+                result[@"gpuMemory"] = stats[@"In use system memory"];
+                break;
+            }
+        }
+    }
+    if (processes)
+        result[@"processes"] = processCounters();
+    return result;
+}

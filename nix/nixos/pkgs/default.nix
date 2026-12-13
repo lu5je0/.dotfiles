@@ -21,7 +21,7 @@ in
   mark-shot = pkgs.callPackage ./mark-shot { };
   mission-center = pkgsUnstable.callPackage ./mission-center { };
   open-orpheus = pkgs.callPackage ./open-orpheus { };
-  panel-stats = pkgs.callPackage ./panel-stats { };
+  panel-stats = pkgs.callPackage (commonPkgs + "/panel-stats") { };
   qoder = pkgs.callPackage ./qoder { };
   show-desktop-corner = pkgs.callPackage ./show-desktop-corner { };
   terminal-browser = pkgs.callPackage ./terminal-browser { };

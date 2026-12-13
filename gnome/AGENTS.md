@@ -19,11 +19,13 @@ GNOME 51 下临时试用已启用扩展的 JavaScript 改动，参见仓库的 `
 
 ## Panel Stats
 
-`panel-stats@lu5je0/` 由 `nix/nixos/pkgs/panel-stats/` 打包，GNOME 模块安装并默认启用。
+`nix/common/pkgs/panel-stats/linux/panel-stats@lu5je0/` 由跨平台包 `panel-stats` 打包，GNOME 模块安装并默认启用。
+扩展目录中的 `stats.js` 和 `icons` 链接到包内的 `shared/`，安装和热更新时复制实际文件。
 顶栏用 16px 双环显示使用率，外圈 CPU（蓝）、内圈内存（绿），每秒刷新一次。
 两圈独立变色，使用率达到 60%、75%、90% 时依次变为黄、橙、红。
 读数变化时，弧长和颜色同步缓出过渡 250 ms；读数不变、顶栏隐藏或系统启用减少动态效果时不启动动画。
-弹窗可独立切换 CPU、内存、网络、磁盘、GPU、风扇和进程列表。显示设置和采样间隔保存在
+右上角工具按钮切换到独立设置页，左上角返回监控页。每次打开弹窗都从监控页开始。
+可单独开关 CPU、内存、网络、磁盘、GPU、风扇和进程列表。显示设置和采样间隔保存在
 `$XDG_CONFIG_HOME/panel-stats.json`。关闭卡片停止额外采样，顶栏仍每秒读取 CPU 和内存占用。
 固定后可拖动顶部横条或监控卡片移动面板。取消固定或关闭后再打开，面板回到顶栏图标下方。
 开启 CPU 和网络卡片时，每 500 ms 记录对应历史，最多保留 60 秒。网络上行和下行分别缩放。
@@ -35,7 +37,8 @@ GNOME 51 下临时试用已启用扩展的 JavaScript 改动，参见仓库的 `
 结束进程须确认，按启动时间、属主和 pidfd 核对目标，只发送 SIGTERM。底部入口打开 Mission Center。
 内存按 `MemTotal - MemAvailable` 计算，流量汇总已连接的物理网卡，避免重复计算隧道流量。
 
-- 测试用 `node gnome/tests/panel-stats.test.mjs` 和 `python3 -B gnome/tests/test_panel_monitor.py`，构建用 `nix build .#panel-stats --no-link`。
+- 在 `nix/common/pkgs/panel-stats/` 运行 `node --test shared/stats.test.mjs linux/tests/linux.test.mjs` 和
+  `python3 -B linux/tests/test_panel_monitor.py`。仓库根目录运行 `nix build .#panel-stats --no-link`。
 - 切换系统并重新登录后，若自定义过启用列表，可用 `gnome-extensions enable panel-stats@lu5je0` 启用。
 
 ## Show Desktop Corner

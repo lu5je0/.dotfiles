@@ -10,22 +10,17 @@ import * as PopupMenu from 'resource:///org/gnome/shell/ui/popupMenu.js';
 
 import {Monitor, terminate} from './monitor.js';
 import {
-    formatBytes, formatCpu, formatGpu, formatRate, preferences, SECTIONS, topProcesses, WORKER_SECTIONS,
+    addPoint, chart, COLORS, formatBytes, formatCpu, formatGpu, formatMemory, formatRate, INTERVALS,
+    PANEL, preferences, processDisplay, SECTIONS, topProcesses, WORKER_SECTIONS,
 } from './stats.js';
 
 const CENTER = Clutter.ActorAlign.CENTER;
 const END = Clutter.ActorAlign.END;
-const MUTED = 'color: #c4c6cc; font-size: 11px;';
+const MUTED = `color: ${COLORS.muted}; font-size: 11px;`;
 const BOLD = 'font-weight: bold;';
-const CARD = 'background-color: #3a3b40; border: 1px solid #4b4c52; ' +
+const CARD = `background-color: ${COLORS.card}; border: 1px solid ${COLORS.cardBorder}; ` +
     'border-radius: 10px; padding: 6px 8px; spacing: 3px;';
-const UP = '#ff856a';
-const DOWN = '#4ce2ef';
-const CONTENT_WIDTH = 336;
-const ROWS = 7;
-const ROW_HEIGHT = 36;
-const ROW_GAP = 2;
-const DISK_WINDOW_SECONDS = 60;
+const {width: CONTENT_WIDTH, rows: ROWS, rowHeight: ROW_HEIGHT, rowGap: ROW_GAP} = PANEL;
 const PREFS = GLib.build_filenamev([GLib.get_user_config_dir(), 'panel-stats.json']);
 
 function loadPreferences() {
@@ -36,12 +31,8 @@ function loadPreferences() {
         return preferences();
     }
 }
-const ICONS = {
-    cpu: '<rect x="4" y="4" width="16" height="16" rx="3"/><path d="M9 9h6v6H9zM8 1v3m4-3v3m4-3v3M8 20v3m4-3v3m4-3v3M1 8h3m-3 4h3m-3 4h3M20 8h3m-3 4h3m-3 4h3"/>',
-    ram: '<rect x="2" y="6" width="20" height="12" rx="2"/><path d="M6 3v3m4-3v3m4-3v3m4-3v3M6 18v3m4-3v3m4-3v3m4-3v3"/>',
-    fan: '<circle cx="12" cy="12" r="1.6"/>' + [0, 90, 180, 270].map(angle =>
-        `<path transform="rotate(${angle} 12 12)" d="M10.5 11Q4 -1 14 2C20 4 14 6 13 10.5"/>`).join(''),
-};
+
+const ICONS = Gio.File.new_for_uri(import.meta.url).get_parent().get_child('icons');
 
 function add(parent, child) {
     parent.add_child(child);
@@ -66,16 +57,7 @@ function field(parent, width) {
 }
 
 function icon(name, size) {
-    const actor = new St.Icon({icon_size: size, y_align: CENTER, style: 'color: #dcdee2;'});
-    if (ICONS[name]) {
-        const svg = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" ' +
-            'width="24" height="24" fill="none" stroke="#dcdee2" stroke-width="1.8" ' +
-            'stroke-linecap="round" stroke-linejoin="round">' + ICONS[name] + '</svg>';
-        actor.gicon = Gio.BytesIcon.new(new GLib.Bytes(new TextEncoder().encode(svg)));
-    } else {
-        actor.icon_name = name;
-    }
-    return actor;
+    return new St.Icon({icon_name: name, icon_size: size, y_align: CENTER, style: `color: ${COLORS.icon};`});
 }
 
 function button(parent, text, action, symbol = null) {
@@ -87,8 +69,8 @@ function button(parent, text, action, symbol = null) {
     const paint = () => {
         const selected = control.hover || control.has_key_focus();
         control.style = style + 'border-radius: 6px; background-color: ' +
-            (control.checked ? '#405570; color: #c8e4ff;' :
-                selected ? '#53545a;' : '#404146;');
+            (control.checked ? `${COLORS.active}; color: ${COLORS.selected};` :
+                selected ? `${COLORS.hover};` : `${COLORS.control};`);
     };
     for (const signal of ['notify::hover', 'notify::checked', 'key-focus-in', 'key-focus-out'])
         control.connect(signal, paint);
@@ -98,7 +80,7 @@ function button(parent, text, action, symbol = null) {
 }
 
 function divider(parent) {
-    return add(parent, new St.Widget({style: 'height: 1px; background-color: #47484d;'}));
+    return add(parent, new St.Widget({style: `height: 1px; background-color: ${COLORS.divider};`}));
 }
 
 function drawing(parent, height, paint) {
@@ -120,44 +102,24 @@ function color(cr, hex, opacity = 1) {
 }
 
 function plot(cr, width, height, samples, kind) {
-    const base = kind === 'net' ? height / 2 : height - 1;
+    const {base, lines} = chart(kind, samples);
+    const y = value => 1 + value * (height - 2);
     color(cr, '#ffffff', 0.12);
-    cr.rectangle(0, base, width, 1);
+    cr.rectangle(0, y(base), width, 1);
     cr.fill();
-    if (samples.length < 2)
-        return;
-
-    // 磁盘只在展开时采样，按实际时间靠右绘制，避免把最初几秒拉满整张图。
-    const last = samples.at(-1);
-    const x = kind === 'disk'
-        ? i => width * (1 - (last.time - samples[i].time) / DISK_WINDOW_SECONDS)
-        : i => width * i / (samples.length - 1);
-    const start = x(0);
-    function trace(key, tint, floor, opacity, direction = 1) {
-        const scale = (base - 1) * direction / Math.max(floor, ...samples.map(s => s[key]));
-        cr.moveTo(start, base - scale * samples[0][key]);
-        for (let i = 1; i < samples.length; i++)
-            cr.lineTo(x(i), base - scale * samples[i][key]);
+    for (const {color: tint, opacity, points} of lines) {
+        const start = width * points[0][0];
+        cr.moveTo(start, y(points[0][1]));
+        for (let i = 1; i < points.length; i++)
+            cr.lineTo(width * points[i][0], y(points[i][1]));
         cr.setLineJoin(Cairo.LineJoin.ROUND);
         cr.setLineWidth(1.6);
         color(cr, tint);
         cr.strokePreserve();
-        cr.lineTo(width, base);
-        cr.lineTo(start, base);
+        cr.lineTo(width, y(base));
+        cr.lineTo(start, y(base));
         color(cr, tint, opacity);
         cr.fill();
-    }
-    if (kind === 'cpu') {
-        trace('busy', '#60baff', 25, 0.94);
-        trace('system', '#bda0ff', Math.max(25, ...samples.map(s => s.busy)), 0.97);
-    } else if (kind === 'net') {
-        trace('up', UP, 1024, 0.84);
-        trace('down', DOWN, 1024, 0.84, -1);
-    } else if (kind === 'disk') {
-        trace('write', '#b993ff', 65536, 0.16);
-        trace('read', '#ffb45b', 65536, 0.16);
-    } else {
-        trace('rpm', '#57e1d7', 1400, 0.06);
     }
 }
 
@@ -177,12 +139,17 @@ function meter(cr, width, height, percent, tint) {
     }
 }
 
-function card(parent, symbol, title, paint, bar = false) {
+function sectionIcon(key) {
+    const file = ICONS.get_child(`${key}.svg`);
+    return new St.Icon({gicon: new Gio.FileIcon({file}), icon_size: 15, y_align: CENTER});
+}
+
+function card(parent, key, paint, bar = false) {
     const tile = box(parent, CARD, true);
     tile.x_expand = true;
     const heading = box(tile, 'spacing: 5px;');
-    add(heading, icon(symbol, 15));
-    label(heading, title, BOLD + 'font-size: 13px;').x_expand = true;
+    add(heading, sectionIcon(key));
+    label(heading, SECTIONS[key], BOLD + 'font-size: 13px;').x_expand = true;
     const value = label(heading, '–', BOLD + 'font-size: 14px;');
     const chart = drawing(tile, bar ? 8 : 18, paint);
     if (bar)
@@ -240,7 +207,7 @@ class ProcessRow {
         names.x_expand = true;
         names.y_align = CENTER;
         this.title = label(names, '', BOLD + 'font-size: 12px;');
-        this.pid = label(names, '', 'font-size: 10px; color: #b9bec6;');
+        this.pid = label(names, '', `font-size: 10px; color: ${COLORS.pid};`);
         this.value = label(line, '', BOLD + 'font-size: 13px;');
         this.end = button(line, '结束', () => request(this.row));
     }
@@ -262,10 +229,9 @@ class ProcessRow {
         this.end.reactive = this.end.can_focus = row.canEnd;
         this.end.opacity = row.canEnd ? 255 : 85;
         this.end.accessible_name = row.canEnd ? `结束 ${row.title} ${row.pid}` : '受保护的进程';
-        this.value.text = sort === 'rss' ? formatBytes(row.rss) :
-            row.cpu === null ? '–%' : `${row.cpu.toFixed(1)}%`;
-        this.fill.style = `width: ${Math.round(CONTENT_WIDTH * 0.52 * row[sort] / max)}px; ` +
-            'background-color: #3a4c60; border-radius: 4px;';
+        const {value, width} = processDisplay(row, sort, max);
+        this.value.text = value;
+        this.fill.style = `width: ${width}px; background-color: ${COLORS.fill}; border-radius: 4px;`;
     }
 }
 
@@ -290,11 +256,13 @@ export class Dashboard {
         const item = new PopupMenu.PopupBaseMenuItem({reactive: false, can_focus: false});
         item.style = 'font-size: 12px; padding: 5px 0;';
         menu.addMenuItem(item);
-        const root = new St.BoxLayout({orientation: Clutter.Orientation.VERTICAL,
-            style: `width: ${CONTENT_WIDTH}px; spacing: 8px; padding: 1px 0;`});
-        this.scroll = add(item, new St.ScrollView({child: root, overlay_scrollbars: true,
+        const pages = new St.BoxLayout({orientation: Clutter.Orientation.VERTICAL,
+            style: `width: ${CONTENT_WIDTH}px; padding: 1px 0;`});
+        this.scroll = add(item, new St.ScrollView({child: pages, overlay_scrollbars: true,
             hscrollbar_policy: St.PolicyType.NEVER, vscrollbar_policy: St.PolicyType.AUTOMATIC}));
+        const root = this.overview = box(pages, 'spacing: 8px;', true);
         this.toolbar(root);
+        this.settingsPage(pages);
         this.gridDivider = divider(root);
         this.cards(root, history);
         this.setupDrag();
@@ -313,29 +281,56 @@ export class Dashboard {
         this.title.x_expand = true;
         this.search = add(tools, new St.Entry({hint_text: '搜索进程或 PID', x_expand: true,
             can_focus: true, style: 'height: 26px; padding: 0 8px; border-radius: 7px; ' +
-                'background-color: #404146; color: white; font-size: 12px;'}));
+                `background-color: ${COLORS.control}; color: white; font-size: 12px;`}));
         this.search.set_primary_icon(icon('system-search-symbolic', 14));
         this.search.clutter_text.connect('text-changed', () => this.confirm(null));
         this.pin = button(tools, '固定面板', () => this.togglePin(), 'view-pin-symbolic');
-        this.settings = button(tools, '采样设置', () => {
-            this.options.visible = !this.options.visible;
-            this.settings.checked = this.options.visible;
-        }, 'preferences-system-symbolic');
-        this.options = box(root, 'spacing: 8px;', true);
+        this.settings = button(tools, '监控设置', () => this.showSettings(true), 'preferences-system-symbolic');
+    }
+
+    settingsPage(pages) {
+        this.options = box(pages, 'spacing: 8px;', true);
         this.options.hide();
-        const switches = box(this.options, 'spacing: 4px;');
-        switches.layout_manager.homogeneous = true;
+        const header = box(this.options);
+        this.back = button(header, '返回监控', () => this.showSettings(false), 'go-previous-symbolic');
+        const title = label(header, '监控设置', BOLD + 'font-size: 14px;');
+        title.x_expand = true;
+        title.x_align = CENTER;
+        add(header, new St.Widget({style: 'width: 26px;'}));
+        divider(this.options);
+        label(this.options, '显示项目', MUTED);
+        const switches = box(this.options, CARD + 'padding: 0 12px; spacing: 0;', true);
         this.switches = {};
-        for (const [key, title] of Object.entries(SECTIONS)) {
-            const control = button(switches, title, () => this.toggle(key));
-            control.x_expand = true;
+        for (const [key, name] of Object.entries(SECTIONS)) {
+            if (key !== 'cpu')
+                divider(switches);
+            const row = new St.BoxLayout({x_expand: true, style: 'spacing: 10px;'});
+            add(row, key === 'processes' ? icon('view-list-symbolic', 15) : sectionIcon(key));
+            label(row, name, 'font-size: 13px;').x_expand = true;
+            const knob = new St.Widget({style: 'width: 16px; height: 16px; border-radius: 8px; background-color: white;',
+                y_align: CENTER});
+            const track = add(row, new St.Bin({child: knob, y_align: CENTER}));
+            const control = add(switches, new St.Button({accessible_name: name, child: row, can_focus: true,
+                x_expand: true}));
+            const paint = () => {
+                control.style = `height: ${PANEL.settingHeight - 1}px; border-radius: 6px;` +
+                    (control.hover || control.has_key_focus() ? `background-color: ${COLORS.control};` : '');
+                knob.x_align = control.checked ? END : Clutter.ActorAlign.START;
+                track.style = 'width: 30px; height: 16px; padding: 2px; border-radius: 10px; ' +
+                    `background-color: ${control.checked ? COLORS.switchOn : COLORS.switchOff};`;
+            };
+            control.connect('clicked', () => this.toggle(key));
+            for (const signal of ['notify::hover', 'notify::checked', 'key-focus-in', 'key-focus-out'])
+                control.connect(signal, paint);
             control.checked = this.visible[key];
+            paint();
             this.switches[key] = control;
         }
-        this.timing = box(this.options, 'spacing: 6px;');
-        label(this.timing, '进程与设备刷新间隔', MUTED).x_expand = true;
-        this.speeds = [1, 2, 5].map(seconds => {
-            const choice = button(this.timing, `${seconds} 秒`, () => {
+        label(this.options, '采样', MUTED);
+        const timing = box(this.options, CARD + 'padding: 12px; spacing: 6px;');
+        label(timing, '进程与设备刷新间隔', 'font-size: 12px;').x_expand = true;
+        this.speeds = INTERVALS.map(seconds => {
+            const choice = button(timing, `${seconds} 秒`, () => {
                 this.interval = seconds;
                 for (const other of this.speeds)
                     other.checked = other === choice;
@@ -344,6 +339,18 @@ export class Dashboard {
             choice.checked = seconds === this.interval;
             return choice;
         });
+    }
+
+    showSettings(show) {
+        this.confirm(null);
+        if (show) {
+            const scale = St.ThemeContext.get_for_stage(global.stage).scale_factor;
+            this.options.style = `spacing: 8px; min-height: ${Math.round(this.overview.height / scale)}px;`;
+        }
+        this.overview.visible = !show;
+        this.options.visible = show;
+        this.scroll.vadjustment?.set_value(0);
+        (show ? this.back : this.settings).grab_key_focus();
     }
 
     save() {
@@ -369,7 +376,6 @@ export class Dashboard {
         this.title.visible = !this.visible.processes;
         this.search.visible = this.listSection.visible = this.visible.processes;
         this.enabled = WORKER_SECTIONS.filter(key => this.visible[key]);
-        this.timing.visible = this.enabled.length > 0;
     }
 
     toggle(key) {
@@ -454,42 +460,42 @@ export class Dashboard {
     }
 
     cards(root, history) {
-        const grid = this.grid = box(root, 'spacing: 7px;', true);
+        const grid = this.grid = box(root, `spacing: ${PANEL.cardGap}px;`, true);
         const pair = () => {
-            const line = box(grid, 'spacing: 6px;');
+            const line = box(grid, `spacing: ${PANEL.columnGap}px;`);
             line.layout_manager.homogeneous = true;
             return line;
         };
         const plotter = (kind, samples) =>
             (cr, w, h) => plot(cr, w, h, samples, kind);
         const top = pair();
-        this.cpu = card(top, 'cpu', 'CPU', plotter('cpu', history.cpu));
+        this.cpu = card(top, 'cpu', plotter('cpu', history.cpu));
         this.temperature = field(this.cpu.footer, 3.2);
         label(this.cpu.footer, '  · ', MUTED);
         this.power = field(this.cpu.footer, 4.1);
-        this.memory = card(top, 'ram', '内存',
-            (cr, w, h) => meter(cr, w, h, this.used, '#51e5a4'), true);
+        this.memory = card(top, 'memory',
+            (cr, w, h) => meter(cr, w, h, this.used, COLORS.memory), true);
         this.bytes = label(this.memory.footer, '– / – GiB', MUTED);
 
         const middle = pair();
-        this.network = card(middle, 'network-wireless-symbolic', '网络', plotter('net', history.network));
+        this.network = card(middle, 'network', plotter('network', history.network));
         this.network.value.style = 'font-size: 12px;';
-        this.up = label(this.network.footer, '↑ –', MUTED + `color: ${UP};`);
+        this.up = label(this.network.footer, '↑ –', MUTED + `color: ${COLORS.up};`);
         this.up.x_expand = true;
-        this.down = label(this.network.footer, '↓ –', MUTED + `color: ${DOWN};`);
-        this.disk = card(middle, 'drive-harddisk-solidstate-symbolic', '磁盘',
+        this.down = label(this.network.footer, '↓ –', MUTED + `color: ${COLORS.down};`);
+        this.disk = card(middle, 'disk',
             plotter('disk', this.diskHistory));
         this.free = label(this.disk.footer, '可用 –', MUTED);
 
         const bottom = pair();
-        this.gpu = card(bottom, 'video-display-symbolic', 'GPU',
-            (cr, w, h) => meter(cr, w, h, this.gpuBusy, '#ff81bd'), true);
+        this.gpu = card(bottom, 'gpu',
+            (cr, w, h) => meter(cr, w, h, this.gpuBusy, COLORS.gpu), true);
         this.vram = field(this.gpu.footer, 4.2);
         label(this.gpu.footer, '  · ', MUTED);
         this.gpuTemp = field(this.gpu.footer, 3.1);
         label(this.gpu.footer, '  · ', MUTED);
         this.gpuPower = field(this.gpu.footer, 3.2);
-        this.fan = card(bottom, 'fan', '风扇', plotter('fan', this.fanHistory));
+        this.fan = card(bottom, 'fan', plotter('fan', this.fanHistory));
         this.channel = label(this.fan.footer, '主板风扇', MUTED);
         this.lines = [top, middle, bottom];
         this.hidden = box(grid);
@@ -527,9 +533,9 @@ export class Dashboard {
         this.status.x_expand = true;
         this.cancel = button(footer, '取消', () => this.confirm(null));
         this.accept = button(footer, '确认结束', () => this.endProcess());
-        this.accept.style += 'color: #ff9d92;';
+        this.accept.style += `color: ${COLORS.warning};`;
         this.launch = add(footer, new St.Button({label: '系统监视器 ↗', can_focus: true,
-            y_align: CENTER, style: 'color: #83c5ff; font-weight: bold; font-size: 12px;'}));
+            y_align: CENTER, style: `color: ${COLORS.link}; font-weight: bold; font-size: 12px;`}));
         this.launch.connect('clicked', () => {
             const app = Shell.AppSystem.get_default().lookup_app('io.missioncenter.MissionCenter.desktop');
             if (app) {
@@ -599,7 +605,7 @@ export class Dashboard {
         }
         this.processes = [];
         // PanelMenu.Button 每次展开都会重设最大高度，在它之后设置实色背景。
-        this.menu.actor.style += '-arrow-background-color: #2e2f33; -arrow-border-color: #55565b;';
+        this.menu.actor.style += `-arrow-background-color: ${COLORS.background}; -arrow-border-color: ${COLORS.border};`;
         if (this.pin.checked) {
             this.handle.visible = this.grid.reactive = true;
             this.menu.actor.style += '-arrow-rise: 0px;';
@@ -607,7 +613,8 @@ export class Dashboard {
         this.diskHistory.length = this.fanHistory.length = 0;
         this.search.text = '';
         this.options.hide();
-        this.settings.checked = false;
+        this.overview.show();
+        this.scroll.vadjustment?.set_value(0);
         this.confirm(null);
         this.updateDevices({gpu: {}});
         this.poll(true);
@@ -664,9 +671,7 @@ export class Dashboard {
             this.disk.value.text = disk ? formatRate(disk.read + disk.write) : '– MB/s';
             if (disk) {
                 const time = GLib.get_monotonic_time() / 1e6;
-                this.diskHistory.push({...disk, time});
-                while (time - this.diskHistory[0].time > DISK_WINDOW_SECONDS)
-                    this.diskHistory.shift();
+                addPoint(this.diskHistory, time, disk);
             }
             this.disk.chart.queue_repaint();
         }
@@ -680,8 +685,7 @@ export class Dashboard {
         if (this.visible.memory) {
             this.used = memory?.percent ?? 0;
             this.memory.value.text = `${memory?.percent ?? '–'}%`;
-            const gib = kib => (kib / 1024 ** 2).toFixed(1);
-            this.bytes.text = memory ? `${gib(memory.used)} / ${gib(memory.total)} GiB` : '– / – GiB';
+            this.bytes.text = formatMemory(memory);
             this.memory.chart.queue_repaint();
         }
         if (this.visible.network && network && rates) {

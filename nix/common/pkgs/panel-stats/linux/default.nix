@@ -1,5 +1,6 @@
 {
   lib,
+  src,
   stdenvNoCC,
   nodejs,
   python3,
@@ -11,7 +12,7 @@ in
 stdenvNoCC.mkDerivation {
   pname = "gnome-shell-extension-panel-stats";
   version = "1";
-  src = lib.cleanSource (../../../../gnome + "/${uuid}");
+  inherit src;
   dontBuild = true;
 
   doCheck = true;
@@ -21,18 +22,18 @@ stdenvNoCC.mkDerivation {
   ];
   checkPhase = ''
     runHook preCheck
-    for file in *.js; do node --check "$file"; done
-    EXTENSION_DIR="$PWD" node --test ${../../../../gnome/tests/panel-stats.test.mjs}
-    EXTENSION_DIR="$PWD" python3 -B ${../../../../gnome/tests/test_panel_monitor.py}
+    for file in linux/${uuid}/*.js; do node --check "$file"; done
+    node --test shared/stats.test.mjs linux/tests/linux.test.mjs
+    python3 -B linux/tests/test_panel_monitor.py
     runHook postCheck
   '';
 
   installPhase = ''
     runHook preInstall
-    substituteInPlace monitor.js \
+    substituteInPlace linux/${uuid}/monitor.js \
       --replace-fail /run/current-system/sw/bin/python3 ${python3}/bin/python3
     mkdir -p "$out/share/gnome-shell/extensions"
-    cp -r -T . "$out/share/gnome-shell/extensions/${uuid}"
+    cp -rLT linux/${uuid} "$out/share/gnome-shell/extensions/${uuid}"
     runHook postInstall
   '';
 

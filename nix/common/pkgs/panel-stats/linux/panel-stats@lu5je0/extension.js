@@ -9,10 +9,8 @@ import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 import * as PanelMenu from 'resource:///org/gnome/shell/ui/panelMenu.js';
 import {Dashboard} from './dashboard.js';
 
-import {
-    cpuCounters, cpuUsage, memoryUsage, networkCounters, networkRates,
-    packageWatts, RING_WIDTH, ringFrame, ringTargets, samplingPlan,
-} from './stats.js';
+import {cpuCounters, memoryUsage, networkCounters, packageWatts} from './linux.js';
+import {RING_WIDTH, ringFrame, ringTargets, samplingPlan, updateUsage} from './stats.js';
 
 Gio._promisify(Gio.File.prototype, 'load_contents_async');
 Gio._promisify(Gio.File.prototype, 'enumerate_children_async');
@@ -21,7 +19,6 @@ const INTERVAL_MS = 500;
 const PANEL_INTERVAL_MS = 1000;
 const TRANSITION_MS = 250;
 const FRAME_MS = 32;
-const HISTORY = 60000 / INTERVAL_MS;
 async function read(path, cancellable) {
     const [bytes] = await Gio.File.new_for_path(path).load_contents_async(cancellable);
     return new TextDecoder().decode(bytes);
@@ -241,30 +238,19 @@ export default class PanelStats extends Extension {
             if (cancellable.is_cancelled())
                 return;
 
-            const time = GLib.get_monotonic_time() / 1e6;
-            const counters = stat ? cpuCounters(stat) : previous.counters;
-            const cpu = stat ? cpuUsage(previous?.counters, counters) : previous.cpu;
-            const memory = meminfo ? memoryUsage(meminfo) : previous.memory;
-            const rates = network && networkRates(previous?.network, network, previous ? time - previous.time : 0);
-            this._sample = {time, counters, cpu, memory, network, rates};
-            if (previous) {
-                if (visible.cpu && stat)
-                    this._history.cpu.push({busy: cpu?.busy ?? 0, system: cpu?.system ?? 0});
-                if (visible.network && rates)
-                    this._history.network.push(rates);
-                for (const history of Object.values(this._history)) {
-                    if (history.length > HISTORY)
-                        history.shift();
-                }
-            }
-
+            this._sample = updateUsage(previous, this._history, visible, plan, {
+                time: GLib.get_monotonic_time() / 1e6,
+                counters: stat && cpuCounters(stat),
+                memory: meminfo && memoryUsage(meminfo),
+                network,
+            });
             if (previous) {
                 this._panelTicks = panelDue ? 0 : this._panelTicks + 1;
                 if (panelDue)
-                    this._updateRings(cpu?.busy, memory?.percent);
+                    this._updateRings(this._sample.cpu?.busy, this._sample.memory?.percent);
             }
             if (this._sensors) {
-                this._refreshDetails(this._sensors, plan.sensors);
+                this._refreshDetails(this._sensors);
                 this._details.poll();
             }
         } catch (error) {

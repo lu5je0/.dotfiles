@@ -1,12 +1,5 @@
-export function cpuCounters(stat) {
-    // guest 和 guest_nice 已包含在 user 和 nice 中。
-    const [user, nice, system, idle, wait, irq, softirq, steal] =
-        stat.slice(0, stat.indexOf('\n')).trim().split(/\s+/).slice(1, 9).map(Number);
-    return {user: user + nice, system: system + irq + softirq + steal, idle: idle + wait};
-}
-
 export function cpuUsage(before, after) {
-    if (!before)
+    if (!before || !after)
         return null;
 
     const user = after.user - before.user;
@@ -18,40 +11,6 @@ export function cpuUsage(before, after) {
     const busy = Math.round(100 * (user + system) / total);
     const kernel = Math.round(100 * system / total);
     return {busy, user: busy - kernel, system: kernel};
-}
-
-export function packageWatts(before, after, range) {
-    // 菜单可能恰好在定时采样前打开，跳过太短的首次间隔。
-    if (!before || !after || after.time - before.time < 100_000)
-        return null;
-
-    // RAPL 的能量单位为 µJ，单调时钟单位为 µs，两者差值相除即为 W。
-    let delta = after.energy - before.energy;
-    if (delta < 0) {
-        // 只有从计数器高位回到低位才按回绕处理，避免重置时产生尖峰。
-        if (!(range >= before.energy) || delta + range > range / 2)
-            return null;
-        delta += range;
-    }
-    return delta / (after.time - before.time);
-}
-
-export function formatCpu(busy, temperature, watts) {
-    return [
-        `${Number.isFinite(temperature) ? Math.round(temperature / 1000) : '–'} °C`,
-        `${Number.isFinite(watts) ? watts.toFixed(1) : '–'} W`,
-        `${busy ?? '–'}%`,
-    ];
-}
-
-export function memoryUsage(meminfo) {
-    const total = Number(meminfo.match(/^MemTotal:\s+(\d+)/m)?.[1]);
-    const available = Number(meminfo.match(/^MemAvailable:\s+(\d+)/m)?.[1]);
-    if (!(total > 0 && available >= 0 && available <= total))
-        return null;
-
-    const used = total - available;
-    return {used, total, percent: Math.round(100 * used / total)};
 }
 
 export function ringColor(percent, baseColor) {
@@ -91,27 +50,10 @@ export function ringFrame(from, to, progress) {
     }));
 }
 
-export function networkCounters(dev, include) {
-    const counters = new Map();
-    for (const line of dev.split('\n')) {
-        const index = line.lastIndexOf(':');
-        if (index < 0)
-            continue;
-
-        const name = line.slice(0, index).trim();
-        if (name === 'lo' || !include(name))
-            continue;
-
-        const fields = line.slice(index + 1).trim().split(/\s+/);
-        counters.set(name, {rx: Number(fields[0]), tx: Number(fields[8])});
-    }
-    return counters;
-}
-
 export function networkRates(before, after, seconds) {
     let up = 0;
     let down = 0;
-    if (seconds > 0) {
+    if (before && seconds > 0) {
         for (const [name, {rx, tx}] of after) {
             const previous = before.get(name);
             if (previous) {
@@ -145,6 +87,14 @@ export function formatBytes(bytes) {
     return `${Math.round(bytes / 1024)} KiB`;
 }
 
+export function formatCpu(busy, temperature, watts) {
+    return [
+        `${Number.isFinite(temperature) ? Math.round(temperature / 1000) : '–'} °C`,
+        `${Number.isFinite(watts) ? watts.toFixed(1) : '–'} W`,
+        `${busy ?? '–'}%`,
+    ];
+}
+
 export function formatGpu(gpu) {
     const {busy, vram, temperature, watts} = gpu;
     return [
@@ -166,11 +116,12 @@ export function topProcesses(rows, query, sort, count) {
 export const SECTIONS = {
     cpu: 'CPU', memory: '内存', network: '网络', disk: '磁盘', gpu: 'GPU', fan: '风扇', processes: '进程',
 };
+export const INTERVALS = [1, 2, 5];
 export const WORKER_SECTIONS = ['disk', 'gpu', 'fan', 'processes'];
 
 export function preferences(saved) {
     return {
-        interval: [1, 2, 5].includes(saved?.interval) ? saved.interval : 1,
+        interval: INTERVALS.includes(saved?.interval) ? saved.interval : 1,
         visible: Object.fromEntries(Object.keys(SECTIONS).map(key => [key, saved?.visible?.[key] !== false])),
     };
 }
@@ -180,6 +131,89 @@ export function samplingPlan(visible, panelDue, open) {
         cpu: panelDue || visible.cpu,
         memory: panelDue || (open && visible.memory),
         network: visible.network,
-        sensors: open && visible.cpu,
     };
+}
+
+export function memorySample(used, total) {
+    if (!(total > 0 && used >= 0 && used <= total))
+        return null;
+    return {used, total, percent: Math.round(100 * used / total)};
+}
+
+export function formatMemory(memory) {
+    const gib = bytes => (bytes / 1024 ** 3).toFixed(1);
+    return memory ? `${gib(memory.used)} / ${gib(memory.total)} GiB` : '– / – GiB';
+}
+
+export function addPoint(history, time, point) {
+    history.push({time, ...point});
+    while (time - history[0].time > 60)
+        history.shift();
+}
+
+// 未安排采样时保留上一次读数；采样失败则清空基线。
+export function updateUsage(previous, history, visible, plan, {time, counters, memory, network}) {
+    const cpu = plan.cpu ? cpuUsage(previous?.counters, counters) : previous?.cpu;
+    const rates = network && networkRates(previous?.network, network, time - previous?.time);
+    if (visible.cpu && plan.cpu && cpu)
+        addPoint(history.cpu, time, cpu);
+    if (visible.network && rates)
+        addPoint(history.network, time, rates);
+    return {
+        time, cpu, network, rates,
+        counters: plan.cpu ? counters : previous?.counters,
+        memory: plan.memory ? memory : previous?.memory,
+    };
+}
+
+export const PANEL = {
+    width: 336, rows: 7, rowHeight: 36, rowGap: 2, columnGap: 6, cardGap: 7, settingHeight: 46,
+};
+
+export const COLORS = {
+    up: '#ff856a', down: '#4ce2ef', memory: '#51e5a4', gpu: '#ff81bd',
+    background: '#2e2f33', border: '#55565b', card: '#3a3b40', cardBorder: '#4b4c52',
+    text: '#fafafa', muted: '#c4c6cc', icon: '#dcdee2', divider: '#47484d',
+    control: '#404146', hover: '#53545a', active: '#405570', selected: '#c8e4ff',
+    switchOn: '#4486c8', switchOff: '#61646c',
+    fill: '#3a4c60', pid: '#b9bec6', link: '#83c5ff', warning: '#ff9d92',
+};
+
+export function processDisplay(row, sort, max) {
+    const value = sort === 'rss' ? formatBytes(row.rss) :
+        row.cpu == null ? '–%' : `${row.cpu.toFixed(1)}%`;
+    const width = Math.round(PANEL.width * 0.52 * (row[sort] ?? 0) / (max || 1));
+    return {value, width};
+}
+
+// 用归一化坐标描述图形，Cairo 和 AppKit 只负责按实际尺寸绘制。
+export function chart(kind, samples) {
+    const base = kind === 'network' ? 0.5 : 1;
+    const lines = [];
+    if (samples.length < 2)
+        return {base, lines};
+
+    const last = samples.at(-1);
+    const x = kind === 'disk'
+        ? i => 1 - (last.time - samples[i].time) / 60
+        : i => i / (samples.length - 1);
+    function trace(key, color, floor, opacity, direction = 1) {
+        const max = Math.max(floor, ...samples.map(s => s[key]));
+        const points = samples.map((s, i) => [x(i), base * (1 - direction * s[key] / max)]);
+        lines.push({color, opacity, points});
+        return max;
+    }
+    if (kind === 'cpu') {
+        const max = trace('busy', '#60baff', 25, 0.94);
+        trace('system', '#bda0ff', max, 0.97);
+    } else if (kind === 'network') {
+        trace('up', COLORS.up, 1024, 0.84);
+        trace('down', COLORS.down, 1024, 0.84, -1);
+    } else if (kind === 'disk') {
+        trace('write', '#b993ff', 65536, 0.16);
+        trace('read', '#ffb45b', 65536, 0.16);
+    } else if (kind === 'fan') {
+        trace('rpm', '#57e1d7', 1400, 0.06);
+    }
+    return {base, lines};
 }

@@ -2,9 +2,9 @@ import os
 from pathlib import Path
 import sys
 import unittest
-from unittest.mock import patch
+from unittest.mock import mock_open, patch
 
-sys.path.insert(0, os.environ.get("EXTENSION_DIR", str(Path(__file__).resolve().parents[1] / "panel-stats@lu5je0")))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "panel-stats@lu5je0"))
 import monitor
 
 
@@ -21,8 +21,11 @@ class MonitorTest(unittest.TestCase):
         self.assertFalse(monitor.allowed(10, os.getuid() + 1, "example"))
 
     def test_no_signal_on_reused_pid(self):
-        with patch("os.pidfd_open", return_value=42), patch("os.close") as close, \
-                patch("signal.pidfd_send_signal") as send:
+        with patch("os.pidfd_open", create=True, return_value=42), patch("os.close") as close, \
+                patch("signal.pidfd_send_signal", create=True) as send, \
+                patch("builtins.open", mock_open(read_data="12 (test) S " + "0 " * 21)), \
+                patch("os.fstat") as stat:
+            stat.return_value.st_uid = os.getuid()
             with self.assertRaises(PermissionError):
                 monitor.terminate(os.getpid(), -1)
             close.assert_called_once_with(42)
