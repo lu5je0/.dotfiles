@@ -15,6 +15,7 @@ function diskRates(before, after, seconds) {
 
 function createModel(saved) {
     const prefs = preferences(saved);
+    prefs.statusTheme = saved?.statusTheme === 'dark' ? 'dark' : 'white';
     const {visible} = prefs;
     const history = {cpu: [], network: [], disk: [], fan: []};
     let sample = {};

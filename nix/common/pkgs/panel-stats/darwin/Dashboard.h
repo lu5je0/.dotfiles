@@ -1,7 +1,7 @@
 #import <AppKit/AppKit.h>
 #import <JavaScriptCore/JavaScriptCore.h>
 
-NSImage *RingImage(NSArray *rings, CGFloat width);
+NSImage *RingImage(NSArray *rings, CGFloat width, NSString *theme);
 
 @interface Dashboard : NSViewController <NSTextFieldDelegate>
 - (instancetype)initWithModel:(JSValue *)model onChange:(void (^)(BOOL save))onChange;

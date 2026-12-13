@@ -12,14 +12,15 @@ static NSColor *hexColor(NSString *hex) {
     return rgb((unsigned)strtoul(hex.UTF8String + 1, NULL, 16));
 }
 
-NSImage *RingImage(NSArray *rings, CGFloat width) {
+NSImage *RingImage(NSArray *rings, CGFloat width, NSString *theme) {
+    NSColor *track = [theme isEqual:@"dark"] ? rgb(0x4d555e) : [NSColor.whiteColor colorWithAlphaComponent:0.48];
     return [NSImage imageWithSize:NSMakeSize(16, 16) flipped:YES drawingHandler:^BOOL(NSRect rect) {
         CGContextRef cr = NSGraphicsContext.currentContext.CGContext;
         CGContextSetLineWidth(cr, width);
         CGContextSetLineCap(cr, kCGLineCapRound);
         for (NSDictionary *ring in rings) {
             CGFloat radius = [ring[@"radius"] doubleValue], sweep = [ring[@"sweep"] doubleValue];
-            CGContextSetStrokeColorWithColor(cr, rgb(0x4d555e).CGColor);
+            CGContextSetStrokeColorWithColor(cr, track.CGColor);
             CGContextAddArc(cr, 8, 8, radius, 0, 2 * M_PI, 0);
             CGContextStrokePath(cr);
             if (sweep <= 0)
@@ -439,7 +440,7 @@ static NSView *groupBox(NSView *body, CGFloat y, CGFloat height) {
     CGFloat height = [_layout[@"settingHeight"] doubleValue];
     CGFloat y = [self divider:0];
     label(_body, NSMakeRect(12, y, _width, 16), 11, NO).stringValue = @"显示项目";
-    y += 23;
+    y += 20;
     NSView *items = groupBox(_body, y, height * keys.count);
     for (NSUInteger i = 0; i < keys.count; ++i) {
         NSString *key = keys[i], *title = [_model[@"sections"][key] toString];
@@ -455,9 +456,9 @@ static NSView *groupBox(NSView *body, CGFloat y, CGFloat height) {
         control.identifier = key;
         control.state = [prefs[@"visible"][key] toBool];
     }
-    y += NSHeight(items.frame) + 14;
+    y += NSHeight(items.frame) + 10;
     label(_body, NSMakeRect(12, y, _width, 16), 11, NO).stringValue = @"采样";
-    y += 23;
+    y += 20;
     NSView *timing = groupBox(_body, y, height);
     label(timing, NSMakeRect(10, 14, 180, 19), 12, YES).stringValue = @"进程与设备刷新间隔";
     CGFloat x = _width - 12;
@@ -468,17 +469,27 @@ static NSView *groupBox(NSView *body, CGFloat y, CGFloat height) {
         choice.selected = [prefs[@"interval"] toInt32] == choice.tag;
         x -= 45;
     }
-    y += height + 14;
+    y += height + 10;
     label(_body, NSMakeRect(12, y, _width, 16), 11, NO).stringValue = @"通用";
-    y += 23;
-    NSView *general = groupBox(_body, y, height);
-    label(general, NSMakeRect(10, 14, 160, 19), 12, YES).stringValue = @"登录时启动";
-    _login = settingSwitch(general, height / 2, @"登录时启动", self, @selector(toggleLogin));
+    y += 20;
+    NSView *general = groupBox(_body, y, 2 * height);
+    label(general, NSMakeRect(10, 14, 140, 19), 12, YES).stringValue = @"状态栏主题";
+    NSArray *themes = @[@"white", @"dark"];
+    NSArray *titles = @[@"浅底", @"深底"];
+    for (NSUInteger i = 0; i < themes.count; ++i) {
+        PanelButton *choice = button(general, NSMakeRect(_width - 96 + i * 45, 12, 39, 22),
+            titles[i], self, @selector(statusTheme:));
+        choice.identifier = themes[i];
+        choice.selected = [[prefs[@"statusTheme"] toString] isEqual:choice.identifier];
+    }
+    box(general, NSMakeRect(12, height, _width - 24, 1), @"divider", 0);
+    label(general, NSMakeRect(10, height + 14, 160, 19), 12, YES).stringValue = @"登录时启动";
+    _login = settingSwitch(general, height * 1.5, @"登录时启动", self, @selector(toggleLogin));
     _login.state = LaunchAtLogin();
     box(_footer, NSMakeRect(12, 8, _width, 1), @"divider", 0);
     PanelButton *quit = button(_footer, NSMakeRect(_width - 64, 17, 76, 23), @"退出监控", self, @selector(quit));
     quit.contentTintColor = colors[@"warning"];
-    return y + height;
+    return y + NSHeight(general.frame);
 }
 
 - (CGFloat)divider:(CGFloat)y {
@@ -594,8 +605,19 @@ static NSView *groupBox(NSView *body, CGFloat y, CGFloat height) {
     _onChange(YES);
 }
 
-- (void)interval:(NSButton *)item {
+- (void)interval:(PanelButton *)item {
     _model[@"prefs"][@"interval"] = @(item.tag);
+    [self selectChoice:item];
+}
+
+- (void)statusTheme:(PanelButton *)item {
+    _model[@"prefs"][@"statusTheme"] = item.identifier;
+    [self selectChoice:item];
+}
+
+- (void)selectChoice:(PanelButton *)item {
+    if (item.selected)
+        return;
     for (NSView *control in item.superview.subviews)
         if ([control isKindOfClass:PanelButton.class])
             ((PanelButton *)control).selected = control == item;

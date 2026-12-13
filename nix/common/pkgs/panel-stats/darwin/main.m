@@ -24,6 +24,7 @@ static NSURL *preferencesURL(void) {
     NSPopover *_popover;
     FloatingPanel *_floating;
     Dashboard *_dashboard;
+    NSString *_statusTheme;
     JSValue *_model, *_frame;
     NSDictionary *_last;
     NSTimer *_animation;
@@ -52,6 +53,7 @@ static NSURL *preferencesURL(void) {
     NSData *data = [NSData dataWithContentsOfURL:preferencesURL()];
     id saved = data ? [NSJSONSerialization JSONObjectWithData:data options:0 error:nil] : nil;
     _model = [context[@"createModel"] callWithArguments:@[saved ?: @{}]];
+    _statusTheme = [_model[@"prefs"][@"statusTheme"] toString];
     _item = [NSStatusBar.systemStatusBar statusItemWithLength:NSSquareStatusItemLength];
     _item.button.target = self;
     _item.button.action = @selector(toggle);
@@ -66,7 +68,6 @@ static NSURL *preferencesURL(void) {
     }];
     _popover = [NSPopover new];
     _popover.behavior = NSPopoverBehaviorTransient;
-    _popover.animates = NO;
     _popover.appearance = [NSAppearance appearanceNamed:NSAppearanceNameDarkAqua];
     _popover.contentViewController = _dashboard;
     _popover.delegate = self;
@@ -96,6 +97,12 @@ static NSURL *preferencesURL(void) {
         withIntermediateDirectories:YES attributes:nil error:&error] ||
         ![data writeToURL:url options:NSDataWritingAtomic error:&error])
         NSLog(@"无法保存面板设置: %@", error);
+    NSString *theme = [_model[@"prefs"][@"statusTheme"] toString];
+    if (![_statusTheme isEqual:theme]) {
+        _statusTheme = theme;
+        [self drawFrame:_frame];
+        return;
+    }
     [self resetDetails];
     [self poll];
 }
@@ -114,11 +121,24 @@ static NSURL *preferencesURL(void) {
 - (void)updatePresentation {
     NSSize size = _dashboard.preferredContentSize;
     if (!_dashboard.pinned) {
-        if (_floating)
+        BOOL unpinning = _floating != nil;
+        if (unpinning)
             [self closeFloating];
         _popover.contentSize = size;
-        if (!_popover.shown)
+        if (!_popover.shown) {
+            // 取消固定时直接接回视图，之后的正常收起仍使用系统动画。
+            BOOL animate = !NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion;
+            _popover.animates = !unpinning && animate;
             [_popover showRelativeToRect:_item.button.bounds ofView:_item.button preferredEdge:NSRectEdgeMinY];
+            _popover.animates = animate;
+            // 菜单栏弹窗再次展开时，AppKit 不一定会自动把焦点交给它。
+            NSWindow *window = _dashboard.view.window;
+            if (window) {
+                [window makeKeyWindow];
+                [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(popoverLostFocus:)
+                    name:NSWindowDidResignKeyNotification object:window];
+            }
+        }
         return;
     }
 
@@ -135,6 +155,7 @@ static NSURL *preferencesURL(void) {
         _floating.opaque = NO;
         _floating.backgroundColor = NSColor.clearColor;
         _floating.hasShadow = YES;
+        _popover.animates = NO;
         [_popover close];
         _popover.contentViewController = nil;
         _floating.contentViewController = _dashboard;
@@ -166,6 +187,15 @@ static NSURL *preferencesURL(void) {
     [_model invokeMethod:@"resetDetails" withArguments:@[]];
 }
 
+- (void)popoverLostFocus:(NSNotification *)notification {
+    if (!_floating && _popover.shown)
+        [_popover performClose:nil];
+}
+
+- (void)popoverWillClose:(NSNotification *)notification {
+    [NSNotificationCenter.defaultCenter removeObserver:self name:NSWindowDidResignKeyNotification object:nil];
+}
+
 - (void)popoverDidClose:(NSNotification *)notification {
     if (!_floating)
         [self resetDetails];
@@ -173,7 +203,7 @@ static NSURL *preferencesURL(void) {
 
 - (void)drawFrame:(JSValue *)frame {
     _frame = frame;
-    _item.button.image = RingImage(frame.toArray, [_model[@"width"] toDouble]);
+    _item.button.image = RingImage(frame.toArray, [_model[@"width"] toDouble], _statusTheme);
 }
 
 - (void)updateRings:(NSDictionary *)values {
