@@ -44,6 +44,8 @@ int main()
     assert(exposureCorrection(1, INFINITY) == 1);
     assert(exposureCorrection(1, -1) == 1);
     assert(exposureCorrection(1, 0.2) > 1); // dark scene can brighten
+    assert(exposureCorrection(1, 0.05) == 1.40);
+    assert(exposureCorrection(1, 0.7) < 1.10);
     assert(exposureCorrection(4, 0.5) < 1); // normal meter still works
     assert(exposureCorrection(1, 0.85) == 1); // no oscillation at limit
     assert(exposureCorrection(4, 0.85) < 1);

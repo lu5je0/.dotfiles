@@ -18,6 +18,30 @@ in
       };
     })
   ];
+  systemd.services.oneplus6-camera-ready = {
+    description = "Wait for OnePlus 6 camera devices and retry a timed-out front sensor";
+    before = [ "docker.service" ];
+    after = [ "systemd-udev-trigger.service" ];
+    wantedBy = [ "docker.service" ];
+    serviceConfig = {
+      Type = "oneshot";
+      RemainAfterExit = true;
+      TimeoutStartSec = 25;
+    };
+    script = builtins.readFile ./pkgs/camera/ready.sh;
+  };
+
+  # Docker restores the monitor with a port bound to the WLAN IPv4 address.
+  # NetworkManager can declare startup complete before DHCP returns.
+  systemd.services.docker.preStart = ''
+    for attempt in {1..25}; do
+      if ${pkgs.iproute2}/bin/ip -4 -o address show dev wlan0 scope global | ${pkgs.gnugrep}/bin/grep -q ' inet '; then
+        break
+      fi
+      sleep 1
+    done
+  '';
+
   boot.extraModulePackages = [ drivers ];
   system.build.oneplus6-camera = drivers;
   system.build.oneplus6-libcamera = cameraLib;

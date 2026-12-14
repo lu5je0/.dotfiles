@@ -1,0 +1,105 @@
+--- a/src/libcamera/pipeline/simple/simple.cpp
++++ b/src/libcamera/pipeline/simple/simple.cpp
+@@ -570,6 +570,8 @@
+ 		{ V4L2_CID_ANALOGUE_GAIN, { delays.gainDelay, false } },
+ 		{ V4L2_CID_EXPOSURE, { delays.exposureDelay, false } },
+ 	};
++	if (sensor_->controls().count(V4L2_CID_DIGITAL_GAIN))
++		params[V4L2_CID_DIGITAL_GAIN] = { delays.gainDelay, false };
+ 	delayedCtrls_ = std::make_unique<DelayedControls>(sensor_->device(), params);
+ 
+ 	LOG(SimplePipeline, Debug)
+@@ -1604,6 +1606,19 @@
+ 		return data->converter_->configure(inputCfg, outputCfgs);
+ 	} else {
+ 		ipa::soft::IPAConfigInfo configInfo;
++		/* IMX519 full readout: allow ~206 ms integration in low light.
++		 * Restore normal frame length for binned 1080p preview. */
++		auto *sensor = data->sensor_.get();
++		if (sensor->model() == "imx519") {
++			const auto &info = sensor->controls().at(V4L2_CID_VBLANK);
++			int32_t blank = info.min().get<int32_t>();
++			if (pipeConfig->sensorSize.height == 3496)
++				blank = std::clamp(14000 - 3496, blank, info.max().get<int32_t>());
++			ControlList controls(sensor->controls());
++			controls.set(V4L2_CID_VBLANK, blank);
++			if (sensor->setControls(&controls) == 0)
++				sensor->device()->updateControlInfo();
++		}
+ 		configInfo.sensorControls = data->sensor_->controls();
+ 		return data->swIsp_->configure(inputCfg, outputCfgs, configInfo);
+ 	}
+--- a/src/ipa/simple/soft_simple.cpp
++++ b/src/ipa/simple/soft_simple.cpp
+@@ -79,6 +79,9 @@
+ 	SwIspStats *stats_;
+ 	std::unique_ptr<CameraSensorHelper> camHelper_;
+ 	ControlInfoMap sensorInfoMap_;
++	int32_t digitalUnity_ = 0;
++	double analogueLimit_ = 0;
++	bool sony_ = false;
+ 
+ 	/* Local parameter storage */
+ 	struct IPAContext context_;
+@@ -100,6 +103,8 @@
+ 			ControlInfoMap *ipaControls,
+ 			bool *ccmEnabled)
+ {
++	sony_ = settings.sensorModel == "imx519" || settings.sensorModel == "imx371" ||
++		settings.sensorModel == "imx376";
+ 	camHelper_ = CameraSensorHelperFactoryBase::create(settings.sensorModel);
+ 	if (!camHelper_) {
+ 		LOG(IPASoft, Warning)
+@@ -228,6 +233,17 @@
+ 	if (camHelper_) {
+ 		context_.configuration.agc.againMin = camHelper_->gain(againMin);
+ 		context_.configuration.agc.againMax = camHelper_->gain(againMax);
++		/* Only spend digital gain after exposure and analogue gain are exhausted.
++		 * Unity is 256 on IMX519 and 1024 on IMX371/376. */
++		analogueLimit_ = context_.configuration.agc.againMax;
++		digitalUnity_ = 0;
++		if (sony_ && sensorInfoMap_.count(V4L2_CID_DIGITAL_GAIN)) {
++			const auto &digital = sensorInfoMap_.at(V4L2_CID_DIGITAL_GAIN);
++			digitalUnity_ = digital.def().get<int32_t>();
++			if (digitalUnity_ > 0)
++				context_.configuration.agc.againMax *=
++					std::min(4.0, double(digital.max().get<int32_t>()) / digitalUnity_);
++		}
+ 		context_.configuration.agc.again10 = std::max(context_.configuration.agc.againMin, 1.0);
+ 		/*
+ 		 * The minimum gain step must reflect what the sensor can
+@@ -317,6 +333,8 @@
+ 		sensorControls.get(V4L2_CID_EXPOSURE).get<int32_t>();
+ 	int32_t again = sensorControls.get(V4L2_CID_ANALOGUE_GAIN).get<int32_t>();
+ 	frameContext.sensor.gain = camHelper_ ? camHelper_->gain(again) : again;
++	if (digitalUnity_ > 0 && sensorControls.contains(V4L2_CID_DIGITAL_GAIN))
++		frameContext.sensor.gain *= double(sensorControls.get(V4L2_CID_DIGITAL_GAIN).get<int32_t>()) / digitalUnity_;
+ 
+ 	ControlList metadata(controls::controls);
+ 	for (const auto &algo : algorithms())
+@@ -332,7 +350,12 @@
+ 
+ 	ControlList ctrls(sensorInfoMap_);
+ 
+-	auto &againNew = frameContext.sensor.gain;
++	double againNew = frameContext.sensor.gain;
++	if (digitalUnity_ > 0) {
++		const double scale = std::max(1.0, againNew / analogueLimit_);
++		ctrls.set(V4L2_CID_DIGITAL_GAIN, static_cast<int32_t>(std::lround(digitalUnity_ * scale)));
++		againNew = std::min(againNew, analogueLimit_);
++	}
+ 	ctrls.set(V4L2_CID_EXPOSURE, frameContext.sensor.exposure);
+ 	ctrls.set(V4L2_CID_ANALOGUE_GAIN,
+ 		  static_cast<int32_t>(camHelper_ ? camHelper_->gainCode(againNew) : againNew));
+--- a/include/libcamera/internal/software_isp/exposure_stats.h
++++ b/include/libcamera/internal/software_isp/exposure_stats.h
+@@ -63,6 +63,9 @@
+         return 1.0;
+     const double error = 2.5 - msv;
+     double factor = std::abs(error) <= 0.2 ? 1.0 : 1.0 + error * 0.04;
++    /* Full-resolution statistics arrive only a few times per second. */
++    if (msv < 1.4 && highlight < 0.45)
++        return 1.40;
+     constexpr double target = 0.85;
+     /* A small dead band covers the 4-code histogram quantization. Always
+      * allow normal metering to decrease exposure, even inside this band.

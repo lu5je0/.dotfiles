@@ -32,6 +32,7 @@ libcamera.overrideAttrs (old: {
     ./gpu-preview-crop.patch
     ./awb-unclipped.patch
     ./agc-highlight.patch
+    ./low-light.patch
   ];
   patchFlags = [
     "-p1"
