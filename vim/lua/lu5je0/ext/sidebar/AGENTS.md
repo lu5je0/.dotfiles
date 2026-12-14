@@ -104,6 +104,7 @@ Git 操作由 `ext/git/common/git-ops.lua` 管理日志、撤销和重做，`ind
 - Files、Changes、History、Buffers 和 Undo 共用预览控制器。`Space` 打开当前行的临时预览，换行时关闭。`<leader><space>` 切换跟随预览，光标进入另一条可预览的行时更新内容。切到编辑窗口、切页或关闭 Sidebar 时结束预览。按两次 `Space` 可进入预览浮窗，按 `q` 关闭并返回 Sidebar。
 - Files 和 Buffers 的图片由 ImageMagick 异步缩放成 8 位 PNG，再交给 `vim.ui.img` 通过 Kitty 图形协议显示。图片按原始像素居中，超出浮窗可用宽高时等比缩小。多尺寸 ICO 预览第一帧。找不到 `magick` 时仅直接传输不超过 1 MiB 的 PNG。SSH 下超过 8 MiB 的 PNG 使用最长边 640 像素的缩略图传输，显示时仍按原图比例适配浮窗。单次预览这类 PNG 时，当前图准备好后预生成列表下一张图片。跟随预览按列表顺序向上、向下各预加载一张，换行复用正在转换或已完成的结果。离开预加载范围或关闭预览时取消未完成的转换。最近的缩略图保留在进程内，最多 24 张、共 16 MiB，按源文件和缩略图目标尺寸区分。
 - Changes、History 和 Undo 共用 diff 布局与 changes-only 偏好，两项独立保存。`d` 切换单双栏，`c` 在单栏切换完整上下文或仅显示改动附近 3 行，在双栏展开或折叠未变化区域。在列表或 diff 预览窗口按键会用已加载内容刷新，并保留焦点所在区域。
+- Diff 浮窗标题显示文件名和比较版本，文件名按窗口列宽在中间用 `...` 缩略。单栏按 `c` 时按新旧版本和源码行号恢复光标。若当前行被隐藏，先停在最近的可见行，光标未移动时再次展开可回到原行原列。
 - Diff 浮窗立即打开，读取完成后在原窗口填入内容。加载过程中可关闭、进入浮窗或切换布局；关闭后旧回调不得重开窗口。Sidebar 使用普通窗口折叠设置，避免预览创建时继承编辑器的 Tree-sitter 折叠，双栏加载完成后启用原生 diff 折叠。
 
 - 普通模式 `<leader>gl` 打开 History；merge 展开后按全部 parent 分组，Parent 标题使用独立暖黄色 `SidebarHistoryParent`，文件 diff 比较所属 parent 与 merge 结果，组内目录折叠状态独立；首次展开异步加载并缓存，切页/关闭取消，返回恢复未完成任务，无变化显示 `No changes`；`h/l`、`zo/zc` 折叠/展开，目录默认展开，连续目录链合并显示，打开目录时自动展开仅有一个子目录的连续链，在出现分支、文件或空目录时停止；收起时整条合并显示的目录链一起关闭，分支以下手动折叠的子节点保持折叠；文件行 Enter 打开工作区文件；Space 在提交行预览元数据及变更文件列表，在文件行预览历史 diff，`d` / `c` 与 Changes 共用偏好及已加载内容。`m` 勾选 commit（支持 Visual），`U` 清空、Enter 查看勾选的净变化；`K` 查看提交详情，`gG` 切换 Tig v2 提交关系图（按 tabpage 保存开关，复用已加载提交的图形缓存），`r` 刷新，`ga` 加载全部，`Z` 调整宽度；普通提交标题使用正常文字对比度，短 hash 为青色、日期为暖色；merge 提交的标题、hash 和日期统一使用灰色 `SidebarHistoryMerge` 弱化，展开箭头保持蓝色，日期靠右，名称按可用宽度用省略号截断并为状态保留空间，完整信息通过 `K` 查看。
@@ -114,6 +115,7 @@ Git 操作由 `ext/git/common/git-ops.lua` 管理日志、撤销和重做，`ind
 - Files 和 History 的筛选行与输入浮窗使用 `NormalFloat` 底色，整行高亮与光标位置无关。
 - Diff 浮窗的单栏和双栏均使用直角边框，窗口底色跟随编辑区的 `Normal`。
 - 单栏 diff 复用 `git/common/unified-diff-highlight.lua` 的行背景和源码语法高亮。
+- 双栏 diff 复用 `ext/treesiter.lua` 的源码高亮，保留原生 diff 折叠。行内改动仅用 `SidebarDiffText` 底色标记，避免覆盖语法前景色。
 - History 的箭头、hash 与标题使用互不重叠的高亮区间，禁止同优先级叠色；Tig 图形使用上游 14 色 ANSI palette 顺序和蓝色提交节点，RGB 取当前 terminal_color 或标准 ANSI 回退，由 highlights.apply 集中注册。
 - ColorScheme 切换时 `autocmds.lua` 会重新 apply。
 - Changes 的折叠目录在右侧显示方括号状态汇总：Changes 按 XY 两列分别汇总，相同字符（含空格）保留，混合为 `*`；Staged / Unstaged 只显示对应列，Untracked 显示 `[?]`。汇总在建树时自底向上计算，使用独立 `git_summary` 字段，不给目录设置文件 `xy`；展开后隐藏，章节和 stash 标题不显示，History 不启用。具体字母和 `?` 沿用文件状态颜色，`*` 与括号同为灰色，后代含冲突时 `*` 为红色；目录名称保留现有样式和整目录删除高亮。

@@ -203,6 +203,7 @@ function M.apply(buf, lines, sources)
       end
     end
   end
+  return rows
 end
 
 return M

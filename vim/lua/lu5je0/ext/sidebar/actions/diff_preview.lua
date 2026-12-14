@@ -163,12 +163,25 @@ local function fetch_source(source, max_bytes, cb, cwd)
 end
 
 local function set_buffer_content(buf, lines, ft)
-  vim.bo[buf].modifiable = true
-  if ft and vim.bo[buf].filetype ~= ft then
-    vim.bo[buf].filetype = ft
+  local changed = vim.bo[buf].filetype ~= ft
+  if changed and vim.b[buf].ts_highlight then
+    vim.treesitter.stop(buf)
+    vim.bo[buf].syntax = ''
   end
+  vim.bo[buf].modifiable = true
   vim.api.nvim_buf_set_lines(buf, 0, -1, false, lines)
   vim.bo[buf].modifiable = false
+  if changed then
+    vim.bo[buf].filetype = ft
+    if ft ~= '' and ft ~= 'diff' then
+      require('lu5je0.ext.treesiter').start_highlighting(buf)
+    end
+  end
+end
+
+local function set_dual_content(buf, data, path)
+  local ft = data.kind == 'text' and vim.filetype.match({ filename = path }) or ''
+  set_buffer_content(buf, data.lines, ft)
 end
 
 local function create_preview_buffer()
@@ -177,6 +190,43 @@ local function create_preview_buffer()
   vim.bo[buf].bufhidden = 'wipe'
   vim.bo[buf].modifiable = false
   return buf
+end
+
+local function shorten_name(name, width)
+  if vim.fn.strdisplaywidth(name) <= width then return name end
+  if width <= 3 then return string.rep('.', math.max(0, width)) end
+  local chars = vim.fn.split(name, [[\zs]])
+  local first, last = 1, #chars
+  local budget, used = width - 3, 0
+  while first <= last do
+    local size = vim.fn.strdisplaywidth(chars[first])
+    if used + size > budget / 2 then break end
+    used = used + size
+    first = first + 1
+  end
+  while last >= first do
+    local size = vim.fn.strdisplaywidth(chars[last])
+    if used + size > budget then break end
+    used = used + size
+    last = last - 1
+  end
+  return table.concat(chars, '', 1, first - 1) .. '...' .. table.concat(chars, '', last + 1)
+end
+
+-- A deletion belongs to the old snapshot, additions and context to the new one.
+local function find_diff_row(rows, count, location)
+  local closest, distance = nil, math.huge
+  for i = 4, count do
+    local row = rows[i]
+    if row and row[1] == location[1] then
+      local delta = math.abs(row[2] - location[2])
+      if delta == 0 then return i, true end
+      if delta < distance then
+        closest, distance = i, delta
+      end
+    end
+  end
+  return closest, false
 end
 
 -- ── window management ──────────────────────────────────────────────────
@@ -277,7 +327,7 @@ function M.show(item, on_state_change)
 
   local pending = targets.left_title:find('HEAD') and 3 or 2
   local left_data, right_data, head_short
-  local unified_sources
+  local unified_sources, unified_rows, hidden_cursor
   local right_version
   local checking_worktree = false
   local rendered = false
@@ -339,7 +389,15 @@ function M.show(item, on_state_change)
     vim.notify('Changes only: ' .. (changes_only and 'on' or 'off'), vim.log.levels.INFO)
   end
 
-  local function open_dual(d, left_title)
+  local function set_title(win, label)
+    local width = vim.api.nvim_win_get_width(win)
+    local suffix = ' │' .. label
+    if width - vim.fn.strdisplaywidth(suffix) < 6 then suffix = ' ' end
+    local name = shorten_name(vim.fs.basename(node.abs_path), width - vim.fn.strdisplaywidth(suffix) - 1)
+    vim.api.nvim_win_set_config(win, { title = ' ' .. name .. suffix, title_pos = 'center' })
+  end
+
+  local function open_dual(d)
     local gap = 2
     local total_width = math.floor(vim.o.columns * config.preview.width_percent / 100)
     local half_width = math.max(1, math.floor((total_width - gap) / 2))
@@ -356,17 +414,15 @@ function M.show(item, on_state_change)
       row = row, col = col_left,
       width = half_width, height = height,
       style = 'minimal', border = 'single',
-      title = left_title, title_pos = 'center',
     })
     d.win_right = vim.api.nvim_open_win(d.buf_right, false, {
       relative = 'editor',
       row = row, col = col_right,
       width = half_width, height = height,
       style = 'minimal', border = 'single',
-      title = targets.right_title, title_pos = 'center',
     })
     for _, win in ipairs({ d.win_left, d.win_right }) do
-      vim.wo[win].winhighlight = preview_winhighlight
+      vim.wo[win].winhighlight = preview_winhighlight .. ',DiffText:SidebarDiffText,DiffTextAdd:SidebarDiffText'
       vim.wo[win].wrap = false
       vim.wo[win].cursorline = false
       vim.wo[win].number = true
@@ -395,13 +451,10 @@ function M.show(item, on_state_change)
     end, { buffer = d.buf_right, nowait = true, silent = true })
   end
 
-  local function update_dual(d, changes_only, left_title)
+  local function update_dual(d, changes_only)
     if not content_shown then
-      local ft = vim.filetype.match({ filename = node.abs_path })
-      set_buffer_content(d.buf_left, left_data.lines, left_data.kind == 'text' and ft or '')
-      set_buffer_content(d.buf_right, right_data.lines, right_data.kind == 'text' and ft or '')
-      vim.api.nvim_win_set_config(d.win_left, { title = left_title, title_pos = 'center' })
-      vim.api.nvim_win_set_config(d.win_right, { title = targets.right_title, title_pos = 'center' })
+      set_dual_content(d.buf_left, left_data, node.old_path or node.abs_path)
+      set_dual_content(d.buf_right, right_data, node.abs_path)
       for _, win in ipairs({ d.win_left, d.win_right }) do
         vim.api.nvim_win_set_cursor(win, { 1, 0 })
         vim.wo[win].diff = true
@@ -439,11 +492,7 @@ function M.show(item, on_state_change)
     return lines
   end
 
-  local function single_title(left_title)
-    return left_title .. '  →' .. targets.right_title
-  end
-
-  local function open_single(d, left_title)
+  local function open_single(d)
     local width = math.max(1, math.floor(vim.o.columns * config.preview.width_percent / 100))
     local height = math.max(1, math.floor(vim.o.lines * config.preview.height_percent / 100))
     local row = math.floor((vim.o.lines - height) / 2)
@@ -456,8 +505,6 @@ function M.show(item, on_state_change)
       row = row, col = col,
       width = width, height = height,
       style = 'minimal', border = 'single',
-      title = single_title(left_title),
-      title_pos = 'center',
     })
     vim.wo[d.win_single].wrap = false
     vim.wo[d.win_single].cursorline = false
@@ -476,6 +523,15 @@ function M.show(item, on_state_change)
   end
 
   local function update_single(d, changes_only, left_title)
+    local view, location
+    if content_shown and unified_sources then
+      view = vim.api.nvim_win_call(d.win_single, vim.fn.winsaveview)
+      location = unified_rows[view.lnum] or (view.lnum > 3 and unified_rows[view.lnum + 1])
+      if hidden_cursor and view.lnum == hidden_cursor.row and view.col == hidden_cursor.col then
+        location, view.col = hidden_cursor.location, hidden_cursor.original_col
+      end
+    end
+    hidden_cursor = nil
     unified_sources = unified_sources or {
       unified_source(left_data, node.old_path or node.abs_path),
       unified_source(right_data, node.abs_path),
@@ -484,10 +540,19 @@ function M.show(item, on_state_change)
       unified_sources[1], unified_sources[2], left_title, targets.right_title, changes_only
     )
     set_buffer_content(d.buf_single, lines, 'diff')
-    require('lu5je0.ext.git.common.unified-diff-highlight').apply(d.buf_single, lines, unified_sources)
+    unified_rows = require('lu5je0.ext.git.common.unified-diff-highlight').apply(d.buf_single, lines, unified_sources)
     if not content_shown then
-      vim.api.nvim_win_set_config(d.win_single, { title = single_title(left_title), title_pos = 'center' })
       vim.api.nvim_win_set_cursor(d.win_single, { 1, 0 })
+    elseif location then
+      local row, exact = find_diff_row(unified_rows, #lines, location)
+      if not row then return end
+      view.topline = math.max(1, view.topline + row - view.lnum)
+      view.lnum = row
+      vim.api.nvim_win_call(d.win_single, function() vim.fn.winrestview(view) end)
+      if not exact then
+        -- A hidden context line can be restored on the next toggle unless the user moves.
+        hidden_cursor = { row = row, col = vim.api.nvim_win_get_cursor(d.win_single)[2], location = location, original_col = view.col }
+      end
     end
   end
 
@@ -506,8 +571,7 @@ function M.show(item, on_state_change)
       right_version = worktree_version(stat)
       unified_sources = nil
       if d.buf_right then
-        local ft = vim.filetype.match({ filename = node.abs_path })
-        set_buffer_content(d.buf_right, right_data.lines, right_data.kind == 'text' and ft or '')
+        set_dual_content(d.buf_right, right_data, node.abs_path)
       end
       render_preview()
     end))
@@ -535,16 +599,25 @@ function M.show(item, on_state_change)
       ui.close_current_popup()
       content_shown = false
       if single then
-        open_single(d, left_title)
+        open_single(d)
       else
-        open_dual(d, left_title)
+        unified_rows, hidden_cursor = nil, nil
+        open_dual(d)
+      end
+    end
+    if not content_shown then
+      if single then
+        set_title(d.win_single, left_title .. '→' .. targets.right_title)
+      else
+        set_title(d.win_left, left_title)
+        set_title(d.win_right, targets.right_title)
       end
     end
     if rendered then
       if single then
         update_single(d, changes_only, left_title)
       else
-        update_dual(d, changes_only, left_title)
+        update_dual(d, changes_only)
       end
       content_shown = true
     end

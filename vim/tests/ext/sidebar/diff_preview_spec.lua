@@ -213,6 +213,7 @@ r.run('c and d preserve all four combinations in the Changes list and diff panes
 
   feed('<Space>')
   ready('single', false)
+  r.assert_eq(vim.api.nvim_win_get_config(state.diff_preview.win_single).title[1][1], ' demo.txt │ Index → Working Tree ')
   local initial_fetch_count = fetch_count
   for _, expected in ipairs {
     { 'c', 'single', true },
@@ -275,6 +276,51 @@ r.run('c and d preserve all four combinations in the Changes list and diff panes
   close_preview()
 end)
 
+r.run('diff titles fit wide filenames and c follows the same source line across hunks', function()
+  local old, new = {}, {}
+  for i = 1, 90 do
+    old[i] = 'context-' .. i
+    new[i] = old[i]
+  end
+  old[10], old[70] = 'before', 'before'
+  new[10], new[70] = 'after', 'after'
+  table.insert(new, 11, 'extra')
+  local item = make_item('unstaged', ' M', 'dir/开头' .. ('文件名'):rep(25) .. '结尾.txt')
+  item.diff_targets = diff_preview.resolve_diff_targets(item)
+  item.diff_targets.left = { kind = 'lines', lines = old }
+  item.diff_targets.right = { kind = 'lines', lines = new }
+  diff_preview.set_mode('single')
+  diff_preview.show(item)
+  local d = state.diff_preview
+  local function check_title(win, label)
+    local title = vim.api.nvim_win_get_config(win).title[1][1]
+    assert(title:match('^ 开头.*%.%.%..*结尾%.txt │ ' .. label .. ' $'), title)
+    assert(vim.fn.strdisplaywidth(title) <= vim.api.nvim_win_get_width(win), title)
+  end
+  check_title(d.win_single, 'Index → Working Tree')
+  vim.api.nvim_set_current_win(d.win_single)
+  local function toggle(row, text, col)
+    vim.api.nvim_feedkeys('c', 'xt', false)
+    r.assert_eq(vim.api.nvim_get_current_line(), text)
+    r.assert_eq(vim.api.nvim_win_get_cursor(0), { row, col })
+  end
+  -- Both hunks have identical edits. The extra insertion shifts the new snapshot.
+  for _, case in ipairs { { 75, 17, '-before' }, { 76, 18, '+after' }, { 77, 19, ' context-71' } } do
+    vim.api.nvim_win_set_cursor(0, { case[1], 3 })
+    toggle(case[2], case[3], 3)
+    toggle(case[1], case[3], 3)
+  end
+  vim.api.nvim_win_set_cursor(0, { 55, 4 })
+  toggle(14, ' context-67', 4)
+  toggle(55, ' context-50', 4)
+  vim.api.nvim_set_current_win(state.win)
+  diff_preview.set_mode('dual')
+  diff_preview.refresh()
+  check_title(d.win_left, 'Index')
+  check_title(d.win_right, 'Working Tree')
+  diff_preview.close()
+end)
+
 local child
 r.run('real d, c and Space input does not wait for longer mappings or timeoutlen', function()
   child = vim.fn.jobstart({ vim.v.progpath, '--embed', '--headless', '-u', 'NONE', '-i', 'NONE', '-n' }, { rpc = true })
@@ -323,6 +369,71 @@ end)
 if child and child > 0 then
   vim.fn.jobstop(child)
 end
+
+r.run('dual diff keeps editor syntax colors and clears them when reusing a pane for plain text', function()
+  local chan = vim.fn.jobstart({ vim.v.progpath, '--embed', '--headless', '-u', 'NONE', '-i', 'NONE', '-n' }, { rpc = true })
+  local function q(code, ...)
+    return vim.rpcrequest(chan, 'nvim_exec_lua', code, { ... })
+  end
+  local ok, err = pcall(function()
+    vim.rpcrequest(chan, 'nvim_ui_attach', 100, 30, { rgb = true })
+    q([[
+      vim.opt.runtimepath:prepend(...)
+      vim.cmd('syntax enable')
+      vim.api.nvim_set_hl(0, '@string.lua', { fg = 0x12ab34 })
+      vim.api.nvim_set_hl(0, 'DiffText', { bg = 0x112233, fg = 0xffffff })
+      require('lu5je0.ext.sidebar.highlights').apply()
+      package.loaded['lu5je0.ext.env-keeper'] = { get = function(_, default) return default end }
+      local old = { 'local a = "same"', 'return "old"' }
+      local new = { 'local a = "same"', 'return "new"' }
+      vim.api.nvim_buf_set_lines(0, 0, -1, false, new)
+      vim.bo.filetype = 'lua'
+      vim.treesitter.start()
+      vim.bo.syntax = 'lua'
+      preview = require('lu5je0.ext.sidebar.actions.diff_preview')
+      d = require('lu5je0.ext.sidebar.state').diff_preview
+      function show_file(path)
+        preview.show({
+          node = { abs_path = path },
+          diff_targets = {
+            left = { kind = 'lines', lines = old }, right = { kind = 'lines', lines = new },
+            left_title = ' Index ', right_title = ' Working Tree ',
+          },
+        })
+      end
+    ]], repo_root .. '/vim')
+    local fg = q([[return vim.api.nvim__inspect_cell(1, 0, 11)[2].foreground]])
+    local bg = q([[return vim.api.nvim_get_hl(0, { name = 'SidebarDiffText' }).bg]])
+    r.assert_eq(fg, 0x12ab34)
+    q([[show_file('demo.lua')]])
+    for _, side in ipairs { 'left', 'right' } do
+      local colors = q([[
+        local side = ...
+        local win = d['win_' .. side]
+        local offset = vim.fn.getwininfo(win)[1].textoff
+        -- Floats have separate grids with a one-cell border. Identify each by "old"/"new".
+        for grid = 2, 16 do
+          local valid, changed = pcall(vim.api.nvim__inspect_cell, grid, 2, offset + 9)
+          if valid and changed[1] == (side == 'left' and 'o' or 'n') then
+            local context = vim.api.nvim__inspect_cell(grid, 1, offset + 12)
+            return { context[2].foreground, changed[2].foreground, changed[2].background, vim.wo[win].foldmethod }
+          end
+        end
+        error('missing ' .. side .. ' grid')
+      ]], side)
+      r.assert_eq(colors, { fg, fg, bg, 'diff' }, side)
+    end
+    q([[
+      local buf = d.buf_right
+      show_file('demo.txt')
+      assert(d.buf_right == buf and not vim.treesitter.highlighter.active[buf])
+      assert(vim.bo[buf].syntax ~= 'lua')
+      preview.close()
+    ]])
+  end)
+  vim.fn.jobstop(chan)
+  assert(ok, err)
+end)
 
 r.run('line log single diff uses full snapshots for syntax and marks changed rows', function()
   local chan = vim.fn.jobstart({ vim.v.progpath, '--embed', '--headless', '-u', 'NONE', '-i', 'NONE', '-n' }, { rpc = true })

@@ -11,8 +11,15 @@ M.parsers = {
 -- jsonc reuses the json parser and is not an installable parser name.
 M.filetypes = vim.list_extend(vim.deepcopy(M.parsers), { 'jsonc' })
 
-local function set_treesitter_highlights()
+-- Diff previews share editor highlighting but keep their native diff folds.
+function M.start_highlighting(bufnr)
+  local ft = vim.bo[bufnr].filetype
+  if not vim.tbl_contains(M.filetypes, ft) or not pcall(vim.treesitter.start, bufnr) then
+    return false
+  end
+  vim.bo[bufnr].syntax = ft
   vim.api.nvim_set_hl(0, '@constructor.lua', { fg = '#ABB2BF' })
+  return true
 end
 
 M.setup_custom_parsers = function()
@@ -48,22 +55,13 @@ M.setup = function()
       return
     end
 
-    if not vim.tbl_contains(M.filetypes, vim.bo[bufnr].filetype) then
+    if not M.start_highlighting(bufnr) then
       return
     end
-
-    local ok = pcall(vim.treesitter.start, bufnr)
-    if not ok then
-      return
-    end
-
-    vim.bo[bufnr].syntax = vim.bo[bufnr].filetype
 
     vim.api.nvim_buf_call(bufnr, function()
       vim.cmd('doautocmd <nomodeline> User TreesitterAttach')
     end)
-    
-    set_treesitter_highlights()
   end
 
   vim.api.nvim_create_autocmd('FileType', {

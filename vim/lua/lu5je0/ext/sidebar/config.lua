@@ -66,6 +66,8 @@ M.highlights = {
   { 'SidebarLiveFilterValue', { fg = '#e5c07b', default = true } },
   { 'SidebarTabActive', { fg = '#abb2bf', bg = '#3e4452', bold = true, default = true } },
   { 'SidebarTabInactive', { fg = '#5c6370', bg = '#2c313a', default = true } },
+  -- Edge's DiffText uses the same bright blue as syntax tokens.
+  { 'SidebarDiffText', { bg = '#41597a', default = true } },
 
   { 'GitChangesAdd', { link = '@diff.plus', default = true } },
   { 'GitChangesModify', { link = 'WarningMsg', default = true } },
