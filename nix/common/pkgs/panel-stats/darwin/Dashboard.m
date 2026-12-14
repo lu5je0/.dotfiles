@@ -40,6 +40,8 @@ static NSColor *hexColor(NSString *hex) {
         }
         _tracks = tracks;
         _arcs = arcs;
+        // 按钮有图像时，AppKit 才会在非活动屏幕上连同自绘双环一起淡化。
+        button.image = [NSImage new];
         [button addSubview:self];
     }
     return self;
