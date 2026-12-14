@@ -225,12 +225,35 @@ test('即使隐藏总览进程区，详情也展示硬件读数和独立的进�
     assert.equal(model.processes('unrelated', 'rss').length, 0);
 });
 
+test('联动内存和压缩内存变化时，两次回调之间的应用内存不会跳动', () => {
+    const model = createModel();
+    const gib = 1024 ** 3;
+    model.select('memory');
+    function usage(time, wired, compressed) {
+        const breakdown = {wired: wired * gib, compressed: compressed * gib, cached: 3 * gib};
+        const memory = {used: (10 + wired + compressed) * gib, total: 32 * gib, breakdown};
+        model.usage({memory}, time, time, true);
+    }
+    usage(1, 4, 2);
+    model.details({pressure: 1, swap: 0}, 1);
+    assert.deepEqual(model.view().info[1], ['应用内存', '10.0 GiB']);
+    usage(2, 5, 3);
+    const next = model.view();
+    assert.equal(next.secondary, '18.0 / 32.0 GiB');
+    assert.deepEqual(next.info.slice(1, 5), [
+        ['应用内存', '10.0 GiB'], ['联动内存', '5.0 GiB'], ['已压缩', '3.0 GiB'], ['文件缓存', '3.0 GiB'],
+    ]);
+    model.details({pressure: 2, swap: gib}, 2);
+    assert.deepEqual(model.view().info.slice(1, 5), next.info.slice(1, 5));
+    assert.equal(model.view().chart.lines[0].points.length, 2);
+});
+
 test('内存压力使用系统等级，独立于占用率，并绘制单独曲线', () => {
     const model = createModel();
     model.select('memory');
-    model.usage({memory: {used: 90, total: 100}}, 1, 1, true);
+    model.usage({memory: {used: 90, total: 100, breakdown: {wired: 10, compressed: 5, cached: 2}}}, 1, 1, true);
     for (const pressure of [1, 2, 3])
-        model.details({wired: 10, compressed: 5, pressure}, pressure);
+        model.details({pressure}, pressure);
     const data = model.view();
     assert.equal(data.primary, '90%');
     assert.deepEqual(data.info[0], ['内存压力', '严重']);

@@ -3,15 +3,15 @@ import type {Extra, IOProcess, Traffic} from '../shared/details.ts';
 import {
     addPoint, cardKeys, chartReader, COLORS, formatBytes, formatCpu, formatGpu, formatMemory, formatRate,
     memorySample, PANEL, preferences, processDisplay, RING_WIDTH, ringTargets,
-    samplingPlan, sectionKeys, SECTIONS, topProcesses, updateUsage, WORKER_SECTIONS,
+    samplingPlan, sectionKeys, SECTIONS, updateUsage, WORKER_SECTIONS,
 } from '../shared/stats.ts';
 import type {
-    Card, Charts, CpuCounters, DiskCounters, NetworkCounters, Reading, SavedPreferences, Section, Sort, Usage,
+    Card, Charts, CpuCounters, DiskCounters, Memory, NetworkCounters, Reading, SavedPreferences, Section, Sort, Usage,
 } from '../shared/types.ts';
 
 type RawUsage = {
     cpu?: CpuCounters;
-    memory?: {used: number; total: number};
+    memory?: Omit<Memory, 'percent'>;
     network?: Record<string, NetworkCounters>;
 };
 type ProcessCounter = Omit<IOProcess, 'cpu'> & {seconds: number};
@@ -100,9 +100,10 @@ export function createModel(saved?: SavedPreferences) {
 
     function usage(raw: RawUsage, time: number, tick: number, open: boolean) {
         const plan = samplingPlan(visible, tick, open);
+        const ram = raw.memory && memorySample(raw.memory.used, raw.memory.total);
         sample = updateUsage(sample, history, visible, plan, {
             time, counters: raw.cpu,
-            memory: raw.memory && memorySample(raw.memory.used, raw.memory.total),
+            memory: ram && {...ram, breakdown: raw.memory?.breakdown},
             network: plan.network ? new Map(Object.entries(raw.network ?? {})) : null,
         });
         page.recordUsage(sample, visible);

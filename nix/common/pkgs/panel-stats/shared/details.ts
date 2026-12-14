@@ -11,7 +11,7 @@ export type Extra = {
     cores?: CpuCounters[];
     cpuName?: string; cpuVolts?: Reading;
     memoryType?: string; memoryMTs?: number; memoryMHz?: number;
-    cached?: number; swap?: number; wired?: number; compressed?: number; pressure?: number;
+    cached?: number; swap?: number; pressure?: number;
     links?: Link[];
     fans?: number[];
     total?: number;
@@ -247,17 +247,18 @@ export class Details {
             if (speed && speed > 0 && Number.isFinite(speed))
                 spec.push(speed + ' MT/s');
             note = spec.join(' · ');
-            if (d.wired != null && d.compressed != null) {
+            if (memory?.breakdown) {
+                const {wired, compressed} = memory.breakdown;
                 const level = d.pressure;
                 info.push(['内存压力', level ? ['正常', '警告', '严重'][level - 1] : '–'],
-                    ['应用内存', formatBytes(memory && Math.max(0, memory.used - d.wired - d.compressed))],
-                    ['联动内存', formatBytes(d.wired)], ['已压缩', formatBytes(d.compressed)]);
+                    ['应用内存', formatBytes(Math.max(0, memory.used - wired - compressed))],
+                    ['联动内存', formatBytes(wired)], ['已压缩', formatBytes(compressed)]);
                 if (level)
                     pressure = graph(this.history.get('pressure') ?? [], seconds, pressureColors[level - 1], undefined, 3.2);
             } else {
                 info.push(['可用内存', formatBytes(memory && memory.total - memory.used)]);
             }
-            info.push(['文件缓存', formatBytes(d.cached)], ['已用交换空间', formatBytes(d.swap)]);
+            info.push(['文件缓存', formatBytes(memory?.breakdown?.cached ?? d.cached)], ['已用交换空间', formatBytes(d.swap)]);
         } else if (key === 'gpu') {
             const [usage, bytes, temp, watts] = formatGpu({...d.gpu, busy: this.gpuBusy});
             primary = usage;

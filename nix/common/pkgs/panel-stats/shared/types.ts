@@ -9,7 +9,10 @@ export type SavedPreferences = {statusTheme?: string; visible?: Partial<Visibili
 export type Ring = {radius: number; sweep: number; color: number[]};
 export type CpuCounters = {user: number; system: number; idle: number};
 export type CpuUsage = {busy: number; user: number; system: number};
-export type Memory = {used: number; total: number; percent: number};
+export type Memory = {
+    used: number; total: number; percent: number;
+    breakdown?: {wired: number; compressed: number; cached: number};
+};
 export type NetworkCounters = {rx: number; tx: number; label?: string};
 export type Network = Map<string, NetworkCounters>;
 export type Rates = {up: number; down: number};
