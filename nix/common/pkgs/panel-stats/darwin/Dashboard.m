@@ -89,10 +89,6 @@ static NSColor *hexColor(NSString *hex) {
 
 static NSDictionary<NSString *, NSColor *> *colors;
 
-static NSColor *sectionTint(NSString *key) {
-    return [key isEqual:@"cpu"] || [key isEqual:@"memory"] ? colors[key] : colors[@"icon"];
-}
-
 static NSView *box(NSView *parent, NSRect frame, NSString *color, CGFloat radius) {
     NSView *view = [[FlippedView alloc] initWithFrame:frame];
     view.wantsLayer = YES;
@@ -125,14 +121,6 @@ static NSTextField *label(NSView *parent, NSRect frame, CGFloat size, BOOL bold)
     return field;
 }
 
-static NSImage *sectionImage(NSString *key) {
-    NSString *name = @{@"cpu": @"cpu", @"memory": @"memorychip", @"network": @"wifi",
-        @"disk": @"internaldrive", @"gpu": @"square.3.layers.3d", @"fan": @"fanblades",
-        @"processes": @"list.bullet"}[key];
-    return [[NSImage imageWithSystemSymbolName:name accessibilityDescription:nil]
-        imageWithSymbolConfiguration:[NSImageSymbolConfiguration configurationWithPointSize:13 weight:NSFontWeightMedium]];
-}
-
 static NSTimeInterval transitionDuration;
 
 @interface Card : FlippedView
@@ -154,7 +142,7 @@ static NSTimeInterval transitionDuration;
         _plot = [CALayer layer];
         _plot.frame = CGRectMake(11, 32, width - 22, 16);
         [self.layer addSublayer:_plot];
-        _icon = [[NSImageView alloc] initWithFrame:NSMakeRect(10, 9, 17, 17)];
+        _icon = [[NSImageView alloc] initWithFrame:NSMakeRect(11, 10, 15, 15)];
         [self addSubview:_icon];
         _title = label(self, NSMakeRect(29, 9, 39, 18), 12, YES);
         _value = label(self, NSMakeRect(63, 6, width - 72, 23), 16, YES);
@@ -170,8 +158,7 @@ static NSTimeInterval transitionDuration;
 - (void)setData:(NSDictionary *)data {
     if (![_data[@"key"] isEqual:data[@"key"]]) {
         NSString *key = data[@"key"];
-        _icon.image = sectionImage(key);
-        _icon.contentTintColor = sectionTint(key);
+        _icon.image = [NSImage imageNamed:key];
         NSString *surface = [key isEqual:@"cpu"] ? @"cpuCard" : [key isEqual:@"memory"] ? @"memoryCard" : @"card";
         self.layer.backgroundColor = colors[surface].CGColor;
         if ([key isEqual:@"network"]) {
@@ -369,8 +356,8 @@ static PanelButton *button(NSView *parent, NSRect frame, NSString *title, id tar
     return control;
 }
 
-static void symbol(NSButton *button, NSString *name, NSString *description) {
-    button.image = [NSImage imageWithSystemSymbolName:name accessibilityDescription:description];
+static void buttonIcon(NSButton *button, NSString *name, NSString *description) {
+    button.image = [NSImage imageNamed:name];
     button.imagePosition = NSImageOnly;
     button.toolTip = description;
     [button setAccessibilityLabel:description];
@@ -421,7 +408,6 @@ static NSView *groupBox(NSView *body, CGFloat y, CGFloat height) {
         _fill.cornerRadius = 1.5;
         [track.layer addSublayer:_fill];
         _icon = [[NSImageView alloc] initWithFrame:NSMakeRect(3, 4.5, 21, 21)];
-        _icon.contentTintColor = colors[@"muted"];
         [self addSubview:_icon];
         _name = label(self, NSMakeRect(30, 6, barX - 114, 18), 12.5, YES);
         _name.font = [NSFont systemFontOfSize:12.5];
@@ -433,8 +419,7 @@ static NSView *groupBox(NSView *body, CGFloat y, CGFloat height) {
         _value.alignment = NSTextAlignmentRight;
         _end = button(self, NSMakeRect(0, 2, 27, 26), @"", target, action);
         _end.plain = YES;
-        symbol(_end, @"xmark.circle", @"结束进程");
-        _end.contentTintColor = colors[@"muted"];
+        buttonIcon(_end, @"end", @"结束进程");
         _end.hidden = YES;
         [self addTrackingArea:[[NSTrackingArea alloc] initWithRect:NSZeroRect
             options:NSTrackingInVisibleRect | NSTrackingMouseEnteredAndExited | NSTrackingActiveAlways
@@ -463,7 +448,7 @@ static NSView *groupBox(NSView *body, CGFloat y, CGFloat height) {
     if (![_row[@"pid"] isEqual:row[@"pid"]] || ![_row[@"start"] isEqual:row[@"start"]]) {
         pid_t pid = [row[@"pid"] intValue];
         _app = [NSRunningApplication runningApplicationWithProcessIdentifier:pid];
-        _icon.image = _app.icon ?: [NSImage imageWithSystemSymbolName:@"terminal.fill" accessibilityDescription:nil];
+        _icon.image = _app.icon ?: [NSImage imageNamed:@"terminal"];
         _name.stringValue = _app.localizedName ?: row[@"name"];
         _name.toolTip = row[@"name"];
         _pid.stringValue = [NSString stringWithFormat:@"PID %d", pid];
@@ -567,7 +552,7 @@ static NSView *groupBox(NSView *body, CGFloat y, CGFloat height) {
     }
     if (_showingSettings) {
         PanelButton *back = button(_toolbar, NSMakeRect(13, y, 28, 28), @"", self, @selector(settings));
-        symbol(back, @"chevron.left", @"返回监控");
+        buttonIcon(back, @"back", @"返回监控");
         NSTextField *title = label(_toolbar, NSMakeRect(48, y + 3, _width - 72, 22), 15, YES);
         title.stringValue = @"监控设置";
         title.alignment = NSTextAlignmentCenter;
@@ -577,12 +562,12 @@ static NSView *groupBox(NSView *body, CGFloat y, CGFloat height) {
         [_toolbar addSubview:logo];
         label(_toolbar, NSMakeRect(44, y + 2, 210, 24), 15, YES).stringValue = @"系统监控";
         PanelButton *pin = button(_toolbar, NSMakeRect(_width - 51, y, 28, 28), @"", self, @selector(pin));
-        symbol(pin, _pinned ? @"pin.fill" : @"pin", _pinned ? @"取消固定" : @"固定面板");
+        buttonIcon(pin, _pinned ? @"pin-fill" : @"pin", _pinned ? @"取消固定" : @"固定面板");
         pin.plain = YES;
         pin.selected = _pinned;
         PanelButton *settings = button(_toolbar, NSMakeRect(_width - 17, y, 28, 28), @"", self, @selector(settings));
         settings.plain = YES;
-        symbol(settings, @"gearshape", @"监控设置");
+        buttonIcon(settings, @"settings", @"监控设置");
     }
     return y + 38;
 }
@@ -590,8 +575,8 @@ static NSView *groupBox(NSView *body, CGFloat y, CGFloat height) {
 - (void)processControls:(CGFloat)y {
     NSView *search = box(_body, NSMakeRect(12, y, _width - 116, 28), @"control", 8);
     NSImageView *icon = [[NSImageView alloc] initWithFrame:NSMakeRect(9, 7, 14, 14)];
-    icon.image = [NSImage imageWithSystemSymbolName:@"magnifyingglass" accessibilityDescription:@"搜索"];
-    icon.contentTintColor = colors[@"muted"];
+    icon.image = [NSImage imageNamed:@"search"];
+    icon.accessibilityLabel = @"搜索";
     [search addSubview:icon];
     if (!_search) {
         _search = [[NSTextField alloc] initWithFrame:NSMakeRect(27, 5, NSWidth(search.bounds) - 38, 18)];
@@ -627,8 +612,7 @@ static NSView *groupBox(NSView *body, CGFloat y, CGFloat height) {
         if (i)
             box(items, NSMakeRect(12, i * height, _width - 24, 0.5), @"divider", 0);
         NSImageView *icon = [[NSImageView alloc] initWithFrame:NSMakeRect(12, center - 8, 16, 16)];
-        icon.image = sectionImage(key);
-        icon.contentTintColor = sectionTint(key);
+        icon.image = [NSImage imageNamed:key];
         [items addSubview:icon];
         label(items, NSMakeRect(36, center - 9, 180, 19), 13, YES).stringValue = title;
         NSSwitch *control = settingSwitch(items, center, title, self, @selector(toggle:));

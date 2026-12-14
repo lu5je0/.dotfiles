@@ -21,7 +21,7 @@ import type {
 
 type Paint = (cr: Cairo.Context, width: number, height: number) => void;
 type Tile = ReturnType<typeof card>;
-type AppProcess = LinuxProcess & {app?: Shell.App; title: string; icon: string};
+type AppProcess = LinuxProcess & {app?: Shell.App; title: string; icon?: string};
 type Choice = 'interval' | 'statusTheme';
 
 // Shell 51 用选项对象控制过渡，并允许传 null 解除锚定。@girs 仍声明为旧签名。
@@ -74,14 +74,15 @@ function field(parent: Clutter.Actor, width: number) {
     return value;
 }
 
-function icon(name: string, size: number) {
-    return new St.Icon({icon_name: name, icon_size: size, y_align: CENTER});
+function icon(name: string, size = 16) {
+    const file = ICONS.get_child(`${name}.svg`);
+    return new St.Icon({gicon: new Gio.FileIcon({file}), icon_size: size, y_align: CENTER});
 }
 
 function button(parent: Clutter.Actor, text: string, action: () => void, symbol?: string, plain = false) {
     const control = add(parent, new St.Button({
         accessible_name: text, can_focus: true, y_align: CENTER, style_class: plain ? 'stats-button plain' : 'stats-button',
-        child: symbol ? icon(symbol, 15) : new St.Label({text}),
+        child: symbol ? icon(symbol) : new St.Label({text}),
     }));
     control.style = symbol ? 'width: 26px; height: 26px;' :
         (plain ? 'width: 50px; height: 22px; font-size: 11px;' : 'padding: 3px 7px; font-size: 11px;');
@@ -199,18 +200,13 @@ function meter(cr: Cairo.Context, width: number, height: number, percent: number
     }
 }
 
-function sectionIcon(key: Card) {
-    const file = ICONS.get_child(`${key}.svg`);
-    return new St.Icon({gicon: new Gio.FileIcon({file}), icon_size: 15, y_align: CENTER});
-}
-
 function card(parent: Clutter.Actor, key: Card, read: () => Plot | number) {
     const surface = key === 'cpu' ? COLORS.cpuCard : key === 'memory' ? COLORS.memoryCard : COLORS.card;
     const tile = box(parent, `background-color: ${surface}; min-height: ${PANEL.cardHeight - 16}px; ` +
         'padding: 8px 11px; spacing: 5px;', true, 'stats-card');
     tile.x_expand = true;
     const heading = box(tile, 'spacing: 5px; min-height: 20px;');
-    add(heading, sectionIcon(key));
+    add(heading, icon(key, 15));
     label(heading, SECTIONS[key], BOLD + 'font-size: 12px;').x_expand = true;
     const value = label(heading, '–', BOLD + (key === 'disk' || key === 'fan' ? 'font-size: 14px;' : 'font-size: 16px;'));
     let target = read();
@@ -283,7 +279,7 @@ function identify(rows: LinuxProcess[]): AppProcess[] {
         const known = Object.hasOwn(APP_NAMES, key) ? APP_NAMES[key] : null;
         const app = apps.get(row.pid);
         const title = app?.get_name() ?? known?.[0] ?? row.name;
-        return {...row, app, title, icon: known?.[1] ?? 'application-x-executable-symbolic'};
+        return {...row, app, title, icon: known?.[1]};
     });
 }
 
@@ -304,7 +300,7 @@ class ProcessRow {
         const slot = add(line, new St.Widget({layout_manager: new Clutter.BinLayout(),
             y_align: CENTER, style: 'width: 26px; height: 26px;'}));
         this.icon = add(slot, new St.Bin({x_align: CENTER, y_align: CENTER}));
-        this.end = button(slot, '结束进程', () => request(this.row), 'window-close-symbolic', true);
+        this.end = button(slot, '结束进程', () => request(this.row), 'end', true);
         line.connect('notify::hover', () => this.updateAction());
         this.end.connect('key-focus-in', () => this.updateAction());
         this.end.connect('key-focus-out', () => this.updateAction());
@@ -336,8 +332,9 @@ class ProcessRow {
             row.title !== this.row?.title || row.app !== this.row?.app) {
             this.title.text = row.title;
             this.pid.text = `PID ${row.pid}`;
-            const app = row.app ?? Shell.AppSystem.get_default().lookup_app(row.icon + '.desktop');
-            this.icon.child = app?.create_icon_texture(21) ?? icon(row.icon, 20);
+            const app = row.app ?? (row.icon && Shell.AppSystem.get_default().lookup_app(row.icon + '.desktop'));
+            this.icon.child = app ? app.create_icon_texture(21) : row.icon
+                ? new St.Icon({icon_name: row.icon, icon_size: 20, y_align: CENTER}) : icon('terminal', 21);
         }
         if (row.canEnd !== this.row?.canEnd || row.pid !== this.row?.pid || row.title !== this.row?.title) {
             this.end.reactive = this.end.can_focus = row.canEnd;
@@ -443,18 +440,21 @@ export class Dashboard {
 
     toolbar(root: St.BoxLayout) {
         const tools = box(root, 'spacing: 8px; padding: 3px 0 5px 3px;');
-        add(tools, new St.Icon({gicon: new Gio.FileIcon({file: ICONS.get_child('rings.svg')}),
-            icon_size: 24, y_align: CENTER}));
+        add(tools, icon('rings', 24));
         label(tools, '系统监控', BOLD + 'font-size: 15px;').x_expand = true;
-        this.pin = button(tools, '固定面板', () => this.togglePin(), 'view-pin-symbolic', true);
-        this.settings = button(tools, '监控设置', () => this.showSettings(true), 'preferences-system-symbolic', true);
+        this.pin = button(tools, '固定面板', () => this.togglePin(), 'pin', true);
+        this.pin.connect('notify::checked', () => {
+            this.pin.child = icon(this.pin.checked ? 'pin-fill' : 'pin');
+            this.pin.accessible_name = this.pin.checked ? '取消固定' : '固定面板';
+        });
+        this.settings = button(tools, '监控设置', () => this.showSettings(true), 'settings', true);
     }
 
     settingsPage(pages: St.BoxLayout) {
         this.options = box(pages, 'spacing: 8px;', true);
         this.options.hide();
         const header = box(this.options);
-        this.back = button(header, '返回监控', () => this.showSettings(false), 'go-previous-symbolic');
+        this.back = button(header, '返回监控', () => this.showSettings(false), 'back');
         const title = label(header, '监控设置', BOLD + 'font-size: 14px;');
         title.x_expand = true;
         title.x_align = CENTER;
@@ -466,7 +466,7 @@ export class Dashboard {
             if (key !== 'cpu')
                 divider(switches);
             const row = new St.BoxLayout({x_expand: true, style: 'spacing: 10px;'});
-            add(row, key === 'processes' ? icon('view-list-symbolic', 15) : sectionIcon(key));
+            add(row, icon(key));
             label(row, name, 'font-size: 13px;').x_expand = true;
             const knob = new St.Widget({style: 'width: 16px; height: 16px; border-radius: 8px; background-color: white;',
                 y_align: CENTER});
@@ -662,7 +662,7 @@ export class Dashboard {
         const header = box(root, 'spacing: 10px; padding-top: 6px;');
         this.search = add(header, new St.Entry({hint_text: '搜索进程或 PID', x_expand: true,
             can_focus: true, style_class: 'stats-search'}));
-        this.search.set_primary_icon(icon('system-search-symbolic', 14));
+        this.search.set_primary_icon(icon('search', 14));
         this.search.clutter_text.connect('text-changed', () => this.confirm(null));
         const tabs = box(header, 'padding: 2px; border-radius: 8px;', false, 'stats-tabs');
         tabs.y_align = CENTER;

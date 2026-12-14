@@ -54,7 +54,8 @@ stdenv.mkDerivation {
     app="$out/Applications/Panel Stats.app/Contents"
     mkdir -p "$app/MacOS" "$app/Resources" "$out/bin"
     cp darwin/Info.plist "$app/"
-    cp darwin/panel-stats.js darwin/macmon-LICENSE shared/icons/rings.svg PanelStats.icns "$app/Resources/"
+    cp darwin/panel-stats.js darwin/macmon-LICENSE PanelStats.icns "$app/Resources/"
+    cp shared/icons/*.svg "$app/Resources/"
     cp panel-stats "$app/MacOS/"
     makeWrapper "$app/MacOS/panel-stats" "$out/bin/panel-stats"
     runHook postInstall

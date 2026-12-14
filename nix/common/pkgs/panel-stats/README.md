@@ -6,7 +6,8 @@ GNOME 顶栏与 macOS 菜单栏使用同一套双环和图表。外环为 CPU，
 在「通用」的「状态栏主题」中选择「深底」（默认）或「浅底」，调整双环底色和低负载配色。高负载警示色和弹窗外观保持不变。
 两端使用 `$XDG_CONFIG_HOME/panel-stats.json`，默认路径为 `~/.config/panel-stats.json`。
 
-- `shared/` 包含 SVG 和两端共用的 TypeScript 逻辑，负责采样计算、图表过渡、进程排序和显示设置。
+- `shared/icons/` 提供两端共用的面板图标。进程列表优先显示应用图标，无法识别的进程使用 `terminal.svg`。
+- `shared/` 中的 TypeScript 负责采样计算、图表过渡、进程排序和显示设置。
 - `linux/` 包含 GNOME 扩展 `panel-stats@lu5je0`、系统传感器和进程管理。CPU 频率取 `/proc/cpuinfo` 中各逻辑核心报告的 MHz 均值。
 - `darwin/` 包含 AppKit 应用，通过 JavaScriptCore 运行共用逻辑。弹窗展开时在应用进程内读取
   AppleSMC 温度和风扇转速，以及 IOReport 的 CPU、GPU 能量计数。温度取各组有效读数的平均值，

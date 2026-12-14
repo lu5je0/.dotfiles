@@ -189,7 +189,7 @@ export const COLORS = {
     background: '#282b30', card: '#32353a', cpuCard: '#313b49', memoryCard: '#303c3c',
     cpu: '#91bffa', memory: '#84d0b7', network: '#93b7db', down: '#86c7b5',
     disk: '#b1c1d5', gpu: '#9eb7d8', fan: '#91c4bd', processes: '#99c3ee',
-    text: '#f1f3f5', muted: '#b7bdc6', icon: '#c2c8d0',
+    text: '#f1f3f5', muted: '#b7bdc6',
     pid: '#9da5b1', link: '#99c3ee', warning: '#ff9d92',
     switchOn: '#4486c8', switchOff: '#61646c',
 };
