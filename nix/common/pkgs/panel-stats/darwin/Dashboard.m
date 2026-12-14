@@ -165,10 +165,6 @@ static NSTimeInterval transitionDuration;
             _value.font = [NSFont systemFontOfSize:12.5 weight:NSFontWeightMedium];
             [_value setFrameOrigin:NSMakePoint(63, 9)];
         }
-        if ([key isEqual:@"gpu"])
-            self.toolTip = @"GPU 占用的共享内存、温度和功率";
-        if ([key isEqual:@"cpu"])
-            self.toolTip = @"温度、各核心按活跃时间加权的平均频率和功率";
     }
     if (data[@"chart"] && ![_data[@"chart"][@"time"] isEqual:data[@"chart"][@"time"]])
         [self updateChart:data[@"chart"]];
@@ -836,7 +832,6 @@ static void drawGraph(NSDictionary *chart, NSRect frame) {
             PanelButton *open = button(card, card.bounds, @"", self, @selector(openCard:));
             open.plain = YES;
             open.identifier = cards[i][@"key"];
-            open.toolTip = card.toolTip ?: [cards[i][@"title"] stringByAppendingString:@"详情"];
             [open setAccessibilityLabel:[cards[i][@"title"] stringByAppendingString:@"详情"]];
         }
         y += height;
@@ -890,8 +885,9 @@ static void drawGraph(NSDictionary *chart, NSRect frame) {
 
 - (void)openCard:(NSButton *)sender {
     _detailKey = sender.identifier;
-    _connection = _ascending = NO;
-    _column = [_detailKey isEqual:@"network"] ? 1 : 0;
+    _connection = [_detailKey isEqual:@"network"];
+    _ascending = NO;
+    _column = _connection ? 1 : 0;
     _page = 0;
     _range = 60;
     [self changePage];

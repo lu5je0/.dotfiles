@@ -170,8 +170,6 @@ class Indicator {
         }, active => {
             // 从设置页返回或重新展开时重取能耗基线。
             this._sensors = active ? {} : null;
-            if (!active)
-                this._history.cpu.length = 0;
             if (this._sensors) {
                 if (this._sample)
                     this._details.update(this._sample);
@@ -269,8 +267,7 @@ class Indicator {
             const previous = this._sample;
             const panelDue = !previous || (this._panelTicks + 1) * INTERVAL_MS >= PANEL_INTERVAL_MS;
             const {visible} = this._details;
-            const session = this._sensors;
-            const plan = samplingPlan(visible, panelDue, !!session);
+            const plan = samplingPlan(visible, panelDue, !!this._sensors);
             const [stat, meminfo, network] = await Promise.all([
                 plan.cpu ? read('/proc/stat', cancellable) : null,
                 plan.memory ? read('/proc/meminfo', cancellable) : null,
@@ -284,7 +281,8 @@ class Indicator {
                 counters: stat ? cpuCounters(stat) : null,
                 memory: meminfo ? memoryUsage(meminfo) : null,
                 network,
-            }, !!session && session === this._sensors);
+            });
+            this._details.recordUsage(this._sample, plan);
             if (previous) {
                 this._panelTicks = panelDue ? 0 : this._panelTicks + 1;
                 if (panelDue)

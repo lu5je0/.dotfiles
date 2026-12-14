@@ -125,7 +125,7 @@ test('采样间隔内保留内存读数，历史按真实时间淘汰，失败�
     visible.memory = false;
     const tick = (time, counters, memory) => {
         const plan = samplingPlan(visible, !!memory, true);
-        previous = updateUsage(previous, history, visible, plan, {time, counters, memory}, true);
+        previous = updateUsage(previous, history, visible, plan, {time, counters, memory});
     };
     const counters = n => ({user: n, system: 0, idle: n});
     tick(1, counters(1), memorySample(2 ** 30, 2 ** 31));
@@ -164,7 +164,7 @@ test('折线按采样时间滑动，旧点退出，新点从右端延伸，同�
     assert.equal(read('fan', data).lines[0].from, undefined);
 });
 
-test('收起时只保留状态栏采样和原有网络历史，CPU 历史从展开后开始', () => {
+test('收起时保留顶栏 CPU 和网络历史，不增加双环采样频率', () => {
     const {visible} = preferences();
     const history = {cpu: [], network: []};
     const plan = samplingPlan(visible, false, false);
@@ -175,9 +175,9 @@ test('收起时只保留状态栏采样和原有网络历史，CPU 历史从展�
         previous = updateUsage(previous, history, visible, closed, {
             time, counters: {user: time, idle: time, system: 0},
             network: new Map([['en0', {rx: time * 10, tx: time * 5}]]),
-        }, time === 3);
+        });
     }
-    assert.deepEqual(history.cpu.map(s => s.time), [3]);
+    assert.deepEqual(history.cpu.map(s => s.time), [2, 3]);
     assert.equal(history.network[1].down, 10);
     assert.equal(history.network[1].up, 5);
 });
@@ -204,24 +204,34 @@ test('磁盘按进程和启动时间差分，排序、搜索、分页、重进�
 test('网络上下行排序互相独立，切页后清空流量行，连接页区分无线和有线协商速率', () => {
     const model = new Details();
     model.select('network');
+    assert.equal(model.connection, true);
+    assert.equal(model.view().table, false);
+    model.select('network', false);
     model.traffic([{name: 'A', pid: 1, up: 20, down: 2}, {name: 'B', pid: 2, up: 10, down: 3}]);
     assert.equal(model.view(60, '', 1).rows[0][0], 'B');
     assert.equal(model.view(60, '', 0).rows[0][0], 'A');
     model.select('network', true);
     model.devices(1, {links: [{name: 'en0', wifi: true, speed: 1201}, {name: 'en1', wifi: false, speed: 2500}]}, []);
     assert.deepEqual(model.view().info.filter(([name]) => name === '协商速率').map(p => p[1]), ['1201 Mbps', '2.5 Gbps']);
-    model.select('network');
+    model.select('network', false);
     assert.deepEqual(model.view().rows, []);
 });
 
-test('详情长窗口在展开时积累，关闭后不会拼接两个会话', () => {
+test('内存曲线跨面板会话保留，只记实际采样点并淘汰一小时前的历史', () => {
     const model = new Details();
     model.select('memory');
+    const {visible} = preferences();
+    const tick = (time, due) => model.recordUsage({time, memory: memorySample(3, 4)},
+        visible, samplingPlan(visible, due, false));
     for (const time of [1, 61, 121])
-        model.update({time, memory: memorySample(3, 4)}, {cpu: [], network: []}, '');
+        tick(time, true);
     assert.equal(model.view(60).chart.lines[0].points.length, 2);
     assert.equal(model.view(300).chart.lines[0].points.length, 3);
     model.reset();
+    tick(121.5, false);
+    tick(122, true);
     model.select('memory');
-    assert.equal(model.view(300).chart.lines.length, 0);
+    assert.equal(model.view(300).chart.lines[0].points.length, 4);
+    tick(3723, true);
+    assert.equal(model.view(3600).chart.lines.length, 0);
 });

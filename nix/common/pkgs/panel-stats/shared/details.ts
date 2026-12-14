@@ -1,6 +1,6 @@
 import {COLORS, cpuUsage, formatBytes, formatGpu, formatMemory, formatRate, processDisplay, topProcesses} from './stats.ts';
 import type {Plot} from './stats.ts';
-import type {Card, CpuCounters, DiskRates, Gpu, History, Process, Reading, Usage} from './types.ts';
+import type {Card, CpuCounters, DiskRates, Gpu, History, Process, Reading, Usage, Visibility} from './types.ts';
 
 export type Traffic = {name: string; pid: number; up: number; down: number};
 export type Link = {
@@ -31,7 +31,6 @@ export function linkSpeed(speed?: number) {
     return speed >= 1000 && speed % 100 === 0 ? speed / 1000 + ' Gbps' : speed + ' Mbps';
 }
 
-// 只在展开期间保存长窗口，收起时仍由顶栏保留原来的 60 秒网络历史。
 function graph(series: Point[], seconds: number, color: string, second?: string, fixed = 0): Plot {
     const time = series.at(-1)?.time ?? null;
     const base = second ? 0.5 : 1;
@@ -80,15 +79,22 @@ export class Details {
     connection = false;
 
     reset() {
-        this.history.clear();
-        this.usage = {time: 0};
+        // 双环仍在更新，收起时只丢弃依赖面板采集的历史。
+        for (const key of this.history.keys()) {
+            if (key !== 'cpu' && key !== 'memory')
+                this.history.delete(key);
+        }
         this.cpuText = '';
         this.device = {};
         this.processes = [];
         this.select();
     }
 
-    select(key?: Card, connection = false) {
+    clearHistory(key: Card) {
+        this.history.delete(key);
+    }
+
+    select(key?: Card, connection = key === 'network') {
         this.key = key;
         this.connection = connection;
         this.rows = [];
@@ -114,13 +120,18 @@ export class Details {
         this.history.set(key, series);
     }
 
-    update(sample: Usage, history: History, cpuText: string, memoryVisible = true) {
+    // 复用顶栏和面板的实际采样，跳过仅刷新网络的半秒时刻。
+    recordUsage(sample: Usage, visible: Visibility, plan: {cpu: boolean; memory: boolean}) {
         this.usage = sample;
-        this.cpuText = cpuText;
-        if (history.cpu.length)
+        if (visible.cpu && plan.cpu)
             this.append('cpu', sample.time, sample.cpu?.busy);
-        if (memoryVisible)
+        if (visible.memory && plan.memory)
             this.append('memory', sample.time, sample.memory?.percent);
+    }
+
+    update(history: History, cpuText: string) {
+        const sample = this.usage;
+        this.cpuText = cpuText;
         if (!this.history.has('network')) {
             for (const point of history.network)
                 this.append('network', point.time, point.up, point.down);

@@ -708,12 +708,13 @@ export class Dashboard {
         });
     }
 
-    showCard(key?: Card, connection = false) {
+    showCard(key?: Card, tab?: boolean) {
         this.version++;
         this.stopTraffic?.();
         this.stopTraffic = undefined;
         const same = key && this.model.key === key;
-        this.model.select(key, connection);
+        this.model.select(key, tab);
+        const {connection} = this.model;
         if (!same) {
             this.page = undefined;
             this.pageBody.destroy_all_children();
@@ -778,6 +779,8 @@ export class Dashboard {
 
     toggle(key: Section) {
         this.visible[key] = !this.visible[key];
+        if (key !== 'processes')
+            this.model.clearHistory(key);
         this.switches.get(key)!.checked = this.visible[key];
         this.layout();
         this.save();
@@ -1078,6 +1081,10 @@ export class Dashboard {
         }
     }
 
+    recordUsage(sample: Usage, plan: {cpu: boolean; memory: boolean}) {
+        this.model.recordUsage(sample, this.visible, plan);
+    }
+
     update(sample: Usage, temperature?: Reading, watts?: Reading, mhz?: Reading) {
         const {cpu, memory, network, rates} = sample;
         if (this.visible.cpu) {
@@ -1096,7 +1103,7 @@ export class Dashboard {
             this.down.text = `↓ ${formatRate(rates.down)}`;
             this.network.refresh();
         }
-        this.model.update(sample, this.history, this.cpuDetail.text, this.visible.memory);
+        this.model.update(this.history, this.cpuDetail.text);
         this.page?.refresh();
     }
 }

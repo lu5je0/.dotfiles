@@ -176,13 +176,13 @@ test('两路采样分别传递有变化的折线，首次构建仍有整套图�
 
 test('nettop 同一 PID 多行合计，重进时不跨会话差分', () => {
     const model = createModel();
-    model.select('network');
+    model.select('network', false);
     model.details({traffic: ',bytes_in,bytes_out,\nSafari.H.42,100,300,\n'}, 1);
     assert.equal(model.view().rows.length, 0);
     model.details({traffic: '12:13:45.1,Safari.H.42,200,310,\nSafari.H.42,100,50,\n'}, 3);
     assert.deepEqual(model.view().rows, [['Safari.H', '42', '30 B/s', '100 B/s']]);
     model.select('network', true);
-    model.select('network');
+    model.select('network', false);
     model.details({traffic: 'Safari.H.42,900,900,'}, 5);
     assert.equal(model.view().rows.length, 0);
 });
@@ -197,4 +197,35 @@ test('内存压力使用系统等级，独立于占用率，并绘制单独曲�
     assert.equal(data.primary, '90%');
     assert.deepEqual(data.info[0], ['内存压力', '严重']);
     assert.equal(data.pressure.lines[0].points.length, 3);
+});
+
+test('重新打开时立即显示双环历史，隐藏卡片后清空，网络默认进入连接信息', () => {
+    const model = createModel();
+    const tick = (time, open) => model.usage({
+        cpu: {user: time, system: 0, idle: time}, memory: {used: 25, total: 100},
+    }, time, true, open);
+    tick(1, false);
+    tick(2, true);
+    model.resetDetails();
+    tick(3, false);
+    assert.equal(card(model, 'cpu').chart.lines[0].points.length, 2);
+    for (const key of ['cpu', 'memory']) {
+        model.select(key);
+        assert.equal(model.view().chart.time, 3);
+        assert.ok(model.view().chart.lines.length);
+        model.toggle(key);
+    }
+    tick(4, false);
+    for (const key of ['cpu', 'memory']) {
+        model.toggle(key);
+        model.select(key);
+        assert.equal(model.view().chart.lines.length, 0);
+    }
+    model.select('network');
+    assert.equal(model.view().table, false);
+    model.select('network', false);
+    assert.equal(model.view().table, true);
+    model.select();
+    model.select('network');
+    assert.equal(model.view().table, false);
 });

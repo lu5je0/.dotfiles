@@ -84,7 +84,7 @@ export function createModel(saved?: SavedPreferences) {
     const page = new Details();
     let previousNet = new Map<number, NetworkProcess>();
 
-    function select(key?: Card, connection = false) {
+    function select(key?: Card, connection?: boolean) {
         page.select(key, connection);
         previousNet.clear();
     }
@@ -92,7 +92,6 @@ export function createModel(saved?: SavedPreferences) {
     function resetDetails() {
         page.reset();
         previousNet.clear();
-        history.cpu.length = 0;
         devices = disk = processMap = null;
         detailTime = 0;
         rows = [];
@@ -102,6 +101,8 @@ export function createModel(saved?: SavedPreferences) {
 
     function toggle(key: Section) {
         visible[key] = !visible[key];
+        if (key !== 'processes')
+            page.clearHistory(key);
         if (key === 'cpu' || key === 'network' || key === 'disk' || key === 'fan')
             history[key].length = 0;
         if (key === 'network')
@@ -116,10 +117,11 @@ export function createModel(saved?: SavedPreferences) {
             time, counters: raw.cpu,
             memory: raw.memory && memorySample(raw.memory.used, raw.memory.total),
             network: plan.network ? new Map(Object.entries(raw.network ?? {})) : null,
-        }, open);
+        });
+        page.recordUsage(sample, visible, plan);
         const {cpu, memory} = sample;
         if (open)
-            page.update(sample, history, formatCpu(cpu?.busy, devices?.cpuTemperature, cpuPower, devices?.cpuMHz)[1], visible.memory);
+            page.update(history, formatCpu(cpu?.busy, devices?.cpuTemperature, cpuPower, devices?.cpuMHz)[1]);
         if (panelDue)
             return {cpu: cpu?.busy, memory: memory?.percent,
                 label: `CPU ${percent(cpu?.busy)}，内存 ${percent(memory?.percent)}`};
