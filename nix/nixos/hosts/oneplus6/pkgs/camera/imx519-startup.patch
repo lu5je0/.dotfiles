@@ -29,3 +29,20 @@
  
  	ret = clk_prepare_enable(imx519->xclk);
  	if (ret) {
+@@ -1941,7 +1950,14 @@
+ 		return ret;
+ 
+ 	ret = imx519_identify_module(imx519);
+-	if (ret)
+-		goto error_power_off;
++	if (ret == -ETIMEDOUT) {
++		usleep_range(20000, 25000);
++		ret = imx519_identify_module(imx519);
++	}
++	if (ret) {
++		/* Runtime PM is not enabled yet. Keep a later probe balanced. */
++		imx519_power_off(dev);
++		return ret;
++	}
+ 
+ 	/* Set default mode to max resolution */

@@ -25,6 +25,22 @@ runCommand "oneplus6-device-tree"
     fdtput -d "$dtb" /wcn3990-pmu pinctrl-names
     test "$(fdtget -t s "$dtb" /wcn3990-pmu compatible)" = qcom,wcn3990-pmu
 
+    # Capture-only streams need the WCD934x clock even when RX_BIAS is off.
+    # Preserve all firmware routes and skip pairs already supplied upstream.
+    routes=$(fdtget -t s "$dtb" /sound audio-routing)
+    for mic in AMIC2 AMIC3 AMIC4 AMIC5; do
+      if [[ " $routes " != *" $mic MCLK "* ]]; then
+        # fdtget -t s loses string boundaries in names such as "MIC BIAS1".
+        fdtput -t bx "$dtb" /sound audio-routing \
+          $(fdtget -t bx "$dtb" /sound audio-routing) \
+          $(printf '%s\0MCLK\0' "$mic" | od -An -tx1)
+      fi
+    done
+    routes=$(fdtget -t s "$dtb" /sound audio-routing)
+    for mic in AMIC2 AMIC3 AMIC4 AMIC5; do
+      [[ " $routes " == *" $mic MCLK "* ]]
+    done
+
     mkdir -p include $out/overlays
     tar xf ${kernel.src} -C include --wildcards \
       'linux-*/include/dt-bindings/*' --strip-components=2

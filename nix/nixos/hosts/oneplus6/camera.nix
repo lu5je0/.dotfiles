@@ -19,7 +19,7 @@ in
     })
   ];
   systemd.services.oneplus6-camera-ready = {
-    description = "Wait for OnePlus 6 camera devices and retry a timed-out front sensor";
+    description = "Wait for OnePlus 6 camera devices and retry timed-out camera sensors";
     before = [ "docker.service" ];
     after = [ "systemd-udev-trigger.service" ];
     wantedBy = [ "docker.service" ];

@@ -65,6 +65,8 @@ linux-firmware；反过来会在固件下载后报 `Opcode 0x0c03 failed: -110`�
 `pkgs/alsa-ucm/`，固定到 sdm845-mainline 提交 `628b9900cdd2b9b8356201293f1da5396cf0ca27`。
 本机用户加入 audio 组，后台 PipeWire 不依赖 GNOME 活动会话的临时声卡 ACL；停在 GDM 登录界面时也可按需采音。组成员变更后需重新登录或重启用户服务，使其获得新的补充组。
 启用该用户的 linger，让用户音频服务在无人登录和退出登录后仍保持可用，避免 Docker 挂载的 PipeWire socket 失效；这不启动录音。
+`pkgs/device-tree/default.nix` 给 WCD934x 的 AMIC2 至 AMIC5 补充 MCLK 路由，保留原有麦克风偏置。
+单独录音时由 DAPM 按需开启主时钟。验证时应关闭所有播放流，确认录音样本不全为零。
 该配置提供扬声器、3.5 mm 耳机及麦克风；去掉标准内核没有的 Q6Voice 通话控制项，
 避免只有虚拟输出或启用 HiFi 失败。通话音频未适配。
 WirePlumber 固定本机音频为 48 kHz/S16LE：同为 80% 音量时，S24_LE 无声，
@@ -92,7 +94,7 @@ IMX519 的完整读出为 4656×3496，优先保证暗处的曝光时间。
 合并像素已通过 RAW 约 34 fps、网页 1080p 24 fps 及三镜头切换、焦点恢复验证。
 完整读出不追求视频帧率，不包含 Android 厂商画质算法。
 启动时 `oneplus6-camera-ready.service` 在 Docker 恢复容器前等待 CAMSS 设备。
-若前摄 IMX371 在 CCI 初始化期间超时，只对未绑定驱动的前摄重试探测，最多三次。
+若 CCI 初始化超时，只对未绑定驱动且型号和地址匹配的 IMX371、IMX519、IMX376K 重试探测，最多三次。
 Docker 还会等待 wlan0 获得 IPv4 地址，最多 25 秒，避免过早绑定局域网端口。
 排查时查看 `journalctl -b -u oneplus6-camera-ready -u docker`。
 GNOME 相机的自动对焦、录像尚未验证。
