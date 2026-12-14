@@ -6,14 +6,16 @@
 }:
 
 let
-  inherit (import ./pkgs { inherit pkgs inputs; }) kitty panel-stats;
+  commonPkgs = import ../common/pkgs { inherit pkgs; };
+  inherit (commonPkgs) kitty panel-stats;
   common = import ../common/packages.nix {
-    inherit pkgs pkgsUnstable;
+    inherit pkgs pkgsUnstable commonPkgs;
     kittyTerminfo = kitty.terminfo;
   };
   userPackages =
     common.userPackages
     ++ (with pkgs; [
+      btop
       google-chrome
       kitty
       panel-stats
@@ -21,6 +23,8 @@ let
     ]);
 in
 {
+  _module.args.localPackages = import ./pkgs { inherit pkgs inputs commonPkgs; };
+
   environment.systemPackages =
     common.systemPackages
     ++ userPackages

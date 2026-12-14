@@ -1,65 +1,80 @@
-{ pkgs, ... }:
+{
+  config,
+  lib,
+  pkgs,
+  ...
+}:
 
+let
+  desktop = config.services.graphical-desktop.enable;
+in
 {
   programs.nix-ld = {
     enable = true;
-    libraries = with pkgs; [
-      # ── nixpkgs 默认集（显式列出便于查阅，重复声明无害）──
-      acl
-      attr
-      bzip2
-      curl
-      libsodium
-      libssh
-      libxml2
-      openssl
-      stdenv.cc.cc.lib
-      systemd
-      util-linux
-      xz
-      zlib
-      zstd
+    # NixOS 已提供 C/C++ 运行库、OpenSSL、curl 和含 libuuid 的 util-linux。
+    libraries =
+      with pkgs;
+      [
+        dbus
+        expat
+        glib
+        icu
+        libunwind
+        libusb1
+        nspr
+        nss
+        libdrm
+        libgbm
+        libglvnd
+        mesa
+        vulkan-loader
+      ]
+      ++ lib.optionals desktop [
+        alsa-lib
+        at-spi2-core
+        cairo
+        cups
+        fontconfig
+        freetype
+        gdk-pixbuf
+        gtk3
+        libnotify
+        libpulseaudio
+        libx11
+        libxcb
+        libxcomposite
+        libxdamage
+        libxext
+        libxfixes
+        libxi
+        libxkbcommon
+        libxrandr
+        libxrender
+        libxscrnsaver
+        libxtst
+        pango
+        pipewire
+        wayland
+      ];
+  };
 
-      # ── 补齐项：跑非 Nix 二进制（AppImage / 官方 tarball / 自编译）的实际依赖 ──
-      alsa-lib # 音频后端（Electron / Qt / 游戏）
-      at-spi2-core # libatk-1.0 / libatk-bridge-2.0 / libatspi.so.0，Electron/GTK 无障碍栈必需
-      cairo
-      cups # 打印对话框，WPS 等会 dlopen
-      dbus
-      expat
-      fontconfig
-      freetype
-      gdk-pixbuf # GTK 应用图标加载
-      glib
-      gtk3 # Electron/GTK 前端
-      icu # 文本处理，Chromium 系必需
-      libdrm
-      libgbm # libgbm.so.1，Chromium/Electron 的 GBM 后端；mesa 26 起从 mesa 拆出，须单独列
-      libglvnd # libGL.so.1 分发层；硬件渲染仍需 /run/opengl-driver
-      libnotify
-      libpulseaudio
-      libunwind
-      libusb1
-      libuuid
-      libx11
-      libxcb
-      libxcomposite
-      libxdamage
-      libxext
-      libxfixes
-      libxi
-      libxkbcommon
-      libxrandr
-      libxrender
-      libxscrnsaver # libXss.so.1，Chromium 系必需
-      libxtst
-      mesa # 软件渲染兜底（llvmpipe）
-      nspr
-      nss # Chromium/Electron 的 NSS
-      pango
-      pipewire
-      vulkan-loader
-      wayland
-    ];
+  programs.appimage = {
+    enable = true;
+    # appimage-run 自带独立的 FHS 环境，默认会额外引入 GTK、X11 和音视频库。
+    package = lib.mkIf (!desktop) (
+      pkgs.appimage-run.override {
+        appimageTools = pkgs.appimageTools // {
+          defaultFhsEnvArgs = {
+            targetPkgs = p: [
+              p.which
+              p.perl
+              p.iana-etc
+              p.krb5
+            ];
+            multiPkgs = _: map lib.getLib config.programs.nix-ld.libraries;
+          };
+        };
+      }
+    );
   };
 }

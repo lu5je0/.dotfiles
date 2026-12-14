@@ -1,7 +1,12 @@
-{ lib, pkgs, ... }:
+{
+  lib,
+  pkgs,
+  localPackages,
+  ...
+}:
 
 let
-  markShot = pkgs.callPackage ../../pkgs/mark-shot { };
+  markShot = localPackages.mark-shot;
   customKeybindingsPath = "org/gnome/settings-daemon/plugins/media-keys/custom-keybindings";
   customKeybindings = {
     vicinae = {

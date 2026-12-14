@@ -1,7 +1,7 @@
 {
   inputs,
   pkgs,
-  pkgsUnstable,
+  localPackages,
   ...
 }:
 
@@ -26,8 +26,8 @@
   };
 
   environment.systemPackages = with pkgs; [
-    (pkgs.callPackage ../../common/pkgs/kitty { })
-    (pkgs.callPackage ../pkgs/mark-shot { })
+    localPackages.kitty
+    localPackages.mark-shot
     steam-run
     wl-clipboard
     xclip

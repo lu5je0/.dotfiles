@@ -2,6 +2,7 @@
 
 let
   home = config.users.users.lu5je0.home;
+  locale = "zh_CN.UTF-8";
   useHuskarCache = config.networking.hostName != "huskar";
 in
 {
@@ -14,6 +15,7 @@ in
     ../modules/zsh.nix
   ];
 
+  nixpkgs.config.allowUnfree = true;
   nix.registry.nixpkgs-unstable.to = {
     type = "github";
     owner = "NixOS";
@@ -22,11 +24,7 @@ in
   };
 
   nix.settings = {
-    # nix-community 二进制缓存（第三方，只读公开）。用于 nightly 类包（如
-    # neovim-nightly-overlay）避免本地编译。放在系统级而不是信任 flake 的 nixConfig：
-    # 替换按路径哈希全局进行，缓存已在全局列表就不依赖 flake 提权。
-    # 只列额外缓存：cache.nixos.org 由 nixpkgs 的 nix.settings 默认定义（substituters
-    # 用 mkAfter 追加，trusted-public-keys 直给），且 list 是合并语义，重复列会得两份。
+    # NixOS 已提供 cache.nixos.org，只追加额外缓存。
     substituters = [
       "https://nix-community.cachix.org"
     ];
@@ -45,27 +43,17 @@ in
     persistent = true;
   };
 
-  # 定期执行 nix store optimise，用硬链接合并 store 中内容相同的文件
   nix.optimise.automatic = true;
 
-  services.envfs.enable = true;
+  # 无桌面主机也需要 GPU 驱动，供离屏渲染或计算使用。
+  hardware.graphics.enable = true;
 
-  # zram：用内存压缩设备充当 swap（无磁盘 swap 时是唯一 swap）。
-  # NixOS 26.05 的 zramSwap 走 services.zram-generator，生成 /etc/systemd/zram-generator.conf：
-  #   [zram0] zram-size = 50 / 100 * ram / compression-algorithm = zstd / swap-priority = 5
-  # 默认值即 zstd + 内存的 50% + priority 5；不用另配 boot.kernelModules，
-  # zram-generator 自己 modprobe zram 与 crypto-zstd。
-  # 改了这里的值需要重启（模块固定 restartIfChanged = false，避免 switch 时
-  # swapoff → reset 与 udev 抢 /dev/zramN 报 EBUSY），或手动
-  # `systemctl restart systemd-zram-setup@zram0`。
-  # 注意：不要再手写 services.zram-generator.settings，同名赋值会与这个模块冲突。
+  # zramSwap 负责生成 zram-generator 配置，修改后重启生效。
   zramSwap.enable = true;
-
-  nixpkgs.config.allowUnfree = true;
 
   environment.sessionVariables = {
     NPM_CONFIG_PREFIX = "${home}/.local";
-    # /etc/ssl/certs has no hashed symlinks, so CApath alone verifies nothing
+    # /etc/ssl/certs 没有按哈希命名的链接，需显式指定证书包。
     SSL_CERT_FILE = "/etc/ssl/certs/ca-bundle.crt";
     SSL_CERT_DIR = "/etc/ssl/certs";
   };
@@ -73,17 +61,17 @@ in
   environment.localBinInPath = true;
 
   time.timeZone = "Asia/Shanghai";
-  i18n.defaultLocale = "zh_CN.UTF-8";
+  i18n.defaultLocale = locale;
   i18n.extraLocaleSettings = {
-    LC_ADDRESS = "zh_CN.UTF-8";
-    LC_IDENTIFICATION = "zh_CN.UTF-8";
-    LC_MEASUREMENT = "zh_CN.UTF-8";
-    LC_MONETARY = "zh_CN.UTF-8";
-    LC_NAME = "zh_CN.UTF-8";
-    LC_NUMERIC = "zh_CN.UTF-8";
-    LC_PAPER = "zh_CN.UTF-8";
-    LC_TELEPHONE = "zh_CN.UTF-8";
-    LC_TIME = "zh_CN.UTF-8";
+    LC_ADDRESS = locale;
+    LC_IDENTIFICATION = locale;
+    LC_MEASUREMENT = locale;
+    LC_MONETARY = locale;
+    LC_NAME = locale;
+    LC_NUMERIC = locale;
+    LC_PAPER = locale;
+    LC_TELEPHONE = locale;
+    LC_TIME = locale;
   };
 
   users.groups.lu5je0.gid = 1000;
@@ -99,9 +87,8 @@ in
     ];
   };
 
+  services.envfs.enable = true;
   services.cron.enable = true;
   services.openssh.enable = true;
   virtualisation.docker.enable = true;
-
-  programs.appimage.enable = true;
 }

@@ -1,14 +1,24 @@
-{ pkgs, pkgsUnstable, ... }:
+{
+  pkgs,
+  pkgsUnstable,
+  inputs,
+  ...
+}:
 
 let
-  common = import ../common/packages.nix { inherit pkgs pkgsUnstable; };
+  commonPkgs = import ../common/pkgs { inherit pkgs; };
+  localPackages = import ./pkgs {
+    inherit
+      pkgs
+      pkgsUnstable
+      inputs
+      commonPkgs
+      ;
+  };
+  common = import ../common/packages.nix { inherit pkgs pkgsUnstable commonPkgs; };
 in
 {
-  nixpkgs.overlays = [
-    (_final: prev: {
-      btop = prev.callPackage ./pkgs/btop { inherit (prev) btop; };
-    })
-  ];
+  _module.args.localPackages = localPackages;
 
   environment.systemPackages =
     common.systemPackages
@@ -19,5 +29,7 @@ in
       net-tools
     ]);
 
-  users.users.lu5je0.packages = common.userPackages;
+  users.users.lu5je0.packages = common.userPackages ++ [
+    localPackages.btop
+  ];
 }

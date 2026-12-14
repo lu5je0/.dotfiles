@@ -1,6 +1,7 @@
 {
   pkgs,
   pkgsUnstable,
+  commonPkgs,
   kittyTerminfo ? pkgs.kitty.terminfo,
 }:
 
@@ -21,7 +22,7 @@
     killall
     fd
     tmux
-    (pkgs.callPackage ./pkgs/trzsz-go { })
+    commonPkgs.trzsz-go
     trzsz-ssh
     file
     cmake
@@ -35,8 +36,8 @@
   ];
 
   userPackages = with pkgs; [
-    (pkgs.callPackage ./pkgs/q-trash { })
-    (pkgs.callPackage ./pkgs/tui-bridge { })
+    commonPkgs.q-trash
+    commonPkgs.tui-bridge
     bun
     nodejs
     openssl
@@ -52,11 +53,10 @@
     fzf
     fastfetch
     wget
-    btop
     gh
     cargo
     gnumake
-    (pkgs.callPackage ./pkgs/neovim { })
+    commonPkgs.neovim
     imagemagick
     pkgsUnstable.pi-coding-agent
     rustc

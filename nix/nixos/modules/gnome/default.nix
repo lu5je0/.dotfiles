@@ -1,25 +1,23 @@
 {
   config,
   lib,
+  localPackages,
   pkgs,
   ...
 }:
 
 let
-  tilewindow = pkgs.callPackage ../../pkgs/tilewindow { };
-  showDesktopCorner = pkgs.callPackage ../../pkgs/show-desktop-corner { };
-  windowDecorations = pkgs.callPackage ../../pkgs/window-decorations { };
   shellExtensions = [
     pkgs.gnomeExtensions.appindicator
-    (pkgs.callPackage ../../../common/pkgs/panel-stats { })
-    (pkgs.callPackage ../../pkgs/dash-to-dock { })
     pkgs.gnomeExtensions.gtk4-desktop-icons-ng-ding
     pkgs.gnomeExtensions.transparent-top-bar-adjustable-transparency
     pkgs.gnomeExtensions.chinese-calendar
-    (pkgs.callPackage ../../pkgs/kimpanel { })
-    showDesktopCorner
-    tilewindow
-    windowDecorations
+    localPackages.panel-stats
+    localPackages.dash-to-dock
+    localPackages.kimpanel
+    localPackages.show-desktop-corner
+    localPackages.tilewindow
+    localPackages.window-decorations
   ];
 in
 {

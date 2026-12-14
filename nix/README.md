@@ -4,11 +4,24 @@
 
 - `common/packages.nix`：跨平台 CLI 清单。保留 Linux 的系统包、用户包分组；Mac 将两组一起安装。
 - `common/nix.nix`：共用的 Nix 设置。
-- `common/pkgs/`：Linux 和 macOS 包清单共用的本地包定义。
+- `common/pkgs/default.nix`：用当前平台的 `pkgs` 构造跨平台本地包。
+- `nixos/pkgs/default.nix`：合并跨平台包和 Linux 专属包。
 - `nixos/`：Linux 主机、模块、profiles 和 Linux 专用包。
 - `nixos/packages.nix`：NixOS 基础软件清单，由 `nixos/profiles/base.nix` 引入，追加 Linux 软件并区分系统与用户安装。
 - `darwin/default.nix`：Mac 入口；`darwin/packages.nix` 引入共用清单并追加 Mac 专属软件。
-- `darwin/pkgs/default.nix`：Mac 可单独构建或通过用户 profile 安装的软件。
+- `darwin/pkgs/default.nix`：合并跨平台包和 Darwin 专属包。
+
+跨平台软件清单通过 `commonPkgs` 引用共用包，例如 `commonPkgs.neovim`。
+系统模块通过 `localPackages` 使用当前平台的包，例如 `localPackages.kitty` 或 Linux 专属的 `localPackages.tilewindow`。
+NixOS 和 Darwin 各自的 `packages.nix` 注入这个参数。主机专属包留在对应的主机目录。
+根 flake 默认导出两个平台的完整包集合。跨平台包只需在 `common/pkgs/default.nix` 登记一次，
+就能在 x86_64 Linux 和 Apple Silicon Mac 上独立构建，例如 `nix build .#neovim`。
+是否随系统安装仍由系统或用户的软件清单决定。
+
+`nixos/profiles/base.nix` 为所有 NixOS 主机启用 GPU 驱动环境。
+`nixos/modules/nix-ld.nix` 为外部二进制程序提供 Mesa、EGL 和 Vulkan 加载器。
+无桌面主机使用精简的 `appimage-run`，保留离屏渲染和 GPU 计算所需的库。
+图形桌面主机额外提供 GTK、X11、Wayland 等桌面依赖和标准 AppImage 环境。
 
 Linux 在仓库根目录选择对应主机入口，例如：
 
