@@ -173,7 +173,7 @@ function plot(cr: Cairo.Context, width: number, height: number, {base, lines}: P
         for (let i = 1; i < points.length; i++)
             cr.lineTo(width * at(i, 0), y(at(i, 1)));
         cr.setLineJoin(Cairo.LineJoin.ROUND);
-        cr.setLineWidth(1.25);
+        cr.setLineWidth(1.05);
         color(cr, tint);
         cr.strokePreserve();
         cr.lineTo(width, y(base));
@@ -205,9 +205,11 @@ function sectionIcon(key: Card) {
 }
 
 function card(parent: Clutter.Actor, key: Card, read: () => Plot | number) {
-    const tile = box(parent, 'padding: 6px 10px; spacing: 4px;', true, 'stats-card');
+    const surface = key === 'cpu' ? COLORS.cpuCard : key === 'memory' ? COLORS.memoryCard : COLORS.card;
+    const tile = box(parent, `background-color: ${surface}; min-height: ${PANEL.cardHeight - 16}px; ` +
+        'padding: 8px 11px; spacing: 5px;', true, 'stats-card');
     tile.x_expand = true;
-    const heading = box(tile, 'spacing: 5px;');
+    const heading = box(tile, 'spacing: 5px; min-height: 20px;');
     add(heading, sectionIcon(key));
     label(heading, SECTIONS[key], BOLD + 'font-size: 12px;').x_expand = true;
     const value = label(heading, '–', BOLD + (key === 'disk' || key === 'fan' ? 'font-size: 14px;' : 'font-size: 16px;'));
@@ -297,21 +299,31 @@ class ProcessRow {
     private row: AppProcess | null = null;
 
     constructor(parent: Clutter.Actor, request: (row: AppProcess | null) => void) {
-        const line = this.actor = box(parent, `height: ${ROW_HEIGHT}px; spacing: 7px; padding: 0 2px 0 5px;`);
-        this.icon = add(line, new St.Bin({y_align: CENTER, style: 'width: 24px;'}));
-        const names = box(line, '', true);
-        names.x_expand = true;
-        names.y_align = CENTER;
-        this.title = label(names, '', BOLD + 'font-size: 12px;');
-        this.pid = label(names, '', 'font-size: 10px;');
-        this.pid.style_class = 'stats-pid';
+        const line = this.actor = box(parent, `height: ${ROW_HEIGHT}px; spacing: 6px; padding-right: 5px;`);
+        line.reactive = line.track_hover = true;
+        const slot = add(line, new St.Widget({layout_manager: new Clutter.BinLayout(),
+            y_align: CENTER, style: 'width: 26px; height: 26px;'}));
+        this.icon = add(slot, new St.Bin({x_align: CENTER, y_align: CENTER}));
+        this.end = button(slot, '结束进程', () => request(this.row), 'window-close-symbolic', true);
+        line.connect('notify::hover', () => this.updateAction());
+        this.end.connect('key-focus-in', () => this.updateAction());
+        this.end.connect('key-focus-out', () => this.updateAction());
+        this.title = label(line, '', 'font-size: 12px;');
+        this.title.x_expand = true;
+        this.pid = new St.Label({x_align: END, y_align: CENTER, style_class: 'stats-pid', style: 'font-size: 10.5px;'});
+        add(line, new St.Bin({child: this.pid, y_align: CENTER, style: 'width: 72px;'}));
         this.fill = new St.Widget({x_expand: true, y_expand: true, scale_x: 0,
             style_class: 'stats-fill'});
         add(line, new St.Bin({child: this.fill, y_align: CENTER,
-            style_class: 'stats-track', style: `width: ${PANEL.processBarWidth}px; height: 4px;`}));
+            style_class: 'stats-track', style: `width: ${PANEL.processBarWidth}px; height: 3px;`}));
         this.value = new St.Label({x_align: END, y_align: CENTER, style: BOLD + 'font-size: 12px;'});
         add(line, new St.Bin({child: this.value, y_align: CENTER, style: 'width: 65px;'}));
-        this.end = button(line, '结束进程', () => request(this.row), 'window-close-symbolic', true);
+    }
+
+    private updateAction() {
+        const show = this.end.can_focus && (this.actor.hover || this.end.has_key_focus());
+        this.end.opacity = show ? 255 : 0;
+        this.icon.visible = !show;
     }
 
     show(row: AppProcess | undefined, sort: Sort, max: number) {
@@ -325,11 +337,11 @@ class ProcessRow {
             this.title.text = row.title;
             this.pid.text = `PID ${row.pid}`;
             const app = row.app ?? Shell.AppSystem.get_default().lookup_app(row.icon + '.desktop');
-            this.icon.child = app?.create_icon_texture(24) ?? icon(row.icon, 22);
+            this.icon.child = app?.create_icon_texture(21) ?? icon(row.icon, 20);
         }
         if (row.canEnd !== this.row?.canEnd || row.pid !== this.row?.pid || row.title !== this.row?.title) {
             this.end.reactive = this.end.can_focus = row.canEnd;
-            this.end.opacity = row.canEnd ? 255 : 85;
+            this.updateAction();
             this.end.accessible_name = row.canEnd ? `结束 ${row.title} ${row.pid}` : '受保护的进程';
         }
         const {value, width} = processDisplay(row, sort, max);
@@ -424,9 +436,7 @@ export class Dashboard {
         this.noItems = detail(root, '在设置中选择要显示的项目');
         divider(root);
         this.footer(root);
-        this.up.style = `color: ${COLORS.up};`;
-        this.down.style = `color: ${COLORS.down};`;
-        this.launch.style = `color: ${COLORS.link}; font-weight: bold; font-size: 12px;`;
+        this.launch.style = `color: ${COLORS.link}; font-weight: 500; font-size: 12px;`;
         (this.accept.child as St.Label).style = `color: ${COLORS.warning};`;
         this.layout();
     }
@@ -434,10 +444,10 @@ export class Dashboard {
     toolbar(root: St.BoxLayout) {
         const tools = box(root, 'spacing: 8px; padding: 3px 0 5px 3px;');
         add(tools, new St.Icon({gicon: new Gio.FileIcon({file: ICONS.get_child('rings.svg')}),
-            icon_size: 26, y_align: CENTER}));
-        label(tools, '系统监控', BOLD + 'font-size: 16px;').x_expand = true;
-        this.pin = button(tools, '固定面板', () => this.togglePin(), 'view-pin-symbolic');
-        this.settings = button(tools, '监控设置', () => this.showSettings(true), 'preferences-system-symbolic');
+            icon_size: 24, y_align: CENTER}));
+        label(tools, '系统监控', BOLD + 'font-size: 15px;').x_expand = true;
+        this.pin = button(tools, '固定面板', () => this.togglePin(), 'view-pin-symbolic', true);
+        this.settings = button(tools, '监控设置', () => this.showSettings(true), 'preferences-system-symbolic', true);
     }
 
     settingsPage(pages: St.BoxLayout) {
@@ -465,7 +475,7 @@ export class Dashboard {
                 x_expand: true}));
             const paint = () => {
                 control.style = `height: ${PANEL.settingHeight - 1}px; border-radius: 6px;` +
-                    (control.hover || control.has_key_focus() ? 'background-color: rgba(129,189,255,0.12);' : '');
+                    (control.hover || control.has_key_focus() ? 'background-color: rgba(153,195,238,0.12);' : '');
                 knob.x_align = control.checked ? END : Clutter.ActorAlign.START;
                 track.style = 'width: 30px; height: 16px; padding: 2px; border-radius: 10px; ' +
                     `background-color: ${control.checked ? COLORS.switchOn : COLORS.switchOff};`;
@@ -622,7 +632,6 @@ export class Dashboard {
         this.cpu = card(top, 'cpu', plotter('cpu', history.cpu));
         this.cpuDetail = detail(this.cpu.footer, '');
         this.cpuDetail.x_expand = true;
-        this.cpuDetail.x_align = CENTER;
         this.memory = card(top, 'memory', () => this.used);
         this.bytes = detail(this.memory.footer, '– / – GiB');
 
@@ -655,7 +664,7 @@ export class Dashboard {
             can_focus: true, style_class: 'stats-search'}));
         this.search.set_primary_icon(icon('system-search-symbolic', 14));
         this.search.clutter_text.connect('text-changed', () => this.confirm(null));
-        const tabs = box(header, 'padding: 2px; border-radius: 10px;', false, 'stats-tabs');
+        const tabs = box(header, 'padding: 2px; border-radius: 8px;', false, 'stats-tabs');
         tabs.y_align = CENTER;
         this.cpuTab = button(tabs, 'CPU ↓', () => this.changeSort('cpu'), undefined, true);
         this.ramTab = button(tabs, '内存', () => this.changeSort('rss'), undefined, true);
@@ -679,6 +688,7 @@ export class Dashboard {
     footer(root: St.BoxLayout) {
         const footer = box(root, 'spacing: 6px; height: 23px;');
         this.status = detail(footer, '');
+        this.status.style_class = 'stats-pid';
         this.status.x_expand = true;
         this.cancel = button(footer, '取消', () => this.confirm(null));
         this.accept = button(footer, '确认结束', () => this.endProcess());
@@ -727,7 +737,7 @@ export class Dashboard {
         const top = topProcesses(this.processes, this.search.text, this.sort, ROWS);
         this.empty.visible = !top.length;
         this.empty.text = this.processes.length ? '没有匹配的进程' : '正在读取进程…';
-        this.status.text = this.visible.processes ? `${this.processes.length} 个进程 · 显示前 ${top.length} 项` : '';
+        this.status.text = this.visible.processes ? `${this.processes.length} 个进程` : '';
         const max = top[0]?.[this.sort] || 1;
         this.rows.forEach((row, i) => row.show(top[i], this.sort, max));
     }

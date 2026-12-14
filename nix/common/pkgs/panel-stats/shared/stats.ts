@@ -181,15 +181,16 @@ export function updateUsage(previous: Usage | undefined, history: History, visib
 }
 
 export const PANEL = {
-    transitionMs: 360, width: 344, rows: 7, rowHeight: 36, rowGap: 1, processBarWidth: 54,
-    columnGap: 8, cardGap: 8, settingHeight: 46,
+    transitionMs: 360, width: 344, rows: 7, rowHeight: 30, rowGap: 1, processBarWidth: 54,
+    cardHeight: 78, columnGap: 8, cardGap: 8, settingHeight: 46,
 };
 
 export const COLORS = {
-    up: '#ffa081', down: '#61d6f1', cpu: '#73bdff', memory: '#59dfb6', network: '#61d6f1',
-    disk: '#ffbc75', gpu: '#b69aff', fan: '#6bdbd8', processes: '#81bdff',
-    text: '#f4f7fc', muted: '#b4bdcb', icon: '#dcdee2',
-    pid: '#a3afbf', link: '#81bdff', warning: '#ff9d92',
+    background: '#282b30', card: '#32353a', cpuCard: '#313b49', memoryCard: '#303c3c',
+    cpu: '#91bffa', memory: '#84d0b7', network: '#93b7db', down: '#86c7b5',
+    disk: '#b1c1d5', gpu: '#9eb7d8', fan: '#91c4bd', processes: '#99c3ee',
+    text: '#f1f3f5', muted: '#b7bdc6', icon: '#c2c8d0',
+    pid: '#9da5b1', link: '#99c3ee', warning: '#ff9d92',
     switchOn: '#4486c8', switchOff: '#61646c',
 };
 
@@ -219,16 +220,16 @@ export function chart<K extends keyof Charts>(kind: K, samples: Charts[K]) {
         return max;
     }
     if (kind === 'cpu') {
-        const max = trace('busy', COLORS.cpu, 25, 0.20);
-        trace('system', '#bda0ff', max, 0.20);
+        const max = trace('busy', COLORS.cpu, 25, 0.11);
+        trace('system', '#8296b4', max, 0.11);
     } else if (kind === 'network') {
-        trace('up', COLORS.up, 1024, 0.20);
-        trace('down', COLORS.down, 1024, 0.20, -1);
+        trace('up', COLORS.network, 1024, 0.11);
+        trace('down', COLORS.down, 1024, 0.11, -1);
     } else if (kind === 'disk') {
-        trace('write', '#b993ff', 65536, 0.16);
-        trace('read', COLORS.disk, 65536, 0.16);
+        trace('write', COLORS.disk, 65536, 0.11);
+        trace('read', '#849cae', 65536, 0.11);
     } else if (kind === 'fan') {
-        trace('rpm', COLORS.fan, 1400, 0.06);
+        trace('rpm', COLORS.fan, 1400, 0.09);
     }
     return {base, lines};
 }

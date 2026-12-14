@@ -7,15 +7,13 @@
     -arrow-base: 0px;
     -arrow-border-radius: 12px;
     -arrow-border-width: 1px;
-    -arrow-border-color: #454e5a;
-    -arrow-background-color: #262e3b;
+    -arrow-border-color: #55585d;
+    -arrow-background-color: #282b30;
     -boxpointer-gap: 5px;
 }
 
 .panel-stats-menu .popup-menu-content {
-    background-color: #262e3b;
-    background-image: url("icons/backdrop.svg");
-    background-size: cover;
+    background-color: #282b30;
     border-radius: 12px;
     box-shadow: none;
     border: none;
@@ -23,42 +21,45 @@
 }
 
 .panel-stats-menu .popup-menu-item {
-    color: #f4f7fc;
+    color: #f1f3f5;
     padding: 6px 0;
     margin: 0;
     font-size: 14px;
 }
 
-.panel-stats-menu .stats-card,
-.panel-stats-menu .stats-search {
-    background-color: rgba(255, 255, 255, 0.07);
-    border: 1px solid rgba(255, 255, 255, 0.11);
+.panel-stats-menu .stats-card {
+    background-color: #32353a;
+    border: none;
     border-radius: 10px;
 }
 
 .panel-stats-menu .stats-search {
-    height: 26px;
+    height: 28px;
+    background-color: rgba(255, 255, 255, 0.07);
+    border: none;
+    border-radius: 8px;
     padding: 0 9px;
     font-size: 12px;
-    color: #f4f7fc;
+    color: #f1f3f5;
 }
 
 .panel-stats-menu .stats-search:focus {
-    box-shadow: 0 0 0 1px rgba(129, 189, 255, 0.6);
+    box-shadow: 0 0 0 1px rgba(153, 195, 238, 0.6);
 }
 
 .panel-stats-menu .stats-divider { height: 1px; background-color: rgba(255, 255, 255, 0.11); }
-.panel-stats-menu .stats-detail { color: #b4bdcb; font-size: 11px; }
-.panel-stats-menu .stats-pid, .panel-stats-menu .hint-text { color: #a3afbf; }
-.panel-stats-menu .stats-tabs { background-color: rgba(0, 0, 0, 0.21); }
-.panel-stats-menu .stats-fill { border-radius: 2px; background-color: rgba(129, 189, 255, 0.84); }
-.panel-stats-menu .stats-track { border-radius: 2px; background-color: rgba(129, 189, 255, 0.12); }
+.panel-stats-menu .stats-detail { color: #b7bdc6; font-size: 11px; }
+.panel-stats-menu .stats-pid, .panel-stats-menu .hint-text { color: #9da5b1; }
+.panel-stats-menu .stats-pid { font-size: 11px; }
+.panel-stats-menu .stats-tabs { background-color: rgba(0, 0, 0, 0.165); }
+.panel-stats-menu .stats-fill { border-radius: 2px; background-color: rgba(153, 195, 238, 0.76); }
+.panel-stats-menu .stats-track { border-radius: 2px; background-color: rgba(241, 243, 245, 0.095); }
 .panel-stats-menu .stats-button {
-    border-radius: 9px;
+    border-radius: 6px;
     background-color: rgba(255, 255, 255, 0.07);
-    color: #f4f7fc;
+    color: #f1f3f5;
 }
-.panel-stats-menu .stats-button.plain { background-color: transparent; }
+.panel-stats-menu .stats-button.plain { background-color: transparent; color: #b7bdc6; }
 .panel-stats-menu .stats-button:hover,
 .panel-stats-menu .stats-button:focus { background-color: rgba(255, 255, 255, 0.14); }
-.panel-stats-menu .stats-button:checked { background-color: rgba(129, 189, 255, 0.20); color: #81bdff; }
+.panel-stats-menu .stats-button:checked { background-color: rgba(153, 195, 238, 0.16); color: #99c3ee; }
