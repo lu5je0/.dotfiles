@@ -44,6 +44,10 @@ static double reading(io_connect_t connection, NSValue *sensor) {
         memcpy(&number, value.bytes, sizeof(number));
         return number;
     }
+    if (request.size == 2 && request.type == 'fp1f')
+        return OSReadBigInt16(value.bytes, 0) / 32768.0;
+    if (request.size == 2 && request.type == 'fp2e')
+        return OSReadBigInt16(value.bytes, 0) / 16384.0;
     if (request.size == 2 && request.type == 'fpe2')
         return OSReadBigInt16(value.bytes, 0) / 4.0;
     if (request.size == 2 && request.type == 'sp78')
@@ -60,6 +64,7 @@ static NSDictionary<NSString *, NSArray<NSValue *> *> *sensorKeys(io_connect_t c
     if (count > 65536)
         return nil;
     NSMutableArray *cpu = [NSMutableArray array], *gpu = [NSMutableArray array], *fans = [NSMutableArray array];
+    NSMutableArray *voltage = [NSMutableArray array];
     for (uint32_t i = 0; i < count; ++i) {
         SMCMessage request = {.command = SMCKeyAtIndex, .index = i};
         if (!query(connection, request, &value))
@@ -72,6 +77,8 @@ static NSDictionary<NSString *, NSArray<NSValue *> *> *sensorKeys(io_connect_t c
                 group = cpu;
             else if (family == 'g' || key == 'TG0P')
                 group = gpu;
+        } else if (key == 'VC0C') {
+            group = voltage;
         } else if ((key & 0xff00ffff) == 'F\0Ac') {
             group = fans;
         }
@@ -81,7 +88,7 @@ static NSDictionary<NSString *, NSArray<NSValue *> *> *sensorKeys(io_connect_t c
                 [group addObject:[NSValue valueWithBytes:&sensor objCType:@encode(SMCMessage)]];
         }
     }
-    return @{@"cpu": cpu, @"gpu": gpu, @"fans": fans};
+    return @{@"cpu": cpu, @"gpu": gpu, @"fans": fans, @"voltage": voltage};
 }
 
 static NSNumber *temperature(io_connect_t connection, NSArray<NSValue *> *keys) {
@@ -248,6 +255,11 @@ static NSArray *clpcChannels(void) {
         [self openSensorsForCPU:cpu gpu:gpu];
     if (cpu)
         result[@"cpuTemperature"] = temperature(_smc, _keys[@"cpu"]);
+    if (cpu && result[@"cores"] && _keys[@"voltage"].count) {
+        double volts = reading(_smc, _keys[@"voltage"].firstObject);
+        if (volts > 0 && volts < 3)
+            result[@"cpuVolts"] = @(volts);
+    }
     if (gpu)
         result[@"gpuTemperature"] = temperature(_smc, _keys[@"gpu"]);
     if (fan) {

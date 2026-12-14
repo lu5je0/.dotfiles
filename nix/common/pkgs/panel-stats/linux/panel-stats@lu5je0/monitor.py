@@ -1,5 +1,6 @@
 """按面板请求采样，避免在 GNOME Shell 主线程中遍历 /proc 和读取设备。"""
 
+from functools import cache
 import json
 import os
 from pathlib import Path
@@ -120,6 +121,66 @@ def gpu_stats(path):
                 watts=power / 1_000_000 if power is not None else None)
 
 
+def read_text(path):
+    try:
+        return path.read_text(errors="replace").strip()
+    except OSError:
+        return ""
+
+
+@cache
+def cpu_name():
+    match = re.search(r"^(?:model name|Hardware)\s*:\s*(.+)$", read_text(Path("/proc/cpuinfo")), re.M)
+    if not match:
+        return ""
+    name = re.sub(r"\((?:R|TM)\)|^\d+\w+ Gen | CPU @ .*$", "", match[1], flags=re.I)
+    return " ".join(name.split())
+
+
+@cache
+def voltage_path():
+    fallback = None
+    for path in Path("/sys/class/hwmon").glob("hwmon*"):
+        for label in path.glob("in[0-9]*_label"):
+            name = re.sub(r"[ _-]", "", read_text(label).lower())
+            if name in {"vcore", "cpuvcore", "cpuvdd", "vddcrcpu", "cpucorevoltage"}:
+                return label.with_name(label.name.replace("_label", "_input"))
+        # nct6775 驱动的 NCT6798 第一个输入为 CPUVC，其他芯片不猜测通道。
+        if read_text(path / "name") == "nct6798" and not (path / "in0_label").exists():
+            fallback = path / "in0_input"
+    return fallback
+
+
+def memory_spec(text):
+    slots = {}
+    for index, key, value in re.findall(
+            r"^E:MEMORY_DEVICE_(\d+)_(TYPE|PRESENT|CONFIGURED_SPEED_MTS|SPEED_MTS)=(.+)$", text, re.M):
+        slots.setdefault(index, {})[key] = value
+    kinds, rates = set(), set()
+    for slot in slots.values():
+        if slot.get("PRESENT") == "0":
+            continue
+        kind = slot.get("TYPE", "").upper()
+        if re.fullmatch(r"(?:LP)?DDR\d*X?", kind):
+            kinds.add(kind)
+        for key in ("CONFIGURED_SPEED_MTS", "SPEED_MTS"):
+            rate = slot.get(key, "")
+            if rate.isdigit() and 0 < int(rate) < 65535:
+                rates.add(int(rate))
+                break
+    result = {}
+    if len(kinds) == 1:
+        result["memoryType"] = kinds.pop()
+    if len(rates) == 1:
+        result["memoryMTs"] = rates.pop()
+    return result
+
+
+@cache
+def memory_hardware():
+    return memory_spec(read_text(Path("/run/udev/data/+dmi:id")))
+
+
 def core_counters(text):
     cores = []
     for line in text.splitlines():
@@ -201,14 +262,22 @@ def samples(enabled, requests):
         now = time.monotonic()
         elapsed, last = now - last, now
         sample = {}
-        if "processes" in enabled or page in {"disk", "memory"}:
+        if "processes" in enabled or page in {"cpu", "disk", "memory"}:
             previous, sample["processes"] = processes(previous, elapsed)
+        else:
+            previous = {}
         if page == "disk":
             for row in sample["processes"]:
                 row.update(process_io(row["pid"]))
         elif page == "cpu":
+            sample["cpuName"] = cpu_name()
+            path = voltage_path()
+            mv = number(path) if path else None
+            if mv and 0 < mv < 3000:
+                sample["cpuVolts"] = mv / 1000
             sample["cores"] = core_counters(Path("/proc/stat").read_text())
         elif page == "memory":
+            sample.update(memory_hardware())
             sample.update(memory_details(Path("/proc/meminfo").read_text()))
         elif page == "connection":
             sample["links"] = connections()

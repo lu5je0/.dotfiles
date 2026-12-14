@@ -180,7 +180,7 @@ export function updateUsage(previous: Usage | undefined, history: History, visib
 }
 
 export const PANEL = {
-    transitionMs: 360, width: 344, rows: 7, rowHeight: 30, rowGap: 1, processBarWidth: 54,
+    transitionMs: 360, width: 344, rows: 7, detailRows: 8, rowHeight: 30, rowGap: 1, processBarWidth: 54,
     cardHeight: 78, columnGap: 8, cardGap: 8, settingHeight: 46,
 };
 

@@ -244,11 +244,38 @@ test('内存曲线跨面板会话保留，只记实际采样点并淘汰一小�
     assert.equal(model.view(3600).chart.lines.length, 0);
 });
 
-test('总览有进程数据时 CPU 详情不列进程，内存详情仍显示内存排名', () => {
+test('详情复用进程列表，固定按对应指标降序显示八行，不继承总览的筛选与排序', () => {
+    const model = new Details();
+    const rows = Array.from({length: 11}, (_, i) =>
+        ({pid: i + 1, name: 'Editor', start: 1, cpu: 10 - i, rss: i * 1024}));
+    model.select('cpu');
+    assert.deepEqual(model.processList(rows, 'missing', 'rss').top.map(r => r.pid), [1, 2, 3, 4, 5, 6, 7, 8]);
+    model.select('memory');
+    model.devices(1, {}, rows);
+    assert.ok(!model.view().info.some(([label]) => label.includes('进程')));
+    assert.deepEqual(model.processList(rows, 'missing', 'cpu').top.map(r => r.pid), [11, 10, 9, 8, 7, 6, 5, 4]);
+    model.select();
+    assert.equal(model.processList(rows, '', 'rss').top.length, 7);
+    assert.equal(model.processList(rows, 'missing', 'cpu').top.length, 0);
+});
+
+test('硬件详情只展示可用项，DDR 时钟由传输速率换算', () => {
     const model = new Details();
     model.select('cpu');
-    model.devices(1, {}, [{pid: 42, name: 'Editor', start: 1, cpu: 88, rss: 2048}]);
-    assert.deepEqual(model.view().info, []);
+    model.cpuText = '50 °C · 3.20 GHz · 12.0 W';
+    model.devices(1, {cpuName: 'Apple M2 Pro', cpuVolts: 1.181}, []);
+    assert.equal(model.view().cpuName, 'Apple M2 Pro');
+    assert.equal(model.view().note, model.cpuText + ' · 1.18 V');
+    model.devices(2, {cpuVolts: 0}, []);
+    assert.equal(model.view().note, model.cpuText);
     model.select('memory');
-    assert.deepEqual(model.view().info.at(-1), ['Editor  ·  42', '2 KiB']);
+    for (const [data, expected] of [
+        [{memoryType: 'DDR5', memoryMTs: 6800}, 'DDR5 · 3400 MHz · 6800 MT/s'],
+        [{memoryType: 'DDR4', memoryMHz: 2667}, 'DDR4 · 2667 MHz'],
+        [{memoryType: 'LPDDR5', memoryMTs: 6400}, 'LPDDR5 · 3200 MHz · 6400 MT/s'],
+        [{memoryType: 'LPDDR5X'}, 'LPDDR5X'], [{memoryMTs: 5600}, '5600 MT/s'], [{}, ''],
+    ]) {
+        model.devices(3, data, []);
+        assert.equal(model.view().note, expected);
+    }
 });

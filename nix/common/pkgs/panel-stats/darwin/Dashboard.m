@@ -567,16 +567,31 @@ static void drawGraph(NSDictionary *chart, NSRect frame) {
         NSRectFill(NSMakeRect(x, top + 18, MAX(0, value) * 0.68, 3));
     }
     y += ((cores.count + 3) / 4) * 32;
+    NSArray *info = data[@"info"];
+    if ([info.firstObject[0] isEqual:@"内存压力"]) {
+        drawText(info[0][0], 12, y, 120, 12, muted, NO);
+        NSDictionary *pressure = data[@"pressure"];
+        NSString *tint = [pressure isKindOfClass:NSDictionary.class] ? [pressure[@"lines"] firstObject][@"color"] : nil;
+        drawText(info[0][1], width - 104, y, 92, 12, tint ? hexColor(tint) : text, YES);
+        if ([pressure isKindOfClass:NSDictionary.class])
+            drawGraph(pressure, NSMakeRect(12, y + 24, width - 24, 28));
+        y += 60;
+        for (NSUInteger i = 1; i < info.count; i++) {
+            CGFloat x = 12 + ((i - 1) % 2) * width / 2;
+            CGFloat top = y + ((i - 1) / 2) * 24;
+            BOOL full = i == info.count - 1 && i % 2;
+            CGFloat span = (full ? width : width / 2) - 24;
+            drawText(info[i][0], x, top, span - 74, 11, muted, NO);
+            drawText(info[i][1], x + span - 74, top, 74, 11, text, YES);
+        }
+        return;
+    }
     for (NSArray *pair in data[@"info"]) {
         BOOL wide = [pair[0] isEqual:@"网卡累计"];
         drawText(pair[0], 12, y, wide ? 82 : 182, 12, [pair[1] length] ? muted : colors[@"link"], NO);
         drawText(pair[1], wide ? 94 : 195, y, width - (wide ? 106 : 207), 12,
                  [pair[0] isEqual:@"协商速率"] ? colors[@"link"] : text, YES);
         y += 24;
-        if ([pair[0] isEqual:@"内存压力"] && [data[@"pressure"] isKindOfClass:NSDictionary.class]) {
-            drawGraph(data[@"pressure"], NSMakeRect(12, y, width - 24, 28));
-            y += 36;
-        }
     }
 }
 @end
@@ -595,7 +610,7 @@ static void drawGraph(NSDictionary *chart, NSRect frame) {
     NSScrollView *_scroll;
     FlippedView *_toolbar, *_body, *_footer;
     CGFloat _width;
-    NSTextField *_search, *_empty, *_status;
+    NSTextField *_search, *_empty, *_status, *_cpuName;
     PanelButton *_cpu, *_memory, *_cancel, *_confirm;
     NSSwitch *_login;
     NSButton *_launch;
@@ -679,8 +694,12 @@ static void drawGraph(NSDictionary *chart, NSRect frame) {
         if (_detailKey) {
             PanelButton *back = button(_toolbar, NSMakeRect(13, y, 28, 28), @"", self, @selector(backToOverview));
             buttonIcon(back, @"back", @"返回监控");
-            label(_toolbar, NSMakeRect(50, y + 3, 200, 22), 15, YES).stringValue =
-                [[_model[@"sections"][_detailKey] toString] stringByAppendingString:@" 详情"];
+            NSTextField *title = label(_toolbar, NSMakeRect(50, y + 3, 200, 22), 15, YES);
+            title.stringValue = [[_model[@"sections"][_detailKey] toString] stringByAppendingString:@" 详情"];
+            if ([_detailKey isEqual:@"cpu"]) {
+                CGFloat x = NSMinX(title.frame) + title.intrinsicContentSize.width + 9;
+                _cpuName = label(_toolbar, NSMakeRect(x, y + 6, _width - 56 - x, 18), 12, NO);
+            }
         } else {
             NSImageView *logo = [[NSImageView alloc] initWithFrame:NSMakeRect(15, y + 2, 24, 24)];
             logo.image = [NSImage imageNamed:@"rings"];
@@ -769,6 +788,7 @@ static void drawGraph(NSDictionary *chart, NSRect frame) {
 
 - (void)layoutDashboard {
     _pending = nil;
+    _cpuName = nil;
     _toolbar.subviews = @[];
     _body.subviews = @[];
     _footer.subviews = @[];
@@ -783,7 +803,8 @@ static void drawGraph(NSDictionary *chart, NSRect frame) {
     _periods = nil;
     _left = _right = nil;
     CGFloat y = _showingSettings ? [self settingsPage] : _detailKey ? [self detailPage] : [self overview:processes];
-    [_body setFrameSize:NSMakeSize(_width + 24, _canvas ? NSHeight(_canvas.frame) : y)];
+    CGFloat bodyHeight = _canvas ? MAX(NSHeight(_canvas.frame), y) : y;
+    [_body setFrameSize:NSMakeSize(_width + 24, bodyHeight)];
     NSSize size = NSMakeSize(_width + 24, header + y + 52);
     if (_showingSettings)
         size.height = MAX(size.height, self.preferredContentSize.height);
@@ -795,6 +816,39 @@ static void drawGraph(NSDictionary *chart, NSRect frame) {
     self.view.needsLayout = YES;
     [self.view layoutSubtreeIfNeeded];
     [_body scrollPoint:NSZeroPoint];
+}
+
+- (CGFloat)processRowsAt:(CGFloat)y count:(NSInteger)count {
+    CGFloat h = [_layout[@"rowHeight"] doubleValue], gap = [_layout[@"rowGap"] doubleValue];
+    CGFloat height = count * (h + gap) - gap;
+    FlippedView *list = [[FlippedView alloc] initWithFrame:NSMakeRect(0, 0, _width, height)];
+    _empty = label(list, NSMakeRect(0, 0, _width, 20), 11, NO);
+    _empty.alignment = NSTextAlignmentCenter;
+    for (NSInteger i = 0; i < count; ++i) {
+        ProcessRow *row = [[ProcessRow alloc] initWithFrame:NSMakeRect(0, i * (h + gap), _width, h)
+            barWidth:[_layout[@"processBarWidth"] doubleValue] target:self action:@selector(requestEnd:)];
+        [list addSubview:row];
+        [_rows addObject:row];
+    }
+    [list setFrameOrigin:NSMakePoint(12, y)];
+    [_body addSubview:list];
+    return y + height;
+}
+
+- (void)processFooter {
+    CGFloat footerY = 18;
+    _status = label(_footer, NSMakeRect(15, footerY + 4, _width - 112, 17), 11, NO);
+    _status.textColor = colors[@"pid"];
+    _cancel = button(_footer, NSMakeRect(_width - 90, footerY + 1, 36, 21), @"取消", self, @selector(cancelEnd));
+    _confirm = button(_footer, NSMakeRect(_width - 48, footerY + 1, 60, 21), @"确认结束", self, @selector(endProcess));
+    _confirm.contentTintColor = colors[@"warning"];
+    _launch = [NSButton buttonWithTitle:@"活动监视器 ↗" target:self action:@selector(activityMonitor)];
+    _launch.frame = NSMakeRect(_width - 70, footerY, 84, 23);
+    _launch.font = [NSFont systemFontOfSize:11.5 weight:NSFontWeightMedium];
+    _launch.bordered = NO;
+    _launch.contentTintColor = colors[@"link"];
+    [_footer addSubview:_launch];
+    [self cancelEnd];
 }
 
 - (CGFloat)overview:(BOOL)processes {
@@ -825,39 +879,12 @@ static void drawGraph(NSDictionary *chart, NSRect frame) {
             y += 14;
         [self processControls:y];
         y += 36;
-        CGFloat h = [_layout[@"rowHeight"] doubleValue], gap = [_layout[@"rowGap"] doubleValue];
-        NSInteger count = [_layout[@"rows"] integerValue];
-        CGFloat height = count * (h + gap) - gap;
-        FlippedView *list = [[FlippedView alloc] initWithFrame:NSMakeRect(0, 0, _width, height)];
-        _empty = label(list, NSMakeRect(0, 0, _width, 20), 11, NO);
-        _empty.alignment = NSTextAlignmentCenter;
-        for (NSInteger i = 0; i < count; ++i) {
-            ProcessRow *row = [[ProcessRow alloc] initWithFrame:NSMakeRect(0, i * (h + gap), _width, h)
-                barWidth:[_layout[@"processBarWidth"] doubleValue] target:self action:@selector(requestEnd:)];
-            [list addSubview:row];
-            [_rows addObject:row];
-        }
-        [list setFrameOrigin:NSMakePoint(12, y)];
-        [_body addSubview:list];
-        y += height;
+        y = [self processRowsAt:y count:[_layout[@"rows"] integerValue]];
     } else if (!cards.count) {
         label(_body, NSMakeRect(10, y + 8, _width, 19), 11, NO).stringValue = @"在设置中选择要显示的项目";
         y += 27;
     }
-    CGFloat footerY = 18;
-    _status = label(_footer, NSMakeRect(15, footerY + 4, _width - 112, 17), 11, NO);
-    _status.textColor = colors[@"pid"];
-    _cancel = button(_footer, NSMakeRect(_width - 90, footerY + 1, 36, 21), @"取消", self, @selector(cancelEnd));
-    _confirm = button(_footer, NSMakeRect(_width - 48, footerY + 1, 60, 21), @"确认结束", self, @selector(endProcess));
-    _confirm.contentTintColor = colors[@"warning"];
-    _launch = [NSButton buttonWithTitle:@"活动监视器 ↗" target:self action:@selector(activityMonitor)];
-    _launch.frame = NSMakeRect(_width - 70, footerY, 84, 23);
-    _launch.font = [NSFont systemFontOfSize:11.5 weight:NSFontWeightMedium];
-    _launch.bordered = NO;
-    _launch.contentTintColor = colors[@"link"];
-    [_footer addSubview:_launch];
-    [self cancelEnd];
-
+    [self processFooter];
     return y;
 }
 
@@ -933,6 +960,17 @@ static void drawGraph(NSDictionary *chart, NSRect frame) {
             tab.selected = _connection == connection;
         }
     }
+    if ([_detailKey isEqual:@"cpu"] || [_detailKey isEqual:@"memory"]) {
+        // 预留首个采样到达前的空间，避免进程列表跳动。
+        NSUInteger cores = NSProcessInfo.processInfo.processorCount;
+        CGFloat fields = [_detailKey isEqual:@"cpu"] ? ((cores + 3) / 4) * 32 : 24 + 36 + 3 * 24;
+        CGFloat height = _canvas.tableTop + 20 + fields;
+        [_canvas setFrameSize:NSMakeSize(_width, height)];
+        CGFloat bottom = [self processRowsAt:height + 8 count:[_layout[@"detailRows"] integerValue]];
+        [self processFooter];
+        [self renderDetail];
+        return bottom;
+    }
     _status = label(_footer, NSMakeRect(15, 22, 224, 18), 11, NO);
     _detailSearch = nil;
     if ([_detailKey isEqual:@"disk"] || (net && !_connection)) {
@@ -959,6 +997,10 @@ static void drawGraph(NSDictionary *chart, NSRect frame) {
     _canvas.range = _range;
     _canvas.data = data;
     _canvas.needsDisplay = YES;
+    if (_rows.count) {
+        _cpuName.stringValue = data[@"cpuName"];
+        return;
+    }
     CGFloat height = 516;
     if (_detailSearch) {
         _left.title = data[@"columns"][0];
@@ -1043,12 +1085,14 @@ static void drawGraph(NSDictionary *chart, NSRect frame) {
 - (void)renderProcesses {
     if (!_rows.count || _pending)
         return;
-    _cpu.selected = !_byMemory;
-    _memory.selected = _byMemory;
-    _cpu.title = _byMemory ? @"CPU" : @"CPU ↓";
-    _memory.title = _byMemory ? @"内存 ↓" : @"内存";
+    if (!_detailKey) {
+        _cpu.selected = !_byMemory;
+        _memory.selected = _byMemory;
+        _cpu.title = _byMemory ? @"CPU" : @"CPU ↓";
+        _memory.title = _byMemory ? @"内存 ↓" : @"内存";
+    }
     NSString *sort = _byMemory ? @"rss" : @"cpu";
-    NSArray *rows = [_model invokeMethod:@"processes" withArguments:@[_search.stringValue, sort]].toArray;
+    NSArray *rows = [_model invokeMethod:@"processes" withArguments:@[_search.stringValue ?: @"", sort]].toArray;
     NSInteger total = [_model invokeMethod:@"count" withArguments:@[]].toInt32;
     _empty.hidden = rows.count > 0;
     _empty.stringValue = total ? @"没有匹配的进程" : @"正在读取进程…";
@@ -1086,6 +1130,8 @@ static void drawGraph(NSDictionary *chart, NSRect frame) {
         return;
     if (_detailKey) {
         [self renderDetail];
+        if (details)
+            [self renderProcesses];
         return;
     }
     NSArray *data = [_model invokeMethod:@"cards" withArguments:@[details ? @"details" : @"usage"]].toArray;

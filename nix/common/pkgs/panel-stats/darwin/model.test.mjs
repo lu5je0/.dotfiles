@@ -200,6 +200,31 @@ test('nettop 同一 PID 多行合计，重进时不跨会话差分', () => {
     assert.equal(model.view().rows.length, 0);
 });
 
+test('即使隐藏总览进程区，详情也展示硬件读数和独立的进程排行', () => {
+    const model = createModel({visible: {processes: false}});
+    const processes = time => Array.from({length: 10}, (_, i) =>
+        ({name: 'App', pid: 10 + i, start: 1, seconds: (10 - i) * time / 10, rss: (i + 1) * 1024}));
+    model.select('cpu');
+    model.details({processes: processes(1)}, 1);
+    model.details({processes: processes(2), cpuName: 'Apple M2 Pro', cpuVolts: 1.18, cpuMHz: 3240}, 2);
+    assert.equal(model.view().cpuName, 'Apple M2 Pro');
+    assert.equal(model.view().note, '– °C · 3.24 GHz · – W · 1.18 V');
+    const cpu = model.processes('unrelated', 'rss');
+    assert.equal(cpu.length, 8);
+    assert.equal(cpu[0].pid, 10);
+    assert.equal(cpu[0].value, '100.0%');
+    model.select('memory');
+    model.details({processes: processes(3), memoryType: 'LPDDR5', memoryMTs: 6400}, 3);
+    assert.equal(model.view().note, 'LPDDR5 · 3200 MHz · 6400 MT/s');
+    const memory = model.processes('unrelated', 'cpu');
+    assert.equal(memory.length, 8);
+    assert.equal(memory[0].pid, 19);
+    assert.equal(memory[0].value, '10 KiB');
+    assert.equal(memory[0].width, model.panel.processBarWidth);
+    model.select();
+    assert.equal(model.processes('unrelated', 'rss').length, 0);
+});
+
 test('内存压力使用系统等级，独立于占用率，并绘制单独曲线', () => {
     const model = createModel();
     model.select('memory');

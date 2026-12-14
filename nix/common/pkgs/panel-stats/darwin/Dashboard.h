@@ -6,7 +6,7 @@
 - (void)showRings:(NSArray *)rings theme:(NSString *)theme animated:(BOOL)animated;
 @end
 
-@interface Dashboard : NSViewController <NSTextFieldDelegate>
+@interface Dashboard : NSViewController <NSSearchFieldDelegate>
 - (instancetype)initWithModel:(JSValue *)model onChange:(void (^)(BOOL save))onChange;
 @property (nonatomic, readonly) BOOL pinned;
 @property (nonatomic, readonly) NSString *samplingPage;

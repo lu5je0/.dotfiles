@@ -107,8 +107,6 @@ export function createModel(saved?: SavedPreferences) {
         });
         page.recordUsage(sample, visible);
         const {cpu, memory} = sample;
-        if (open)
-            page.cpuText = formatCpu(cpu?.busy, devices?.cpuTemperature, cpuPower, devices?.cpuMHz)[1];
         return {cpu: cpu?.busy, memory: memory?.percent,
             label: `CPU ${percent(cpu?.busy)}，内存 ${percent(memory?.percent)}`};
     }
@@ -146,14 +144,15 @@ export function createModel(saved?: SavedPreferences) {
             page.traffic(traffic, sample.traffic == null ? '无法读取 nettop 数据' : '');
             previousNet = current;
         }
+        page.cpuText = formatCpu(undefined, sample.cpuTemperature, cpuPower, sample.cpuMHz)[1];
         page.devices(time, {...sample, rpm, gpu: {vram: sample.gpuMemory,
             temperature: sample.gpuTemperature, watts: gpuPower}}, rows);
         devices = sample;
         detailTime = time;
     }
 
-    function processes(query: string, sort: Sort) {
-        const top = topProcesses(rows, query, sort, PANEL.rows);
+    function processes(query: string, preferred: Sort) {
+        const {top, sort} = page.processList(rows, query, preferred);
         return top.map(({name, pid, start, cpu, rss}) => ({
             name, pid, start, ...processDisplay({cpu, rss}, sort, top[0][sort]),
         }));

@@ -174,6 +174,19 @@ static NSArray *processCounters(BOOL io) {
     return rows;
 }
 
+static NSString *cpuName(void) {
+    static NSString *name;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        char brand[256] = {};
+        size_t size = sizeof(brand) - 1;
+        if (!sysctlbyname("machdep.cpu.brand_string", brand, &size, NULL, 0))
+            name = [[NSString stringWithUTF8String:brand] stringByTrimmingCharactersInSet:
+                NSCharacterSet.whitespaceAndNewlineCharacterSet];
+    });
+    return name;
+}
+
 static void readCores(NSMutableDictionary *result) {
     mach_port_t host = mach_host_self();
     natural_t count = 0;
@@ -236,6 +249,49 @@ static NSString *output(NSString *path, NSArray *arguments) {
     NSData *data = [pipe.fileHandleForReading readDataToEndOfFile];
     [task waitUntilExit];
     return task.terminationStatus == 0 ? [[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding] : nil;
+}
+
+// 只在首次打开内存页时查询静态规格。统一内存可能只提供类型，插槽机型会嵌套 _items。
+static NSDictionary *memoryHardware(void) {
+    static NSDictionary *hardware;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        NSString *text = output(@"/usr/sbin/system_profiler", @[@"SPMemoryDataType", @"-json"]);
+        if (!text.length)
+            return;
+        id profile = [NSJSONSerialization JSONObjectWithData:[text dataUsingEncoding:NSUTF8StringEncoding]
+                                                    options:0 error:nil];
+        if (![profile isKindOfClass:NSDictionary.class] || ![profile[@"SPMemoryDataType"] isKindOfClass:NSArray.class])
+            return;
+        NSMutableArray *items = [profile[@"SPMemoryDataType"] mutableCopy];
+        NSMutableSet *kinds = [NSMutableSet set], *speeds = [NSMutableSet set];
+        while (items.count) {
+            NSDictionary *item = items.lastObject;
+            [items removeLastObject];
+            if (![item isKindOfClass:NSDictionary.class] || [item[@"dimm_size"] isEqual:@"empty"])
+                continue;
+            if ([item[@"_items"] isKindOfClass:NSArray.class])
+                [items addObjectsFromArray:item[@"_items"]];
+            NSString *kind = item[@"dimm_type"] ?: item[@"memory_type"] ?: item[@"type"];
+            if ([kind isKindOfClass:NSString.class] && [kind.uppercaseString containsString:@"DDR"])
+                [kinds addObject:kind.uppercaseString];
+            NSString *speed = item[@"dimm_speed"] ?: item[@"memory_speed"] ?: item[@"speed"];
+            if ([speed isKindOfClass:NSString.class] && speed.integerValue > 0 &&
+                ([speed hasSuffix:@"MHz"] || [speed hasSuffix:@"MT/s"]))
+                [speeds addObject:speed];
+        }
+        NSMutableDictionary *result = [NSMutableDictionary dictionary];
+        if (kinds.count == 1)
+            result[@"memoryType"] = kinds.anyObject;
+        if (speeds.count == 1) {
+            NSString *speed = speeds.anyObject;
+            // 保留系统报告的单位，不把标为 MHz 的数值当作 MT/s。
+            NSString *key = [speed hasSuffix:@"MHz"] ? @"memoryMHz" : @"memoryMTs";
+            result[key] = @(speed.integerValue);
+        }
+        hardware = result;
+    });
+    return hardware ?: @{};
 }
 
 static NSDictionary *networkState(NSString *key) {
@@ -313,15 +369,19 @@ NSMutableDictionary *ReadDetails(BOOL disk, BOOL gpu, BOOL processes, NSString *
             result[@"total"] = @(fs.f_blocks * fs.f_bsize);
         }
     }
-    if ([page isEqual:@"cpu"])
+    if ([page isEqual:@"cpu"]) {
+        result[@"cpuName"] = cpuName();
         readCores(result);
-    if ([page isEqual:@"memory"])
+    }
+    if ([page isEqual:@"memory"]) {
+        [result addEntriesFromDictionary:memoryHardware()];
         readMemory(result);
+    }
     if ([page isEqual:@"connection"])
         result[@"links"] = readLinks();
     if ([page isEqual:@"network"])
         result[@"traffic"] = output(@"/usr/bin/nettop", @[@"-P", @"-n", @"-x", @"-L", @"1", @"-J", @"bytes_in,bytes_out"]);
-    if (processes || [page isEqual:@"disk"] || [page isEqual:@"memory"])
+    if (processes || [page isEqual:@"cpu"] || [page isEqual:@"disk"] || [page isEqual:@"memory"])
         result[@"processes"] = processCounters([page isEqual:@"disk"]);
     return result;
 }

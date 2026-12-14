@@ -13,7 +13,7 @@ import {Monitor, terminate, watchTraffic, type DeviceSample, type LinuxProcess} 
 import {chartMotion} from './linux.ts';
 import {
     addPoint, cardKeys, chartReader, type Plot, sectionKeys, COLORS, formatBytes, formatCpu, formatGpu, formatMemory, formatRate,
-    PANEL, preferences, processDisplay, SECTIONS, topProcesses, WORKER_SECTIONS,
+    PANEL, preferences, processDisplay, SECTIONS, WORKER_SECTIONS,
 } from '../../shared/stats.ts';
 
 import type {
@@ -493,17 +493,21 @@ class DetailPage {
         if (this.cores.length !== data.cores.length) {
             this.coreGrid.destroy_all_children();
             this.cores = [];
-            for (let i = 0; i < data.cores.length; i += 4) {
-                const row = box(this.coreGrid, 'spacing: 12px;');
+            const columns = data.cores.length > 16 ? 6 : 4;
+            for (let i = 0; i < data.cores.length; i += columns) {
+                const row = box(this.coreGrid, columns === 6 ? 'spacing: 6px;' : 'spacing: 12px;');
                 row.layout_manager.homogeneous = true;
-                for (let j = i; j < i + 4; j++) {
+                for (let j = i; j < i + columns; j++) {
                     const col = box(row, 'spacing: 3px;', true);
                     col.x_expand = true;
                     if (j >= data.cores.length)
                         continue;
                     const header = box(col);
-                    detail(header, '#' + j).x_expand = true;
-                    const value = label(header, '', 'font-size: 11px;');
+                    const index = detail(header, '#' + j);
+                    index.x_expand = true;
+                    if (columns === 6)
+                        index.style = 'font-size: 9px;';
+                    const value = label(header, '', columns === 6 ? 'font-size: 10px;' : 'font-size: 11px;');
                     const bar = drawing(col, 4, (cr, w, h) => meter(cr, w, h, this.data.cores[j], COLORS.cpu));
                     this.cores.push([value, bar]);
                 }
@@ -543,6 +547,9 @@ export class Dashboard {
     private stopTraffic?: () => void;
     private home!: St.Button;
     private heading!: St.Label;
+    private cpuName!: St.Label;
+    private listHeader!: St.BoxLayout;
+    private processList!: St.BoxLayout;
     private logo!: St.Icon;
     private version = 0;
 
@@ -639,7 +646,8 @@ export class Dashboard {
         this.home.hide();
         this.logo = add(tools, icon('rings', 24));
         this.heading = label(tools, '系统监控', BOLD + 'font-size: 15px;');
-        this.heading.x_expand = true;
+        this.cpuName = detail(tools, '');
+        this.cpuName.x_expand = true;
         this.pin = button(tools, '固定面板', () => this.togglePin(), 'pin', true);
         this.pin.connect('notify::checked', () => {
             this.pin.child = icon(this.pin.checked ? 'pin-fill' : 'pin');
@@ -720,13 +728,19 @@ export class Dashboard {
         }
         this.home.visible = this.pageBody.visible = !!key;
         this.grid.visible = !key && cardKeys.some(k => this.visible[k]);
-        this.listSection.visible = !key && this.visible.processes;
+        const ranked = key === 'cpu' || key === 'memory';
+        this.cpuName.text = '';
+        this.pageBody.style = ranked ? 'spacing: 8px;' : 'spacing: 8px; min-height: 522px;';
+        this.listSection.visible = ranked || (!key && this.visible.processes);
+        this.listHeader.visible = !ranked;
+        this.processList.style = this.listStyle(ranked ? PANEL.detailRows : ROWS);
         this.logo.visible = !key;
         this.heading.text = key ? SECTIONS[key] + '详情' : '系统监控';
         this.scroll.vadjustment?.set_value(0);
         this.confirm(null);
         if (key) {
-            this.status.text = '实时监控';
+            if (!ranked)
+                this.status.text = '实时监控';
             this.page ??= new DetailPage(this.pageBody, this.model, this.status, tab => this.showCard(key, tab));
             this.page.refresh();
             this.home.grab_key_focus();
@@ -893,8 +907,13 @@ export class Dashboard {
         this.hidden.hide();
     }
 
+    private listStyle(count: number) {
+        const height = count * ROW_HEIGHT + (count - 1) * ROW_GAP;
+        return `spacing: ${ROW_GAP}px; min-height: ${height}px;`;
+    }
+
     list(root: St.BoxLayout) {
-        const header = box(root, 'spacing: 10px; padding-top: 6px;');
+        const header = this.listHeader = box(root, 'spacing: 10px; padding-top: 6px;');
         this.search = add(header, new St.Entry({hint_text: '搜索进程或 PID', x_expand: true,
             can_focus: true, style_class: 'stats-search'}));
         this.search.set_primary_icon(icon('search', 14));
@@ -904,11 +923,10 @@ export class Dashboard {
         this.cpuTab = button(tabs, 'CPU ↓', () => this.changeSort('cpu'), undefined, true);
         this.ramTab = button(tabs, '内存', () => this.changeSort('rss'), undefined, true);
         this.cpuTab.checked = true;
-        const height = ROWS * ROW_HEIGHT + (ROWS - 1) * ROW_GAP;
-        const list = box(root, `spacing: ${ROW_GAP}px; min-height: ${height}px;`, true);
+        const list = this.processList = box(root, this.listStyle(ROWS), true);
         this.empty = detail(list, '正在读取进程…');
         this.empty.x_align = CENTER;
-        this.rows = Array.from({length: ROWS}, () => new ProcessRow(list, row => this.confirm(row)));
+        this.rows = Array.from({length: PANEL.detailRows}, () => new ProcessRow(list, row => this.confirm(row)));
     }
 
     changeSort(sort: Sort) {
@@ -969,13 +987,13 @@ export class Dashboard {
     render() {
         if (this.pending)
             return;
-        const top = topProcesses(this.processes, this.search.text, this.sort, ROWS);
+        const {top, sort} = this.model.processList(this.processes, this.search.text, this.sort);
         this.empty.visible = !top.length;
         this.empty.text = this.processes.length ? '没有匹配的进程' : '正在读取进程…';
-        if (!this.page)
-            this.status.text = this.visible.processes ? `${this.processes.length} 个进程` : '';
-        const max = top[0]?.[this.sort] || 1;
-        this.rows.forEach((row, i) => row.show(top[i], this.sort, max));
+        if (this.listSection.visible || !this.model.key)
+            this.status.text = this.listSection.visible ? `${this.processes.length} 个进程` : '';
+        const max = top[0]?.[sort] || 1;
+        this.rows.forEach((row, i) => row.show(top[i], sort, max));
     }
 
     setOpen(open: boolean) {
@@ -1037,6 +1055,7 @@ export class Dashboard {
                 return;
             this.failed = false;
             this.updateDevices(sample);
+            this.cpuName.text = sample.cpuName ?? '';
             this.model.devices(GLib.get_monotonic_time() / 1e6, {...sample,
                 fans: sample.rpm == null ? [] : [sample.rpm]}, sample.processes ?? []);
             this.page?.refresh();

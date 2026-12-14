@@ -41,12 +41,36 @@ class MonitorTest(unittest.TestCase):
             links.assert_called_once()
             io.assert_called_once_with(1)
 
-    def test_cpu_detail_only_reads_cores_when_process_list_hidden(self):
-        with patch.object(monitor, "processes") as processes, patch.object(
-                Path, "read_text", return_value="cpu0 1 0 2 3 0 0 0 0"):
-            self.assertEqual(list(monitor.samples(set(), ["cpu"])),
-                             [{"cores": [{"user": 1, "system": 2, "idle": 3}]}])
-            processes.assert_not_called()
+    def test_cpu_and_memory_detail_request_processes_without_overview_list(self):
+        with patch.object(monitor, "processes", return_value=({}, [{"pid": 10}])) as processes, \
+                patch.object(monitor, "voltage_path", return_value=Path("/cpu")) as volts, \
+                patch.object(monitor, "number", return_value=1056), \
+                patch.object(monitor, "cpu_name", return_value="Intel Core i7-13700KF") as name, \
+                patch.object(monitor, "memory_hardware", return_value={"memoryType": "DDR5"}) as ram, \
+                patch.object(Path, "read_text", return_value="cpu0 1 0 2 3 0 0 0 0"):
+            cpu, memory, home = monitor.samples(set(), ["cpu", "memory", ""])
+            self.assertEqual(cpu, {"cores": [{"user": 1, "system": 2, "idle": 3}], "cpuVolts": 1.056,
+                                   "cpuName": "Intel Core i7-13700KF", "processes": [{"pid": 10}]})
+            self.assertEqual(memory["memoryType"], "DDR5")
+            self.assertEqual(memory["processes"], cpu["processes"])
+            self.assertNotIn("cpuVolts", memory)
+            self.assertEqual(home, {})
+            self.assertEqual(processes.call_count, 2)
+            for call in (volts, name, ram):
+                call.assert_called_once()
+
+    def test_memory_spec_prefers_configured_rate_and_ignores_empty_slots(self):
+        data = """E:MEMORY_DEVICE_0_PRESENT=0
+E:MEMORY_DEVICE_0_TYPE=DDR4
+E:MEMORY_DEVICE_1_TYPE=DDR5
+E:MEMORY_DEVICE_1_SPEED_MTS=7200
+E:MEMORY_DEVICE_1_CONFIGURED_SPEED_MTS=6800
+E:MEMORY_DEVICE_2_TYPE=Unknown
+E:MEMORY_DEVICE_2_SPEED_MTS=0
+"""
+        self.assertEqual(monitor.memory_spec(data), {"memoryType": "DDR5", "memoryMTs": 6800})
+        self.assertEqual(monitor.memory_spec(data + "E:MEMORY_DEVICE_3_SPEED_MTS=4800"), {"memoryType": "DDR5"})
+        self.assertEqual(monitor.memory_spec(""), {})
 
     def test_io_permission_and_wireless(self):
         with patch.object(Path, "read_text", side_effect=PermissionError):

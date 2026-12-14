@@ -1,6 +1,6 @@
 import {addPoint, COLORS, cpuUsage, formatBytes, formatGpu, formatMemory, formatRate, PANEL, topProcesses} from './stats.ts';
 import type {Plot} from './stats.ts';
-import type {Card, Charts, CpuCounters, DiskCounters, DiskRates, Gpu, Process, Reading, Usage, Visibility} from './types.ts';
+import type {Card, Charts, CpuCounters, DiskCounters, DiskRates, Gpu, Process, Reading, Sort, Usage, Visibility} from './types.ts';
 
 export type Traffic = {name: string; pid: number; up: number; down: number};
 export type Link = {
@@ -9,6 +9,8 @@ export type Link = {
 };
 export type Extra = {
     cores?: CpuCounters[];
+    cpuName?: string; cpuVolts?: Reading;
+    memoryType?: string; memoryMTs?: number; memoryMHz?: number;
     cached?: number; swap?: number; wired?: number; compressed?: number; pressure?: number;
     links?: Link[];
     fans?: number[];
@@ -68,7 +70,6 @@ export class Details {
     private usage: Usage = {time: 0};
     private device: Device = {};
     cpuText = '';
-    private processes: IOProcess[] = [];
     private cores: Reading[] = [];
     private rows: Row[] = [];
     private previous = new Map<number, IOProcess>();
@@ -86,7 +87,6 @@ export class Details {
         this.history.delete('fan');
         this.cpuText = '';
         this.device = {};
-        this.processes = [];
         this.select();
     }
 
@@ -113,6 +113,13 @@ export class Details {
         this.device.links = undefined;
         this.device.pressure = undefined;
         this.history.delete('pressure');
+    }
+
+    processList<T extends Process>(rows: T[], query: string, preferred: Sort) {
+        const fixed = this.key === 'cpu' ? 'cpu' : this.key === 'memory' ? 'rss' : undefined;
+        const sort = fixed ?? preferred;
+        const top = topProcesses(rows, fixed ? '' : query, sort, fixed ? PANEL.detailRows : PANEL.rows);
+        return {top, sort};
     }
 
     private append(key: Card | 'pressure', time: number, a: Reading, b = 0) {
@@ -161,7 +168,6 @@ export class Details {
 
     devices(time: number, device: Device, processes: IOProcess[]) {
         this.device = device;
-        this.processes = processes;
         this.append('fan', time, device.rpm);
         if (this.key === 'memory')
             this.append('pressure', time, device.pressure);
@@ -227,10 +233,20 @@ export class Details {
         } else if (key === 'cpu') {
             primary = pct(cpu?.busy);
             secondary = '用户 ' + pct(cpu?.user) + '   系统 ' + pct(cpu?.system);
-            note = this.cpuText;
+            const volts = d.cpuVolts;
+            const voltage = volts != null && volts > 0 && volts < 3 ? volts.toFixed(2) + ' V' : '';
+            note = [this.cpuText, voltage].filter(Boolean).join(' · ');
         } else if (key === 'memory') {
             primary = pct(memory?.percent);
             secondary = formatMemory(memory);
+            const speed = d.memoryMTs;
+            const spec = d.memoryType ? [d.memoryType] : [];
+            const mhz = d.memoryMHz ?? (speed && d.memoryType?.includes('DDR') ? speed / 2 : undefined);
+            if (mhz && mhz > 0 && Number.isFinite(mhz))
+                spec.push(mhz + ' MHz');
+            if (speed && speed > 0 && Number.isFinite(speed))
+                spec.push(speed + ' MT/s');
+            note = spec.join(' · ');
             if (d.wired != null && d.compressed != null) {
                 const level = d.pressure;
                 info.push(['内存压力', level ? ['正常', '警告', '严重'][level - 1] : '–'],
@@ -257,11 +273,6 @@ export class Details {
             const unit = key === 'gpu' ? '%' : ' RPM';
             info.push(['最低', Math.min(...values) + unit], ['最高', Math.max(...values) + unit]);
         }
-        if (key === 'memory' && this.processes.length) {
-            info.push(['内存占用最高的进程', '']);
-            for (const row of topProcesses(this.processes, '', 'rss', 4))
-                info.push([row.name + '  ·  ' + row.pid, formatBytes(row.rss)]);
-        }
         const field = column ? 'right' : 'left';
         const term = query.trim().toLowerCase();
         const matches = table ? this.rows.filter(r => !term || r.name.toLowerCase().includes(term) || String(r.pid).includes(term))
@@ -279,6 +290,7 @@ export class Details {
         const status = this.message || (matches.length ? count + ' 个进程' :
             term ? '没有匹配的进程' : net ? '暂无进程流量' : '正在读取进程…');
         return {chart, pressure, primary, secondary, tint, other: other ?? COLORS.muted, info, note, table,
+            cpuName: key === 'cpu' ? d.cpuName ?? '' : '',
             cores: key === 'cpu' ? this.cores.map(n => n ?? -1) : [], columns, rows, status};
     }
 }
