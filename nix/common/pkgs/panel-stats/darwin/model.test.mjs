@@ -173,3 +173,28 @@ test('两路采样分别传递有变化的折线，首次构建仍有整套图�
     assert.deepEqual(keys('details'), ['disk', 'fan']);
     assert.deepEqual(keys(), ['cpu', 'network', 'disk', 'fan']);
 });
+
+test('nettop 同一 PID 多行合计，重进时不跨会话差分', () => {
+    const model = createModel();
+    model.select('network');
+    model.details({traffic: ',bytes_in,bytes_out,\nSafari.H.42,100,300,\n'}, 1);
+    assert.equal(model.view().rows.length, 0);
+    model.details({traffic: '12:13:45.1,Safari.H.42,200,310,\nSafari.H.42,100,50,\n'}, 3);
+    assert.deepEqual(model.view().rows, [['Safari.H', '42', '30 B/s', '100 B/s']]);
+    model.select('network', true);
+    model.select('network');
+    model.details({traffic: 'Safari.H.42,900,900,'}, 5);
+    assert.equal(model.view().rows.length, 0);
+});
+
+test('内存压力使用系统等级，独立于占用率，并绘制单独曲线', () => {
+    const model = createModel();
+    model.select('memory');
+    model.usage({memory: {used: 90, total: 100}}, 1, true, true);
+    for (const pressure of [1, 2, 3])
+        model.details({wired: 10, compressed: 5, pressure}, pressure);
+    const data = model.view();
+    assert.equal(data.primary, '90%');
+    assert.deepEqual(data.info[0], ['内存压力', '严重']);
+    assert.equal(data.pressure.lines[0].points.length, 3);
+});

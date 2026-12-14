@@ -5,6 +5,7 @@ import os
 from pathlib import Path
 import re
 import signal
+import subprocess
 import sys
 import time
 
@@ -138,20 +139,104 @@ def gpu_stats(path):
                 watts=power / 1_000_000 if power is not None else None)
 
 
+def core_counters(text):
+    cores = []
+    for line in text.splitlines():
+        if re.match(r"cpu\d+ ", line):
+            user, nice, system, idle, wait, irq, softirq, steal = map(int, line.split()[1:9])
+            cores.append(dict(user=user + nice, system=system + irq + softirq + steal, idle=idle + wait))
+    return cores
+
+
+def memory_details(text):
+    values = {name: int(kb) * 1024 for name, kb in re.findall(r"^(\w+):\s+(\d+) kB", text, re.M)}
+    return dict(cached=values.get("Cached"), swap=values.get("SwapTotal", 0) - values.get("SwapFree", 0))
+
+
+def process_io(pid):
+    try:
+        values = dict(line.split(": ") for line in Path(f"/proc/{pid}/io").read_text().splitlines())
+        return dict(read=int(values["read_bytes"]), write=int(values["write_bytes"]))
+    except (OSError, ValueError, KeyError):
+        return {}
+
+
+def output(*args):
+    try:
+        return subprocess.check_output(args, timeout=1, stderr=subprocess.DEVNULL, text=True, errors="replace")
+    except (OSError, subprocess.SubprocessError):
+        return ""
+
+
+def wireless(text):
+    result = {}
+    for field, pattern, convert in (("ssid", r"SSID: (.+)", str), ("speed", r"tx bitrate: ([\d.]+)", float),
+                                    ("signal", r"signal: (-?\d+)", int)):
+        match = re.search(pattern, text)
+        if match:
+            result[field] = convert(match[1])
+    return result
+
+
+def connections():
+    links = []
+    ip = "/run/current-system/sw/bin/ip"
+    try:
+        addresses = json.loads(output(ip, "-j", "address", "show", "up") or "[]")
+        routes = json.loads(output(ip, "-j", "route", "show", "default") or "[]")
+    except ValueError:
+        return links
+    for item in addresses:
+        name = item["ifname"]
+        path = Path("/sys/class/net") / name
+        if not (path / "device").exists() or item.get("operstate") == "DOWN":
+            continue
+        wifi = (path / "wireless").exists() or (path / "phy80211").exists()
+        link = dict(name=name, wifi=wifi)
+        for address in item.get("addr_info", []):
+            if address.get("scope") == "global":
+                link["address"] = address.get("local")
+                if address["family"] == "inet":
+                    break
+        link["gateway"] = next((r.get("gateway") for r in routes if r.get("dev") == name), None)
+        if wifi:
+            link.update(wireless(output("/run/current-system/sw/bin/iw", "dev", name, "link")))
+        else:
+            link["speed"] = number(path / "speed")
+            try:
+                mode = (path / "duplex").read_text().strip()
+                link["duplex"] = {"full": "全双工", "half": "半双工"}.get(mode)
+            except OSError:
+                pass
+        links.append(link)
+    return links
+
+
 def samples(enabled, requests):
     gpu, fan = devices(enabled)
     previous, disks, last = {}, {}, 0
-    for _ in requests:
+    for request in requests:
+        page = str(request).strip()
         now = time.monotonic()
         elapsed, last = now - last, now
         sample = {}
-        if "processes" in enabled:
+        if "processes" in enabled or page in {"disk", "cpu", "memory"}:
             previous, sample["processes"] = processes(previous, elapsed)
+        if page == "disk":
+            for row in sample["processes"]:
+                row.update(process_io(row["pid"]))
+        elif page == "cpu":
+            sample["cores"] = core_counters(Path("/proc/stat").read_text())
+        elif page == "memory":
+            sample.update(memory_details(Path("/proc/meminfo").read_text()))
+        elif page == "connection":
+            sample["links"] = connections()
         if "disk" in enabled:
             current = disk_counters(Path("/proc/diskstats").read_text())
             sample["disk"] = disk_rates(disks, current, elapsed)
             disks = current
             fs = os.statvfs("/")
+            sample["total"] = fs.f_blocks * fs.f_frsize
             sample["free"] = fs.f_bavail * fs.f_frsize
         if "gpu" in enabled:
             sample["gpu"] = gpu_stats(gpu)

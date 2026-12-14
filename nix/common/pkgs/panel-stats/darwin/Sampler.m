@@ -1,6 +1,8 @@
 #import "Sampler.h"
 #import <IOKit/IOKitLib.h>
 #import <libproc.h>
+#import <CoreWLAN/CoreWLAN.h>
+#import <sys/resource.h>
 #import <SystemConfiguration/SystemConfiguration.h>
 #import <ifaddrs.h>
 #import <mach/mach.h>
@@ -140,7 +142,7 @@ BOOL SameUserProcess(pid_t pid, uint64_t start) {
         bsd.pbi_uid == getuid() && bsd.pbi_start_tvsec * 1000000 + bsd.pbi_start_tvusec == start;
 }
 
-static NSArray *processCounters(void) {
+static NSArray *processCounters(BOOL io) {
     int capacity = proc_listallpids(NULL, 0) + 64;
     NSMutableData *buffer = [NSMutableData dataWithLength:capacity * sizeof(pid_t)];
     pid_t *pids = buffer.mutableBytes;
@@ -158,20 +160,136 @@ static NSArray *processCounters(void) {
             continue;
         const char *name = bsd.pbi_name[0] ? bsd.pbi_name : bsd.pbi_comm;
         double seconds = (task.pti_total_user + task.pti_total_system) * 1e-9 * timebase.numer / timebase.denom;
-        [rows addObject:@{
+        NSMutableDictionary *row = [@{
             @"pid": @(pids[i]), @"name": @(name) ?: @"–", @"rss": @(task.pti_resident_size),
             @"start": @(bsd.pbi_start_tvsec * 1000000 + bsd.pbi_start_tvusec), @"seconds": @(seconds),
-        }];
+        } mutableCopy];
+        if (io) {
+            struct rusage_info_v2 usage;
+            if (!proc_pid_rusage(pids[i], RUSAGE_INFO_V2, (rusage_info_t *)&usage)) {
+                row[@"read"] = @(usage.ri_diskio_bytesread);
+                row[@"write"] = @(usage.ri_diskio_byteswritten);
+            }
+        }
+        [rows addObject:row];
     }
     return rows;
 }
 
-NSMutableDictionary *ReadDetails(BOOL disk, BOOL gpu, BOOL processes) {
+static void readCores(NSMutableDictionary *result) {
+    mach_port_t host = mach_host_self();
+    natural_t count = 0;
+    mach_msg_type_number_t length = 0;
+    processor_info_array_t buffer = NULL;
+    kern_return_t status = host_processor_info(host, PROCESSOR_CPU_LOAD_INFO, &count, &buffer, &length);
+    mach_port_deallocate(mach_task_self(), host);
+    if (status != KERN_SUCCESS)
+        return;
+    NSMutableArray *cores = [NSMutableArray array];
+    processor_cpu_load_info_t loads = (processor_cpu_load_info_t)buffer;
+    for (natural_t i = 0; i < count; ++i) {
+        natural_t *ticks = loads[i].cpu_ticks;
+        [cores addObject:@{@"user": @((uint64_t)ticks[CPU_STATE_USER] + ticks[CPU_STATE_NICE]),
+                           @"system": @(ticks[CPU_STATE_SYSTEM]), @"idle": @(ticks[CPU_STATE_IDLE])}];
+    }
+    vm_deallocate(mach_task_self(), (vm_address_t)buffer, length * sizeof(integer_t));
+    result[@"cores"] = cores;
+}
+
+static void readMemory(NSMutableDictionary *result) {
+    mach_port_t host = mach_host_self();
+    vm_statistics64_data_t vm;
+    mach_msg_type_number_t count = HOST_VM_INFO64_COUNT;
+    if (host_statistics64(host, HOST_VM_INFO64, (host_info64_t)&vm, &count) == KERN_SUCCESS) {
+        uint64_t page = vm_kernel_page_size;
+        result[@"wired"] = @(vm.wire_count * page);
+        result[@"compressed"] = @(vm.compressor_page_count * page);
+        result[@"cached"] = @(((uint64_t)vm.external_page_count + vm.purgeable_count) * page);
+    }
+    mach_port_deallocate(mach_task_self(), host);
+    struct xsw_usage swap;
+    size_t size = sizeof(swap);
+    if (!sysctlbyname("vm.swapusage", &swap, &size, NULL, 0))
+        result[@"swap"] = @(swap.xsu_used);
+    int level;
+    size = sizeof(level);
+    if (!sysctlbyname("kern.memorystatus_vm_pressure_level", &level, &size, NULL, 0) &&
+        (level == 1 || level == 2 || level == 4))
+        result[@"pressure"] = @(level == 4 ? 3 : level);
+}
+
+static NSString *output(NSString *path, NSArray *arguments) {
+    NSTask *task = [NSTask new];
+    task.executableURL = [NSURL fileURLWithPath:path];
+    task.arguments = arguments;
+    NSPipe *pipe = [NSPipe pipe];
+    task.standardOutput = pipe;
+    task.standardError = NSFileHandle.fileHandleWithNullDevice;
+    if (![task launchAndReturnError:nil])
+        return nil;
+    // 外部工具卡住时也要释放唯一的设备采样队列。
+    __weak NSTask *weakTask = task;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 2 * NSEC_PER_SEC),
+                   dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
+        NSTask *running = weakTask;
+        if (running.running)
+            [running terminate];
+    });
+    NSData *data = [pipe.fileHandleForReading readDataToEndOfFile];
+    [task waitUntilExit];
+    return task.terminationStatus == 0 ? [[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding] : nil;
+}
+
+static NSDictionary *networkState(NSString *key) {
+    return CFBridgingRelease(SCDynamicStoreCopyValue(NULL, (__bridge CFStringRef)key));
+}
+
+static NSArray *readLinks(void) {
+    NSMutableArray *links = [NSMutableArray array];
+    NSDictionary *global = networkState(@"State:/Network/Global/IPv4");
+    NSDictionary *labels = networkLabels();
+    for (NSString *name in networkCounters()) {
+        BOOL wifi = [labels[name] isEqual:@"Wi-Fi"];
+        NSMutableDictionary *link = [@{@"name": name, @"wifi": @(wifi)} mutableCopy];
+        NSString *prefix = [@"State:/Network/Interface/" stringByAppendingString:name];
+        NSDictionary *ip = networkState([prefix stringByAppendingString:@"/IPv4"]);
+        link[@"address"] = [ip[@"Addresses"] firstObject] ?:
+            [networkState([prefix stringByAppendingString:@"/IPv6"])[@"Addresses"] firstObject];
+        if ([global[@"PrimaryInterface"] isEqual:name])
+            link[@"gateway"] = global[@"Router"];
+        if (wifi) {
+            CWInterface *iface = [CWWiFiClient.sharedWiFiClient interfaceWithName:name];
+            link[@"ssid"] = iface.ssid;
+            link[@"speed"] = @(iface.transmitRate);
+            link[@"signal"] = @(iface.rssiValue);
+        } else {
+            // 只解析当前协商出的介质，不能把网卡支持的最高速率当作当前值。
+            NSString *text = output(@"/sbin/ifconfig", @[name]) ?: @"";
+            NSRegularExpression *pattern = [NSRegularExpression regularExpressionWithPattern:
+                @"media: [^\\n]*?([0-9]+(?:\\.[0-9]+)?)(G?)base" options:NSRegularExpressionCaseInsensitive error:nil];
+            NSTextCheckingResult *media = [pattern firstMatchInString:text options:0 range:NSMakeRange(0, text.length)];
+            if (media) {
+                double speed = [[text substringWithRange:[media rangeAtIndex:1]] doubleValue];
+                link[@"speed"] = @(speed * ([media rangeAtIndex:2].length ? 1000 : 1));
+            }
+            if ([text containsString:@"full-duplex"])
+                link[@"duplex"] = @"全双工";
+            else if ([text containsString:@"half-duplex"])
+                link[@"duplex"] = @"半双工";
+        }
+        [links addObject:link];
+    }
+    return links;
+}
+
+NSMutableDictionary *ReadDetails(BOOL disk, BOOL gpu, BOOL processes, NSString *page) {
     NSMutableDictionary *result = [NSMutableDictionary dictionary];
     if (disk) {
         struct statfs fs;
-        if (statfs("/", &fs) == 0)
+        if (statfs("/", &fs) == 0) {
             result[@"free"] = @(fs.f_bavail * fs.f_bsize);
+            result[@"total"] = @(fs.f_blocks * fs.f_bsize);
+        }
         result[@"disks"] = deviceStats("IOBlockStorageDriver", CFSTR("Statistics"));
     }
     if (gpu) {
@@ -183,7 +301,15 @@ NSMutableDictionary *ReadDetails(BOOL disk, BOOL gpu, BOOL processes) {
             }
         }
     }
-    if (processes)
-        result[@"processes"] = processCounters();
+    if ([page isEqual:@"cpu"])
+        readCores(result);
+    if ([page isEqual:@"memory"])
+        readMemory(result);
+    if ([page isEqual:@"connection"])
+        result[@"links"] = readLinks();
+    if ([page isEqual:@"network"])
+        result[@"traffic"] = output(@"/usr/bin/nettop", @[@"-P", @"-n", @"-x", @"-L", @"1", @"-J", @"bytes_in,bytes_out"]);
+    if (processes || [page isEqual:@"disk"] || [page isEqual:@"cpu"] || [page isEqual:@"memory"])
+        result[@"processes"] = processCounters([page isEqual:@"disk"]);
     return result;
 }

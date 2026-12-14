@@ -93,3 +93,15 @@ export function chartMotion(plot: Plot) {
     }
     return growing ? {scale: 1 / (1 - step), shift: 0} : {scale: 1 + step, shift: step};
 }
+
+// NetHogs -t -b 的末两列为 KiB/s。路径和进程名可能含空格或斜线。
+export function trafficLine(line: string) {
+    const match = line.match(/^(.*)\/(\d+)\/\d+\s+([\d.]+)\s+([\d.]+)\s*$/);
+    if (!match)
+        return null;
+    const pid = Number(match[2]);
+    const up = Number(match[3]) * 1024, down = Number(match[4]) * 1024;
+    if (!Number.isFinite(up + down) || !(up || down))
+        return null;
+    return {pid, name: pid ? match[1].split('/').at(-1)! : '未归属', up, down};
+}

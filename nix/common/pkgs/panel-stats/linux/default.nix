@@ -7,6 +7,8 @@
   stdenvNoCC,
   nodejs,
   python3,
+  iproute2,
+  iw,
 }:
 
 let
@@ -54,6 +56,9 @@ stdenvNoCC.mkDerivation {
     dest="$out/share/gnome-shell/extensions/${uuid}"
     mkdir -p "$dest"
     cp extension.js linux/${uuid}/{metadata.json,monitor.py,stylesheet.css} "$dest/"
+    substituteInPlace "$dest/monitor.py" \
+      --replace-fail /run/current-system/sw/bin/ip ${iproute2}/bin/ip \
+      --replace-fail /run/current-system/sw/bin/iw ${iw}/bin/iw
     cp -r shared/icons "$dest/"
     runHook postInstall
   '';

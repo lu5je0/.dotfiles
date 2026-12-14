@@ -470,7 +470,132 @@ static NSView *groupBox(NSView *body, CGFloat y, CGFloat height) {
 }
 @end
 
+@interface DetailCanvas : FlippedView
+@property (nonatomic, copy) NSDictionary *data;
+@property (nonatomic) NSInteger range;
+@property (nonatomic) BOOL network;
+@property (nonatomic, copy) void (^turnPage)(NSInteger);
+@end
+
+@implementation DetailCanvas
+- (void)scrollWheel:(NSEvent *)event {
+    if (self.turnPage && [self.data[@"pages"] integerValue] > 1 && !event.hasPreciseScrollingDeltas &&
+        event.scrollingDeltaY != 0) {
+        self.turnPage(event.scrollingDeltaY < 0 ? 1 : -1);
+        return;
+    }
+    [super scrollWheel:event];
+}
+
+static void drawText(NSString *text, CGFloat x, CGFloat y, CGFloat width, CGFloat size, NSColor *color, BOOL right) {
+    NSMutableParagraphStyle *style = [NSMutableParagraphStyle new];
+    style.alignment = right ? NSTextAlignmentRight : NSTextAlignmentLeft;
+    style.lineBreakMode = NSLineBreakByTruncatingTail;
+    NSFont *font = [NSFont monospacedDigitSystemFontOfSize:size weight:size >= 14 ? NSFontWeightMedium : NSFontWeightRegular];
+    [text drawInRect:NSMakeRect(x, y, width, size + 6) withAttributes:@{
+        NSFontAttributeName: font, NSForegroundColorAttributeName: color, NSParagraphStyleAttributeName: style}];
+}
+
+static void drawGraph(NSDictionary *chart, NSRect frame) {
+    CGFloat base = [chart[@"base"] doubleValue] * frame.size.height;
+    [colors[@"divider"] setFill];
+    NSRectFill(NSMakeRect(frame.origin.x, frame.origin.y + base, frame.size.width, 1));
+    for (NSDictionary *line in chart[@"lines"]) {
+        NSBezierPath *path = [NSBezierPath bezierPath];
+        path.lineWidth = 1.4;
+        path.lineJoinStyle = NSLineJoinStyleRound;
+        CGFloat start = 0;
+        for (NSArray *point in line[@"points"]) {
+            NSPoint p = NSMakePoint(frame.origin.x + [point[0] doubleValue] * frame.size.width,
+                                    frame.origin.y + [point[1] doubleValue] * frame.size.height);
+            if ([path isEmpty]) {
+                start = p.x;
+                [path moveToPoint:p];
+            } else {
+                [path lineToPoint:p];
+            }
+        }
+        if ([path isEmpty])
+            continue;
+        NSColor *color = hexColor(line[@"color"]);
+        [color setStroke];
+        [path stroke];
+        [path lineToPoint:NSMakePoint(NSMaxX(frame), frame.origin.y + base)];
+        [path lineToPoint:NSMakePoint(start, frame.origin.y + base)];
+        [path closePath];
+        [[color colorWithAlphaComponent:0.16] setFill];
+        [path fill];
+    }
+}
+
+- (void)drawRect:(NSRect)rect {
+    NSDictionary *data = self.data;
+    if (!data)
+        return;
+    CGFloat width = NSWidth(self.bounds);
+    NSColor *tint = hexColor(data[@"tint"]), *other = hexColor(data[@"other"]);
+    NSColor *text = colors[@"text"], *muted = colors[@"muted"];
+    [colors[@"card"] setFill];
+    [[NSBezierPath bezierPathWithRoundedRect:NSMakeRect(0, 0, width, 199) xRadius:10 yRadius:10] fill];
+    drawText(_network ? @"全局网速" : @"实时趋势", 13, 14, 100, 13, text, NO);
+    drawText(data[@"primary"], 13, 45, 158, 19, tint, NO);
+    drawText(data[@"secondary"], 167, 50, width - 180, 13, other, YES);
+    drawGraph(data[@"chart"], NSMakeRect(13, 80, width - 26, 70));
+    drawText(_range == 60 ? @"1 分钟前" : _range == 300 ? @"5 分钟前" : @"1 小时前", 13, 156, 90, 10, muted, NO);
+    drawText(@"现在", width - 63, 156, 50, 10, muted, YES);
+    drawText(data[@"note"], 13, 176, width - 26, 11, muted, NO);
+    CGFloat y = _network ? 248 : 210;
+    if ([data[@"table"] boolValue]) {
+        drawText(@"进程", 3, y + 37, 115, 11, muted, NO);
+        drawText(@"PID", 119, y + 37, 49, 11, muted, YES);
+        y += 63;
+        for (NSArray *row in data[@"rows"]) {
+            drawText(row[0], 3, y, 115, 12, text, NO);
+            drawText(row[1], 119, y + 1, 49, 11, muted, YES);
+            drawText(row[2], 169, y, 83, 11.5, tint, YES);
+            drawText(row[3], 253, y, 86, 11.5, other, YES);
+            y += 29;
+        }
+        return;
+    }
+    [colors[@"card"] setFill];
+    [[NSBezierPath bezierPathWithRoundedRect:NSMakeRect(0, y, width, NSHeight(self.bounds) - y)
+                                     xRadius:10 yRadius:10] fill];
+    y += 10;
+    NSArray *cores = data[@"cores"];
+    for (NSUInteger i = 0; i < cores.count; ++i) {
+        CGFloat x = 12 + i % 4 * 81, top = y + i / 4 * 32;
+        NSInteger value = [cores[i] integerValue];
+        drawText([NSString stringWithFormat:@"#%lu", (unsigned long)i], x, top, 28, 10, muted, NO);
+        drawText(value < 0 ? @"–" : [NSString stringWithFormat:@"%@%%", cores[i]], x + 27, top, 41, 11, text, YES);
+        [colors[@"track"] setFill];
+        NSRectFill(NSMakeRect(x, top + 18, 68, 3));
+        [tint setFill];
+        NSRectFill(NSMakeRect(x, top + 18, MAX(0, value) * 0.68, 3));
+    }
+    y += ((cores.count + 3) / 4) * 32;
+    for (NSArray *pair in data[@"info"]) {
+        BOOL wide = [pair[0] isEqual:@"网卡累计"];
+        drawText(pair[0], 12, y, wide ? 82 : 182, 12, [pair[1] length] ? muted : colors[@"link"], NO);
+        drawText(pair[1], wide ? 94 : 195, y, width - (wide ? 106 : 207), 12,
+                 [pair[0] isEqual:@"协商速率"] ? colors[@"link"] : text, YES);
+        y += 24;
+        if ([pair[0] isEqual:@"内存压力"] && [data[@"pressure"] isKindOfClass:NSDictionary.class]) {
+            drawGraph(data[@"pressure"], NSMakeRect(12, y, width - 24, 28));
+            y += 36;
+        }
+    }
+}
+@end
+
 @implementation Dashboard {
+    NSString *_detailKey;
+    BOOL _connection, _ascending;
+    NSInteger _column, _page, _range;
+    DetailCanvas *_canvas;
+    NSMutableArray<PanelButton *> *_periods;
+    PanelButton *_left, *_right, *_previous, *_next;
+    NSSearchField *_detailSearch;
     JSValue *_model;
     NSDictionary *_layout;
     void (^_onChange)(BOOL);
@@ -537,7 +662,8 @@ static NSView *groupBox(NSView *body, CGFloat y, CGFloat height) {
 }
 
 - (void)prepareToShow {
-    _showingSettings = _pinned = NO;
+    _showingSettings = _pinned = _connection = NO;
+    _detailKey = nil;
     _search.stringValue = @"";
     if (!self.isViewLoaded)
         [self loadView];
@@ -557,10 +683,17 @@ static NSView *groupBox(NSView *body, CGFloat y, CGFloat height) {
         title.stringValue = @"监控设置";
         title.alignment = NSTextAlignmentCenter;
     } else {
-        NSImageView *logo = [[NSImageView alloc] initWithFrame:NSMakeRect(15, y + 2, 24, 24)];
-        logo.image = [NSImage imageNamed:@"rings"];
-        [_toolbar addSubview:logo];
-        label(_toolbar, NSMakeRect(44, y + 2, 210, 24), 15, YES).stringValue = @"系统监控";
+        if (_detailKey) {
+            PanelButton *back = button(_toolbar, NSMakeRect(13, y, 28, 28), @"", self, @selector(backToOverview));
+            buttonIcon(back, @"back", @"返回监控");
+            label(_toolbar, NSMakeRect(50, y + 3, 200, 22), 15, YES).stringValue =
+                [[_model[@"sections"][_detailKey] toString] stringByAppendingString:@" 详情"];
+        } else {
+            NSImageView *logo = [[NSImageView alloc] initWithFrame:NSMakeRect(15, y + 2, 24, 24)];
+            logo.image = [NSImage imageNamed:@"rings"];
+            [_toolbar addSubview:logo];
+            label(_toolbar, NSMakeRect(44, y + 2, 210, 24), 15, YES).stringValue = @"系统监控";
+        }
         PanelButton *pin = button(_toolbar, NSMakeRect(_width - 51, y, 28, 28), @"", self, @selector(pin));
         buttonIcon(pin, _pinned ? @"pin-fill" : @"pin", _pinned ? @"取消固定" : @"固定面板");
         pin.plain = YES;
@@ -665,8 +798,12 @@ static NSView *groupBox(NSView *body, CGFloat y, CGFloat height) {
     CGFloat header = [self toolbar];
     _toolbar.frame = NSMakeRect(0, 0, _width + 24, header);
     box(_footer, NSMakeRect(15, 8, _width - 6, 0.5), @"divider", 0);
-    CGFloat y = _showingSettings ? [self settingsPage] : [self overview:processes];
-    [_body setFrameSize:NSMakeSize(_width + 24, y)];
+    _canvas = nil;
+    _detailSearch = nil;
+    _periods = nil;
+    _left = _right = _previous = _next = nil;
+    CGFloat y = _showingSettings ? [self settingsPage] : _detailKey ? [self detailPage] : [self overview:processes];
+    [_body setFrameSize:NSMakeSize(_width + 24, _canvas ? NSHeight(_canvas.frame) : y)];
     NSSize size = NSMakeSize(_width + 24, header + y + 52);
     if (_showingSettings)
         size.height = MAX(size.height, self.preferredContentSize.height);
@@ -696,6 +833,11 @@ static NSView *groupBox(NSView *body, CGFloat y, CGFloat height) {
             card.data = cards[i];
             [_cards addObject:card];
             [_body addSubview:card];
+            PanelButton *open = button(card, card.bounds, @"", self, @selector(openCard:));
+            open.plain = YES;
+            open.identifier = cards[i][@"key"];
+            open.toolTip = card.toolTip ?: [cards[i][@"title"] stringByAppendingString:@"详情"];
+            [open setAccessibilityLabel:[cards[i][@"title"] stringByAppendingString:@"详情"]];
         }
         y += height;
     }
@@ -740,7 +882,147 @@ static NSView *groupBox(NSView *body, CGFloat y, CGFloat height) {
     return y;
 }
 
+- (NSString *)samplingPage {
+    if (_showingSettings)
+        return @"settings";
+    return _connection ? @"connection" : _detailKey ?: @"";
+}
+
+- (void)openCard:(NSButton *)sender {
+    _detailKey = sender.identifier;
+    _connection = _ascending = NO;
+    _column = [_detailKey isEqual:@"network"] ? 1 : 0;
+    _page = 0;
+    _range = 60;
+    [self changePage];
+}
+
+- (void)changePage {
+    if (_detailKey)
+        [_model invokeMethod:@"select" withArguments:@[_detailKey, @(_connection)]];
+    else
+        [_model invokeMethod:@"select" withArguments:@[]];
+    [self layoutDashboard];
+    _onChange(NO);
+}
+
+- (void)backToOverview {
+    _detailKey = nil;
+    _connection = NO;
+    [self changePage];
+}
+
+- (void)networkTab:(NSButton *)sender {
+    if (_connection == sender.tag)
+        return;
+    _connection = sender.tag;
+    _page = 0;
+    [self changePage];
+}
+
+- (void)changeRange:(PanelButton *)sender {
+    _range = sender.tag;
+    for (PanelButton *control in _periods)
+        control.selected = control == sender;
+    [self renderDetail];
+}
+
+- (void)sortDetail:(NSButton *)sender {
+    _ascending = _column == sender.tag && !_ascending;
+    _column = sender.tag;
+    _page = 0;
+    [self renderDetail];
+}
+
+- (void)turnPage:(NSButton *)sender {
+    _page += sender.tag;
+    [self renderDetail];
+}
+
+- (CGFloat)detailPage {
+    BOOL net = [_detailKey isEqual:@"network"];
+    _canvas = [[DetailCanvas alloc] initWithFrame:NSMakeRect(12, 0, _width, 516)];
+    _canvas.network = net;
+    [_body addSubview:_canvas];
+    _periods = [NSMutableArray array];
+    for (int i = 0; i < 3; ++i) {
+        PanelButton *b = button(_canvas, NSMakeRect(_width - 166 + i * 52, 10, 49, 24),
+            @[@"1 分钟", @"5 分钟", @"1 小时"][i], self, @selector(changeRange:));
+        b.tag = (NSInteger[]){60, 300, 3600}[i];
+        b.selected = b.tag == _range;
+        [_periods addObject:b];
+    }
+    if (net) {
+        for (int i = 0; i < 2; ++i) {
+            PanelButton *tab = button(_canvas, NSMakeRect(i * 174, 208, 170, 30),
+                i ? @"连接信息" : @"进程流量", self, @selector(networkTab:));
+            tab.tag = i;
+            tab.selected = _connection == i;
+        }
+    }
+    _status = label(_footer, NSMakeRect(15, 22, 224, 18), 11, NO);
+    _detailSearch = nil;
+    if ([_detailKey isEqual:@"disk"] || (net && !_connection)) {
+        CGFloat y = net ? 248 : 210;
+        _detailSearch = [[NSSearchField alloc] initWithFrame:NSMakeRect(0, y, _width, 27)];
+        _detailSearch.placeholderString = @"搜索进程或 PID";
+        _detailSearch.delegate = self;
+        [_canvas addSubview:_detailSearch];
+        _left = button(_canvas, NSMakeRect(176, y + 32, 80, 24), @"", self, @selector(sortDetail:));
+        _right = button(_canvas, NSMakeRect(263, y + 32, 80, 24), @"", self, @selector(sortDetail:));
+        _left.plain = _right.plain = YES;
+        _right.tag = 1;
+        _previous = button(_footer, NSMakeRect(_width - 101, 18, 53, 24), @"上一页", self, @selector(turnPage:));
+        _next = button(_footer, NSMakeRect(_width - 41, 18, 53, 24), @"下一页", self, @selector(turnPage:));
+        _previous.tag = -1;
+        _next.tag = 1;
+        __weak Dashboard *weakSelf = self;
+        _canvas.turnPage = ^(NSInteger step) {
+            Dashboard *dashboard = weakSelf;
+            if (dashboard)
+                [dashboard turnPage:step > 0 ? dashboard->_next : dashboard->_previous];
+        };
+    } else {
+        button(_footer, NSMakeRect(_width - 85, 18, 97, 24), @"活动监视器 ↗", self, @selector(activityMonitor)).plain = YES;
+    }
+    [self renderDetail];
+    return 516;
+}
+
+- (void)renderDetail {
+    NSDictionary *data = [_model invokeMethod:@"view" withArguments:@[
+        @(_range), _detailSearch.stringValue ?: @"", @(_column), @(_ascending), @(_page)]].toDictionary;
+    if (!data)
+        return;
+    _canvas.range = _range;
+    _canvas.data = data;
+    _canvas.needsDisplay = YES;
+    CGFloat height = 516;
+    if (_detailSearch) {
+        _left.title = data[@"columns"][0];
+        _right.title = data[@"columns"][1];
+        _left.selected = _column == 0;
+        _right.selected = _column == 1;
+        _page = [data[@"page"] integerValue];
+        NSInteger pages = [data[@"pages"] integerValue];
+        _previous.enabled = _page > 0;
+        _next.enabled = _page + 1 < pages;
+        _previous.hidden = _next.hidden = pages <= 1;
+        NSString *status = _canvas.network ? [@"TCP + UDP    " stringByAppendingString:data[@"status"]] : data[@"status"];
+        _status.stringValue = pages > 1 ? [NSString stringWithFormat:@"%@    %ld / %ld",
+            status, (long)_page + 1, (long)pages] : status;
+    } else {
+        _status.stringValue = @"实时监控";
+        height = MAX(height, (_connection ? 248 : 210) + 20 + [data[@"info"] count] * 24 +
+            (([data[@"cores"] count] + 3) / 4) * 32 + ([data[@"pressure"] isKindOfClass:NSDictionary.class] ? 36 : 0));
+    }
+    [_canvas setFrameSize:NSMakeSize(_width, height)];
+    [_body setFrameSize:NSMakeSize(_width + 24, height)];
+}
+
 - (void)settings {
+    _detailKey = nil;
+    _connection = NO;
     _showingSettings = !_showingSettings;
     [self layoutDashboard];
     _onChange(NO);
@@ -796,6 +1078,11 @@ static NSView *groupBox(NSView *body, CGFloat y, CGFloat height) {
 }
 
 - (void)controlTextDidChange:(NSNotification *)notification {
+    if (notification.object == _detailSearch) {
+        _page = 0;
+        [self renderDetail];
+        return;
+    }
     [self cancelEnd];
 }
 
@@ -848,6 +1135,10 @@ static NSView *groupBox(NSView *body, CGFloat y, CGFloat height) {
 - (void)refreshDetails:(BOOL)details {
     if (_showingSettings)
         return;
+    if (_detailKey) {
+        [self renderDetail];
+        return;
+    }
     NSArray *data = [_model invokeMethod:@"cards" withArguments:@[details ? @"details" : @"usage"]].toArray;
     for (NSUInteger i = 0; i < _cards.count; ++i)
         _cards[i].data = data[i];

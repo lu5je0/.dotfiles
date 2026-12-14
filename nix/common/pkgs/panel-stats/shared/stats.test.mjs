@@ -1,3 +1,4 @@
+import {Details} from './details.ts';
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
 import {
@@ -121,9 +122,10 @@ test('采样间隔内保留内存读数，历史按真实时间淘汰，失败�
     const history = {cpu: [], network: []};
     const {visible} = preferences();
     let previous;
+    visible.memory = false;
     const tick = (time, counters, memory) => {
-        const plan = samplingPlan(visible, !!memory, false);
-        previous = updateUsage(previous, history, visible, plan, {time, counters, memory});
+        const plan = samplingPlan(visible, !!memory, true);
+        previous = updateUsage(previous, history, visible, plan, {time, counters, memory}, true);
     };
     const counters = n => ({user: n, system: 0, idle: n});
     tick(1, counters(1), memorySample(2 ** 30, 2 ** 31));
@@ -160,4 +162,66 @@ test('折线按采样时间滑动，旧点退出，新点从右端延伸，同�
     assert.equal(c, read('fan', data.slice(1)));
     assert.deepEqual(read('fan', []).lines, []);
     assert.equal(read('fan', data).lines[0].from, undefined);
+});
+
+test('收起时只保留状态栏采样和原有网络历史，CPU 历史从展开后开始', () => {
+    const {visible} = preferences();
+    const history = {cpu: [], network: []};
+    const plan = samplingPlan(visible, false, false);
+    assert.deepEqual(plan, {cpu: false, memory: false, network: true});
+    const closed = samplingPlan(visible, true, false);
+    let previous;
+    for (const time of [1, 2, 3]) {
+        previous = updateUsage(previous, history, visible, closed, {
+            time, counters: {user: time, idle: time, system: 0},
+            network: new Map([['en0', {rx: time * 10, tx: time * 5}]]),
+        }, time === 3);
+    }
+    assert.deepEqual(history.cpu.map(s => s.time), [3]);
+    assert.equal(history.network[1].down, 10);
+    assert.equal(history.network[1].up, 5);
+});
+
+test('磁盘按进程和启动时间差分，排序、搜索、分页、重进和计数器重置', () => {
+    const model = new Details();
+    model.select('disk');
+    const row = (pid, write, start = 1) => ({pid, name: 'app ' + pid, start, write, read: 200 - pid, cpu: 0, rss: 1});
+    model.devices(10, {}, Array.from({length: 9}, (_, i) => row(i + 1, 10)));
+    assert.equal(model.view().rows[0][2], '–');
+    const rows = Array.from({length: 7}, (_, i) => row(i + 1, 10 + 2 * i));
+    model.devices(12, {}, [...rows, row(8, 0), row(9, 200, 2)]);
+    assert.equal(model.view().pages, 2);
+    assert.equal(model.view().rows[0][2], '6 B/s');
+    assert.equal(model.view(60, '', 0, true).rows[0][2], '0 B/s');
+    assert.deepEqual(model.view(60, '', 0, false, 1).rows.map(r => r[2]), ['0 B/s', '–', '–']);
+    assert.equal(model.view(60, 'APP 7').rows.length, 1);
+    model.select();
+    model.select('disk');
+    model.devices(14, {}, [row(1, 110)]);
+    assert.equal(model.view().rows[0][2], '–');
+});
+
+test('网络上下行排序互相独立，切页后清空流量行，连接页区分无线和有线协商速率', () => {
+    const model = new Details();
+    model.select('network');
+    model.traffic([{name: 'A', pid: 1, up: 20, down: 2}, {name: 'B', pid: 2, up: 10, down: 3}]);
+    assert.equal(model.view(60, '', 1).rows[0][0], 'B');
+    assert.equal(model.view(60, '', 0).rows[0][0], 'A');
+    model.select('network', true);
+    model.devices(1, {links: [{name: 'en0', wifi: true, speed: 1201}, {name: 'en1', wifi: false, speed: 2500}]}, []);
+    assert.deepEqual(model.view().info.filter(([name]) => name === '协商速率').map(p => p[1]), ['1201 Mbps', '2.5 Gbps']);
+    model.select('network');
+    assert.deepEqual(model.view().rows, []);
+});
+
+test('详情长窗口在展开时积累，关闭后不会拼接两个会话', () => {
+    const model = new Details();
+    model.select('memory');
+    for (const time of [1, 61, 121])
+        model.update({time, memory: memorySample(3, 4)}, {cpu: [], network: []}, '');
+    assert.equal(model.view(60).chart.lines[0].points.length, 2);
+    assert.equal(model.view(300).chart.lines[0].points.length, 3);
+    model.reset();
+    model.select('memory');
+    assert.equal(model.view(300).chart.lines.length, 0);
 });

@@ -39,6 +39,22 @@ class MonitorTest(unittest.TestCase):
         self.assertIsNone(monitor.disk_rates({}, disks, 1))
         self.assertEqual(monitor.disk_rates({"sda": (1, 2)}, disks, 0.5), {"read": 1024, "write": 2048})
 
+    def test_detail_sources_only_on_selected_page(self):
+        with patch.object(monitor, "connections", return_value=[]) as links, \
+                patch.object(monitor, "processes", return_value=({}, [{"pid": 1}])) as processes, \
+                patch.object(monitor, "process_io", return_value={"read": 12, "write": 34}) as io:
+            data = list(monitor.samples(set(), ["", "connection", "disk", ""]))
+            self.assertEqual(data, [{}, {"links": []}, {"processes": [{"pid": 1, "read": 12, "write": 34}]}, {}])
+            processes.assert_called_once()
+            links.assert_called_once()
+            io.assert_called_once_with(1)
+
+    def test_io_permission_and_wireless(self):
+        with patch.object(Path, "read_text", side_effect=PermissionError):
+            self.assertEqual(monitor.process_io(1), {})
+        self.assertEqual(monitor.wireless("SSID: Home Wifi\nsignal: -55 dBm\ntx bitrate: 1201.0 MBit/s"),
+                         {"ssid": "Home Wifi", "signal": -55, "speed": 1201.0})
+
     def test_gpu_power_units(self):
         with patch.object(monitor, "number", side_effect=lambda path:
                           {"power1_average": 51_500_000, "temp1_input": 50000}.get(path.name)):

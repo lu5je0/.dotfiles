@@ -141,7 +141,7 @@ export function preferences(saved?: SavedPreferences): Preferences {
 
 export function samplingPlan(visible: Visibility, panelDue: boolean, open: boolean) {
     return {
-        cpu: panelDue || visible.cpu,
+        cpu: panelDue || (open && visible.cpu),
         memory: panelDue || (open && visible.memory),
         network: visible.network,
     };
@@ -166,10 +166,10 @@ export function addPoint<T>(history: Timed<T>[], time: number, point: T) {
 
 // 未安排采样时保留上一次读数；采样失败则清空基线。
 export function updateUsage(previous: Usage | undefined, history: History, visible: Visibility,
-    plan: ReturnType<typeof samplingPlan>, {time, counters, memory, network}: Sample): Usage {
+    plan: ReturnType<typeof samplingPlan>, {time, counters, memory, network}: Sample, open: boolean): Usage {
     const cpu = plan.cpu ? cpuUsage(previous?.counters, counters) : previous?.cpu;
     const rates = network && networkRates(previous?.network, network, time - (previous?.time ?? time));
-    if (visible.cpu && plan.cpu && cpu)
+    if (open && visible.cpu && plan.cpu && cpu)
         addPoint(history.cpu, time, cpu);
     if (visible.network && rates)
         addPoint(history.network, time, rates);

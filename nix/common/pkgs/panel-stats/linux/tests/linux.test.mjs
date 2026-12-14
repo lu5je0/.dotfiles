@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import {test} from 'node:test';
 import {chartReader, cpuUsage, formatBytes, formatCpu, formatGpu, networkRates, ringTargets} from '../../shared/stats.ts';
 import {
-    chartMotion, cpuCounters, cpuMHz, memoryUsage, networkCounters, packageWatts, ringSteps,
+    chartMotion, cpuCounters, cpuMHz, memoryUsage, networkCounters, packageWatts, ringSteps, trafficLine,
 } from '../panel-stats@lu5je0/linux.ts';
 
 test('CPU 使用累计值的差，包含 nice 和中断，避免重复计算 guest', () => {
@@ -113,4 +113,11 @@ test('磁盘按固定时间轴平移，横向偏移与采样间隔一致', () =>
     data.push({time: 9, read: 4, write: 5});
     const motion = chartMotion(read('disk', data));
     assert.ok(Math.abs(motion.shift - 5 / 60) < 1e-6);
+});
+
+test('NetHogs 同时读取 TCP 和 UDP，兼容带空格的名字和未归属流量', () => {
+    assert.deepEqual(trafficLine('/usr/bin/My App/123/1000\t1.5\t2'), {name: 'My App', pid: 123, up: 1536, down: 2048});
+    assert.equal(trafficLine('unknown UDP/0/0 0 1').name, '未归属');
+    assert.equal(trafficLine('unknown TCP/0/0 0 0'), null);
+    assert.equal(trafficLine('Refreshing:'), null);
 });

@@ -8,7 +8,8 @@ import St from 'gi://St';
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 import * as PopupMenu from 'resource:///org/gnome/shell/ui/popupMenu.js';
 
-import {Monitor, terminate, type DeviceSample, type LinuxProcess} from './monitor.ts';
+import {Details, ranges} from '../../shared/details.ts';
+import {Monitor, terminate, watchTraffic, type DeviceSample, type LinuxProcess} from './monitor.ts';
 import {chartMotion} from './linux.ts';
 import {
     addPoint, cardKeys, chartReader, type Plot, sectionKeys, COLORS, formatBytes, formatCpu, formatGpu, formatMemory, formatRate, INTERVALS,
@@ -202,9 +203,15 @@ function meter(cr: Cairo.Context, width: number, height: number, percent: number
 
 function card(parent: Clutter.Actor, key: Card, read: () => Plot | number) {
     const surface = key === 'cpu' ? COLORS.cpuCard : key === 'memory' ? COLORS.memoryCard : COLORS.card;
-    const tile = box(parent, `background-color: ${surface}; min-height: ${PANEL.cardHeight - 16}px; ` +
+    const control = add(parent, new St.Button({can_focus: true, accessible_name: SECTIONS[key] + '详情',
+        x_expand: true, style: 'border-radius: 10px;'}));
+    const tile = box(control, `background-color: ${surface}; min-height: ${PANEL.cardHeight - 16}px; ` +
         'padding: 8px 11px; spacing: 5px;', true, 'stats-card');
-    tile.x_expand = true;
+    const normal = tile.style;
+    const highlight = () => tile.style = normal + (control.hover || control.has_key_focus()
+        ? 'box-shadow: inset 0 0 0 1px ' + COLORS.link + ';' : '');
+    for (const signal of ['notify::hover', 'key-focus-in', 'key-focus-out'] as const)
+        control.connect(signal, highlight);
     const heading = box(tile, 'spacing: 5px; min-height: 20px;');
     add(heading, icon(key, 15));
     label(heading, SECTIONS[key], BOLD + 'font-size: 12px;').x_expand = true;
@@ -244,7 +251,7 @@ function card(parent: Clutter.Actor, key: Card, read: () => Plot | number) {
         play(typeof next === 'number' || !!next.lines[0]?.from);
     };
     const footer = box(tile, 'spacing: 0;');
-    return {tile, value, refresh, footer};
+    return {tile: control, value, refresh, footer};
 }
 
 function networkName(network: Network) {
@@ -352,7 +359,190 @@ class ProcessRow {
     }
 }
 
+class DetailPage {
+    private range = 60;
+    private column = 0;
+    private ascending = false;
+    private page = 0;
+    private search: St.Entry;
+    private primary: St.Label;
+    private secondary: St.Label;
+    private axis: St.Label;
+    private note: St.Label;
+    private chart: St.DrawingArea;
+    private data: ReturnType<Details['view']>;
+    private fields: St.BoxLayout;
+    private coreGrid: St.BoxLayout;
+    private cores: [St.Label, St.DrawingArea][] = [];
+    private info: [St.Label, St.Label][] = [];
+    private table: St.BoxLayout;
+    private sort: St.Button[];
+    private cells: St.Label[][];
+    private status: St.Label;
+    private prev: St.Button;
+    private next: St.Button;
+    private tabs: St.Button[] = [];
+    private periods: St.Button[];
+
+    constructor(parent: St.BoxLayout, private model: Details, change: (connection: boolean) => void) {
+        this.column = model.key === 'network' ? 1 : 0;
+        this.data = model.view();
+        const surface = model.key === 'memory' ? COLORS.memoryCard : COLORS.cpuCard;
+        const top = box(parent, 'padding: 12px; spacing: 8px; background-color: ' + surface + ';', true, 'stats-card');
+        const header = box(top, 'spacing: 4px;');
+        label(header, model.key === 'network' ? '全局网速' : '实时趋势', BOLD).x_expand = true;
+        this.periods = ranges.map((seconds, i) => button(header, ['1 分钟', '5 分钟', '1 小时'][i], () => {
+            this.range = seconds;
+            this.refresh();
+        }));
+        const values = box(top);
+        this.primary = label(values, '', BOLD + 'font-size: 18px;');
+        this.primary.x_expand = true;
+        this.secondary = label(values, '');
+        this.chart = drawing(top, 72, (cr, w, h) => plot(cr, w, h, this.data.chart, 1, 0, COLORS.text));
+        const axis = box(top);
+        this.axis = detail(axis, '');
+        this.axis.x_expand = true;
+        detail(axis, '现在');
+        this.note = detail(top, '');
+        if (model.key === 'network') {
+            const tabs = box(parent, 'padding: 3px; border-radius: 8px;', false, 'stats-tabs');
+            this.tabs = ['进程流量', '连接信息'].map((text, i) => {
+                const tab = button(tabs, text, () => {
+                    if (model.connection !== !!i)
+                        change(!!i);
+                }, undefined, true);
+                tab.x_expand = true;
+                tab.style = 'height: 24px; font-size: 12px;';
+                return tab;
+            });
+        }
+        this.fields = box(parent, 'padding: 8px 12px;', true, 'stats-card');
+        this.coreGrid = box(this.fields, 'spacing: 5px; padding: 3px 0 6px;', true);
+        this.table = box(parent, 'spacing: 4px;', true);
+        this.search = add(this.table, new St.Entry({hint_text: '搜索进程或 PID', can_focus: true, style_class: 'stats-search'}));
+        this.search.set_primary_icon(icon('search', 14));
+        this.search.clutter_text.connect('text-changed', () => {
+            this.page = 0;
+            this.refresh();
+        });
+        const headings = box(this.table);
+        detail(headings, '进程').x_expand = true;
+        detail(headings, 'PID').style = 'width: 35px;';
+        this.sort = [0, 1].map(i => {
+            const control = button(headings, '排序', () => {
+                this.ascending = this.column === i && !this.ascending;
+                this.column = i;
+                this.page = 0;
+                this.refresh();
+            }, undefined, true);
+            control.style = 'width: 82px; height: 24px; font-size: 11px;';
+            return control;
+        });
+        divider(this.table);
+        const list = box(this.table, 'min-height: 174px;', true);
+        list.reactive = true;
+        list.connect('scroll-event', (_actor, event) => {
+            const dir = event.get_scroll_direction();
+            if (dir !== Clutter.ScrollDirection.UP && dir !== Clutter.ScrollDirection.DOWN)
+                return Clutter.EVENT_PROPAGATE;
+            this.page += dir === Clutter.ScrollDirection.UP ? -1 : 1;
+            this.refresh();
+            return Clutter.EVENT_STOP;
+        });
+        this.cells = Array.from({length: 6}, () => {
+            const row = box(list, 'height: 29px;');
+            return [126, 54, 82, 82].map((width, i) => {
+                if (!i)
+                    return label(row, '', 'width: ' + width + 'px; font-size: 12px;');
+                const slot = add(row, new St.Bin({style: 'width: ' + width + 'px;'}));
+                return label(slot, '', 'font-size: 11px; color: ' + [COLORS.pid, this.data.tint, this.data.other][i - 1] + ';');
+            });
+        });
+        const nav = box(this.table, 'spacing: 5px;');
+        this.status = detail(nav, '');
+        this.status.x_expand = true;
+        this.prev = button(nav, '上一页', () => { this.page--; this.refresh(); });
+        this.next = button(nav, '下一页', () => { this.page++; this.refresh(); });
+        this.refresh();
+    }
+
+    refresh() {
+        const data = this.data = this.model.view(this.range, this.search.text, this.column, this.ascending, this.page);
+        this.periods.forEach((control, i) => control.checked = ranges[i] === this.range);
+        this.tabs.forEach((tab, i) => tab.checked = this.model.connection === !!i);
+        this.primary.text = data.primary;
+        this.primary.style = BOLD + 'font-size: 18px; color: ' + data.tint + ';';
+        this.secondary.text = data.secondary;
+        this.secondary.style = 'font-size: 13px; color: ' + data.other + ';';
+        this.axis.text = (this.range === 3600 ? '1 小时' : this.range / 60 + ' 分钟') + '前';
+        this.note.visible = !!data.note;
+        this.note.text = data.note;
+        this.chart.queue_repaint();
+        this.table.visible = data.table;
+        this.fields.visible = !data.table && !!(data.info.length || data.cores.length);
+        const fields = data.info;
+        this.coreGrid.visible = data.cores.length > 0;
+        if (this.cores.length !== data.cores.length) {
+            this.coreGrid.destroy_all_children();
+            this.cores = [];
+            for (let i = 0; i < data.cores.length; i += 4) {
+                const row = box(this.coreGrid, 'spacing: 12px;');
+                row.layout_manager.homogeneous = true;
+                for (let j = i; j < i + 4; j++) {
+                    const col = box(row, 'spacing: 3px;', true);
+                    col.x_expand = true;
+                    if (j >= data.cores.length)
+                        continue;
+                    const header = box(col);
+                    detail(header, '#' + j).x_expand = true;
+                    const value = label(header, '', 'font-size: 11px;');
+                    const bar = drawing(col, 4, (cr, w, h) => meter(cr, w, h, this.data.cores[j], COLORS.cpu));
+                    this.cores.push([value, bar]);
+                }
+            }
+        }
+        this.cores.forEach(([label, bar], i) => {
+            label.text = data.cores[i] < 0 ? '–' : data.cores[i] + '%';
+            bar.queue_repaint();
+        });
+        while (this.info.length < fields.length) {
+            const row = box(this.fields, 'height: 25px; spacing: 6px;');
+            const name = label(row, '', 'font-size: 12px;');
+            name.x_expand = true;
+            this.info.push([name, detail(row, '')]);
+        }
+        this.info.forEach(([name, value], i) => {
+            name.get_parent()!.visible = i < fields.length;
+            [name.text, value.text] = fields[i] ?? ['', ''];
+            name.style = 'font-size: 12px;' + (value.text ? '' : BOLD + 'color: ' + COLORS.link + ';');
+            value.style = 'color: ' + (name.text === '协商速率' ? COLORS.link : COLORS.text) + ';';
+        });
+        if (!data.table)
+            return;
+        this.page = data.page;
+        this.cells.forEach((row, i) => row.forEach((cell, j) => cell.text = data.rows[i]?.[j] ?? ''));
+        this.sort.forEach((control, i) => {
+            (control.child as St.Label).text = data.columns[i];
+            control.checked = this.column === i;
+        });
+        this.status.text = data.status + (data.pages > 1 ? '    ' + (data.page + 1) + '/' + data.pages : '');
+        this.prev.visible = this.next.visible = data.pages > 1;
+        this.prev.reactive = data.page > 0;
+        this.next.reactive = data.page + 1 < data.pages;
+    }
+}
+
 export class Dashboard {
+    private model = new Details();
+    private page?: DetailPage;
+    private pageBody: St.BoxLayout;
+    private stopTraffic?: () => void;
+    private home!: St.Button;
+    private heading!: St.Label;
+    private logo!: St.Icon;
+    private version = 0;
+
     readonly prefs = loadPreferences();
     readonly visible = this.prefs.visible;
     private menu: PanelMenu;
@@ -406,7 +596,7 @@ export class Dashboard {
     private gpu!: Tile;
     private fan!: Tile;
 
-    constructor(menu: PopupMenu.PopupMenu, history: History, onChange: (key: Section | Choice) => void,
+    constructor(menu: PopupMenu.PopupMenu, private history: History, onChange: (key: Section | Choice) => void,
         private onMonitoring: (active: boolean) => void) {
         this.menu = menu as PanelMenu;
         this.onChange = onChange;
@@ -427,6 +617,10 @@ export class Dashboard {
         this.toolbar(root);
         this.settingsPage(pages);
         this.cards(root, history);
+        this.pageBody = box(root, 'spacing: 8px; min-height: 522px;', true);
+        this.pageBody.hide();
+        for (const key of cardKeys)
+            this[key].tile.connect('clicked', () => this.showCard(key));
         this.setupDrag();
         this.listSection = box(root, 'spacing: 8px;', true);
         this.list(this.listSection);
@@ -440,8 +634,11 @@ export class Dashboard {
 
     toolbar(root: St.BoxLayout) {
         const tools = box(root, 'spacing: 8px; padding: 3px 0 5px 3px;');
-        add(tools, icon('rings', 24));
-        label(tools, '系统监控', BOLD + 'font-size: 15px;').x_expand = true;
+        this.home = button(tools, '返回监控', () => this.showCard(), 'back');
+        this.home.hide();
+        this.logo = add(tools, icon('rings', 24));
+        this.heading = label(tools, '系统监控', BOLD + 'font-size: 15px;');
+        this.heading.x_expand = true;
         this.pin = button(tools, '固定面板', () => this.togglePin(), 'pin', true);
         this.pin.connect('notify::checked', () => {
             this.pin.child = icon(this.pin.checked ? 'pin-fill' : 'pin');
@@ -511,6 +708,38 @@ export class Dashboard {
         });
     }
 
+    showCard(key?: Card, connection = false) {
+        this.version++;
+        this.stopTraffic?.();
+        this.stopTraffic = undefined;
+        const same = key && this.model.key === key;
+        this.model.select(key, connection);
+        if (!same) {
+            this.page = undefined;
+            this.pageBody.destroy_all_children();
+        }
+        this.home.visible = this.pageBody.visible = !!key;
+        this.grid.visible = !key && cardKeys.some(k => this.visible[k]);
+        this.listSection.visible = !key && this.visible.processes;
+        this.logo.visible = !key;
+        this.heading.text = key ? SECTIONS[key] + '详情' : '系统监控';
+        this.scroll.vadjustment?.set_value(0);
+        this.confirm(null);
+        if (key) {
+            this.status.text = key === 'network' && !connection ? 'TCP + UDP' : '实时监控';
+            this.page ??= new DetailPage(this.pageBody, this.model, tab => this.showCard(key, tab));
+            this.page.refresh();
+            this.home.grab_key_focus();
+            if (key === 'network' && !connection) {
+                this.stopTraffic = watchTraffic((rows, error) => {
+                    this.model.traffic(rows, error);
+                    this.page?.refresh();
+                });
+            }
+            this.poll(true);
+        }
+    }
+
     showSettings(show: boolean) {
         this.confirm(null);
         if (show) {
@@ -562,10 +791,11 @@ export class Dashboard {
 
     setupDrag() {
         const {actor} = this.menu;
+        // 卡片上的短按进入详情，固定后拖过阈值才移动面板。
         for (const target of [this.handle, this.grid]) {
             const pan = new Clutter.PanGesture();
             pan.set_required_button(Clutter.BUTTON_PRIMARY);
-            pan.set_begin_threshold(0);
+            pan.set_begin_threshold(target === this.grid ? 8 : 0);
             let startX = 0, startY = 0;
             pan.connect('recognize', () => {
                 startX = actor.x;
@@ -602,6 +832,7 @@ export class Dashboard {
 
     togglePin() {
         // 先正常关闭以释放模态抓取，再将固定的弹窗作为非模态面板打开。
+        const {key, connection} = this.model;
         const pinned = this.pin.checked;
         const {actor} = this.menu;
         const {x, y} = actor;
@@ -612,6 +843,8 @@ export class Dashboard {
             this.pin.checked = true;
         }
         this.menu.open({animate: false});
+        if (key)
+            this.showCard(key, connection);
         if (!pinned) {
             // open() 会重新绑定顶栏锚点，解除后才能在刷新和布局变化时保留拖动位置。
             actor.setPosition(null, 0.5);
@@ -737,7 +970,8 @@ export class Dashboard {
         const top = topProcesses(this.processes, this.search.text, this.sort, ROWS);
         this.empty.visible = !top.length;
         this.empty.text = this.processes.length ? '没有匹配的进程' : '正在读取进程…';
-        this.status.text = this.visible.processes ? `${this.processes.length} 个进程` : '';
+        if (!this.page)
+            this.status.text = this.visible.processes ? `${this.processes.length} 个进程` : '';
         const max = top[0]?.[this.sort] || 1;
         this.rows.forEach((row, i) => row.show(top[i], this.sort, max));
     }
@@ -771,6 +1005,9 @@ export class Dashboard {
         this.onMonitoring(active);
         this.processes = [];
         if (!active) {
+            if (this.page)
+                this.showCard();
+            this.model.reset();
             this.monitor?.stop();
             this.monitor = null;
             return;
@@ -782,17 +1019,24 @@ export class Dashboard {
     }
 
     async poll(force = false) {
-        if (!this.menu.isOpen || !this.overview.visible || !this.enabled.length || (this.failed && !force))
+        const {key, connection} = this.model;
+        const page = connection ? 'connection' : key ?? '';
+        const version = this.version;
+        const needsWorker = this.enabled.length || connection || key === 'cpu' || key === 'memory';
+        if (!this.menu.isOpen || !this.overview.visible || !needsWorker || (this.failed && !force))
             return;
         let monitor;
         try {
             this.monitor ??= new Monitor(this.enabled);
             monitor = this.monitor;
-            const sample = await monitor.sample(force ? 0 : this.prefs.interval - 0.05);
-            if (!sample || monitor !== this.monitor)
+            const sample = await monitor.sample(force ? 0 : this.prefs.interval - 0.05, page);
+            if (!sample || monitor !== this.monitor || version !== this.version)
                 return;
             this.failed = false;
             this.updateDevices(sample);
+            this.model.devices(GLib.get_monotonic_time() / 1e6, {...sample,
+                fans: sample.rpm == null ? [] : [sample.rpm]}, sample.processes ?? []);
+            this.page?.refresh();
             if (sample.processes) {
                 this.processes = identify(sample.processes);
                 this.render();
@@ -834,7 +1078,8 @@ export class Dashboard {
         }
     }
 
-    update({cpu, memory, network, rates}: Usage, temperature?: Reading, watts?: Reading, mhz?: Reading) {
+    update(sample: Usage, temperature?: Reading, watts?: Reading, mhz?: Reading) {
+        const {cpu, memory, network, rates} = sample;
         if (this.visible.cpu) {
             [this.cpu.value.text, this.cpuDetail.text] = formatCpu(cpu?.busy, temperature, watts, mhz);
             this.cpu.refresh();
@@ -851,5 +1096,7 @@ export class Dashboard {
             this.down.text = `↓ ${formatRate(rates.down)}`;
             this.network.refresh();
         }
+        this.model.update(sample, this.history, this.cpuDetail.text, this.visible.memory);
+        this.page?.refresh();
     }
 }

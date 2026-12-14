@@ -50,7 +50,7 @@ static NSPoint menuAnchor(NSStatusBarButton *button) {
     FloatingPanel *_panel;
     NSPoint _anchor;
     Dashboard *_dashboard;
-    NSString *_statusTheme;
+    NSString *_statusTheme, *_samplingPage;
     JSValue *_model;
     NSDictionary *_last;
     RingView *_rings;
@@ -145,6 +145,16 @@ static NSPoint menuAnchor(NSStatusBarButton *button) {
 }
 
 - (void)updatePresentation {
+    NSString *page = _dashboard.samplingPage;
+    if (![_samplingPage isEqual:page]) {
+        _samplingPage = page;
+        _generation++;
+        _nextDetail = 0;
+        _samples = 0;
+        if (_dashboard.showingSettings)
+            [self resetDetails];
+        [self poll];
+    }
     BOOL pinned = _dashboard.pinned;
     BOOL keepPosition = pinned && _panel.visible;
     NSSize size = _dashboard.preferredContentSize;
@@ -224,7 +234,7 @@ static NSPoint menuAnchor(NSStatusBarButton *button) {
 }
 
 - (void)tick:(NSTimer *)timer {
-    BOOL open = self.isOpen;
+    BOOL open = self.isOpen && !_dashboard.showingSettings;
     JSValue *plan = [_model invokeMethod:@"plan" withArguments:@[@(_panelDue), @(open)]];
     NSDictionary *sample = ReadUsage([plan[@"cpu"] toBool], [plan[@"memory"] toBool], [plan[@"network"] toBool]);
     JSValue *values = [_model invokeMethod:@"usage" withArguments:@[
@@ -240,12 +250,13 @@ static NSPoint menuAnchor(NSStatusBarButton *button) {
 
 - (void)poll {
     double now = NSProcessInfo.processInfo.systemUptime;
-    if (!self.isOpen || _reading || now < _nextDetail)
+    if (!self.isOpen || _dashboard.showingSettings || _reading || now < _nextDetail)
         return;
     JSValue *visible = _model[@"prefs"][@"visible"];
     BOOL disk = [visible[@"disk"] toBool], gpu = [visible[@"gpu"] toBool], processes = [visible[@"processes"] toBool];
     BOOL cpu = [visible[@"cpu"] toBool], fan = [visible[@"fan"] toBool];
-    if (!disk && !gpu && !processes && !cpu && !fan)
+    NSString *page = _dashboard.samplingPage;
+    if (!page.length && !disk && !gpu && !processes && !cpu && !fan)
         return;
 
     if (!_sensors && (cpu || gpu || fan))
@@ -254,7 +265,7 @@ static NSPoint menuAnchor(NSStatusBarButton *button) {
     _reading = YES;
     NSUInteger generation = _generation;
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
-        NSMutableDictionary *sample = ReadDetails(disk, gpu, processes);
+        NSMutableDictionary *sample = ReadDetails(disk, gpu, processes, page);
         [sensors sampleInto:sample cpu:cpu gpu:gpu fan:fan];
         dispatch_async(dispatch_get_main_queue(), ^{
             self->_reading = NO;

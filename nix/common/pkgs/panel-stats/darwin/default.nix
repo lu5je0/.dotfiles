@@ -35,7 +35,7 @@ stdenv.mkDerivation {
     tsc -p darwin
     esbuild darwin/model.ts --bundle --format=iife --global-name=PanelStats \
       --platform=neutral --target=es2022 --outfile=darwin/panel-stats.js
-    $CC -O2 -Wall -fobjc-arc -weak-lIOReport -framework AppKit -framework QuartzCore -framework SystemConfiguration -framework IOKit -framework JavaScriptCore \
+    $CC -O2 -Wall -fobjc-arc -weak-lIOReport -framework AppKit -framework CoreWLAN -framework QuartzCore -framework SystemConfiguration -framework IOKit -framework JavaScriptCore \
       darwin/main.m darwin/Login.m darwin/Dashboard.m darwin/Sampler.m darwin/Sensors.m -o panel-stats
     runHook postBuild
   '';

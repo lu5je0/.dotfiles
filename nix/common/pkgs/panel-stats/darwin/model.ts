@@ -1,10 +1,12 @@
+import {Details} from '../shared/details.ts';
+import type {Extra, IOProcess, Traffic} from '../shared/details.ts';
 import {
     addPoint, cardKeys, chartReader, COLORS, formatBytes, formatCpu, formatGpu, formatMemory, formatRate,
     INTERVALS, memorySample, PANEL, preferences, processDisplay, RING_WIDTH, ringTargets,
     samplingPlan, sectionKeys, SECTIONS, topProcesses, updateUsage, WORKER_SECTIONS,
 } from '../shared/stats.ts';
 import type {
-    Card, Charts, CpuCounters, DiskRates, NetworkCounters, Process, Reading, SavedPreferences, Section, Sort, Usage,
+    Card, Charts, CpuCounters, DiskRates, NetworkCounters, Reading, SavedPreferences, Section, Sort, Usage,
 } from '../shared/types.ts';
 
 type RawUsage = {
@@ -13,8 +15,9 @@ type RawUsage = {
     network?: Record<string, NetworkCounters>;
 };
 type Disks = Record<string, Record<string, number>>;
-type ProcessCounter = Omit<Process, 'cpu'> & {seconds: number};
-type Devices = {
+type ProcessCounter = Omit<IOProcess, 'cpu'> & {seconds: number};
+type Devices = Extra & {
+    traffic?: string;
     disks?: Disks;
     processes?: ProcessCounter[];
     free?: number;
@@ -50,6 +53,22 @@ function watts(before: Devices | null, after: Devices, key: 'cpuJoules' | 'gpuJo
     return start != null && end != null && end >= start && elapsed >= 0.1 ? (end - start) / elapsed : null;
 }
 
+type NetworkProcess = {name: string; pid: number; rx: number; tx: number};
+
+// nettop 的首列可带时间戳，进程名本身也可以包含点号、逗号和空格。
+export function networkProcesses(csv: string) {
+    const result = new Map<number, NetworkProcess>();
+    for (const line of csv.split('\n')) {
+        const row = line.trim().match(/^(?:[\d:.]+,|,)?(.+)\.(\d+),(\d+),(\d+),?$/);
+        if (!row)
+            continue;
+        const pid = Number(row[2]);
+        const old = result.get(pid);
+        result.set(pid, {pid, name: row[1], rx: Number(row[3]) + (old?.rx ?? 0), tx: Number(row[4]) + (old?.tx ?? 0)});
+    }
+    return result;
+}
+
 export function createModel(saved?: SavedPreferences) {
     const prefs = preferences(saved);
     const {visible} = prefs;
@@ -61,9 +80,19 @@ export function createModel(saved?: SavedPreferences) {
     let cpuPower: Reading = null, gpuPower: Reading = null, rpm: Reading = null;
     let processMap: Map<number, ProcessCounter> | null = null;
     let detailTime = 0;
-    let rows: Process[] = [];
+    let rows: IOProcess[] = [];
+    const page = new Details();
+    let previousNet = new Map<number, NetworkProcess>();
+
+    function select(key?: Card, connection = false) {
+        page.select(key, connection);
+        previousNet.clear();
+    }
 
     function resetDetails() {
+        page.reset();
+        previousNet.clear();
+        history.cpu.length = 0;
         devices = disk = processMap = null;
         detailTime = 0;
         rows = [];
@@ -87,8 +116,10 @@ export function createModel(saved?: SavedPreferences) {
             time, counters: raw.cpu,
             memory: raw.memory && memorySample(raw.memory.used, raw.memory.total),
             network: plan.network ? new Map(Object.entries(raw.network ?? {})) : null,
-        });
+        }, open);
         const {cpu, memory} = sample;
+        if (open)
+            page.update(sample, history, formatCpu(cpu?.busy, devices?.cpuTemperature, cpuPower, devices?.cpuMHz)[1], visible.memory);
         if (panelDue)
             return {cpu: cpu?.busy, memory: memory?.percent,
                 label: `CPU ${percent(cpu?.busy)}，内存 ${percent(memory?.percent)}`};
@@ -112,6 +143,21 @@ export function createModel(saved?: SavedPreferences) {
             return {...row, cpu};
         });
         processMap = new Map(counters.map(row => [row.pid, row]));
+        if (page.key === 'network' && !page.connection) {
+            const current = networkProcesses(sample.traffic ?? '');
+            const traffic: Traffic[] = [];
+            for (const {name, pid, rx, tx} of current.values()) {
+                const old = previousNet.get(pid);
+                if (!old || old.name !== name || elapsed <= 0 || rx < old.rx || tx < old.tx)
+                    continue;
+                if (rx > old.rx || tx > old.tx)
+                    traffic.push({name, pid, up: (tx - old.tx) / elapsed, down: (rx - old.rx) / elapsed});
+            }
+            page.traffic(traffic, sample.traffic == null ? '无法读取 nettop 数据' : '');
+            previousNet = current;
+        }
+        page.devices(time, {...sample, disk, rpm, gpu: {busy: sample.gpu, vram: sample.gpuMemory,
+            temperature: sample.gpuTemperature, watts: gpuPower}}, rows);
         devices = sample;
         detailTime = time;
     }
@@ -151,7 +197,9 @@ export function createModel(saved?: SavedPreferences) {
         });
     }
 
-    return {prefs, toggle, usage, details, resetDetails, processes, cards,
+    return {prefs, toggle, usage, details, resetDetails, processes, cards, select,
+        view: (seconds: number, query: string, column: number, ascending: boolean, offset: number) =>
+            page.view(seconds, query, column, ascending, offset),
         panel: PANEL, colors: COLORS, count: () => rows.length,
         sectionKeys, sections: SECTIONS, intervals: INTERVALS,
         plan: (panelDue: boolean, open: boolean) => samplingPlan(visible, panelDue, open),
