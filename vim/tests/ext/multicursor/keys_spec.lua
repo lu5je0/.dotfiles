@@ -16,6 +16,7 @@ local function nvim_bin()
 end
 
 local rtp = vim.fn.fnamemodify(debug.getinfo(1, 'S').source:sub(2), ':p:h:h:h:h')
+local input = dofile(rtp .. '/tests/ext/multicursor/input.lua')
 
 local chan = vim.fn.jobstart({ nvim_bin(), '--embed', '--headless', '-u', 'NONE', '-i', 'NONE', '-n', '--cmd', 'set rtp+=' .. rtp }, { rpc = true })
 if chan <= 0 then
@@ -31,10 +32,8 @@ local function lua(code)
   return req('nvim_exec_lua', code, {})
 end
 
---- Sends real (typed) keys, then waits for a blocking RPC in the child.
 local function feed(keys)
-  req('nvim_input', keys)
-  lua('return nil')
+  input.feed(chan, keys)
 end
 
 local function esc()
@@ -55,11 +54,7 @@ local function reset(buf_lines, cursor)
       vim.api.nvim_buf_set_lines(0, 0, -1, true, %s)
       vim.api.nvim_win_set_cursor(0, %s)
     ]]):format(buf_lines, cursor))
-  -- 清 namespace 会异步触发 enable(false) → sync_cl_map。等一拍，让卸载/还原完成，
-  -- 否则上一条用例遗留的 buffer-local <C-l> 会污染下一条。
-  vim.wait(60, function()
-    return false
-  end)
+  input.settle(chan)
 end
 
 local function marks()
@@ -179,6 +174,29 @@ run('<C-n> 连按多次不会指数增长（无重入级联）', function()
   feed('ciwZ')
   esc()
   assert_eq(lines(), 'Z.a|x Z.b|Z.c|x Z.d|Z.e|x Z.f')
+end)
+
+run('同一批输入中的连续按键都从上一次的位置继续', function()
+  reset([[{'foo one','foo two','foo three','foo four'}]], '{1, 0}')
+  feed('<C-n><C-n><C-n>')
+  assert_eq(marks(), '1:0,2:0,3:0')
+  assert_eq(cursor(), '{ 4, 0 }')
+  feed('ciwBAR<Esc>')
+  assert_eq(lines(), 'BAR one|BAR two|BAR three|BAR four')
+
+  reset([[{'abc','def','ghi'}]], '{1, 1}')
+  feed('<M-n><M-n>')
+  assert_eq(marks(), '1:1,2:1')
+  assert_eq(cursor(), '{ 3, 1 }')
+end)
+
+run('同一批输入末尾的 <C-l> 清除已排队的新增光标', function()
+  reset([[{'foo one','foo two','foo three'}]], '{1, 0}')
+  feed('<C-n>')
+  feed('<C-n><C-l>')
+  assert_eq(marks(), '')
+  assert_eq(cursor(), '{ 3, 0 }')
+  assert_eq(lua('return vim.bo.follow'), false)
 end)
 
 run('c 后 undo 保留 primary cursor', function()
@@ -396,9 +414,6 @@ run('<C-p>/<C-x> 仅在会话期间挂载', function()
   assert_eq(session_key_mounted('<C-p>'), true)
   assert_eq(session_key_mounted('<C-x>'), true)
   feed('<C-l>')
-  vim.wait(60, function()
-    return false
-  end)
   assert_eq(session_key_mounted('<C-p>'), false)
   assert_eq(session_key_mounted('<C-x>'), false)
 end)
@@ -456,9 +471,6 @@ run('会话结束后 <C-p>/<C-x> 还原成原映射', function()
   lua([[vim.keymap.set('n', '<C-x>', function() end, { buffer = 0, desc = 'OLD-cx' })]])
   feed('Q')
   feed('<C-l>')
-  vim.wait(60, function()
-    return false
-  end)
   local got = lua([[
     local o = {}
     for _, m in ipairs(vim.api.nvim_buf_get_keymap(0, 'n')) do
@@ -502,9 +514,6 @@ run('有 cursor 时 <leader>gu 仍是原映射并正常执行', function()
   feed(',gu')
   assert_eq(lua([[return _G.__hit]]), true, 'original reset callback runs')
   feed('<C-l>')
-  vim.wait(60, function()
-    return false
-  end)
   lua([[pcall(vim.keymap.del, 'n', '<leader>gu', { buffer = 0 })]])
 end)
 

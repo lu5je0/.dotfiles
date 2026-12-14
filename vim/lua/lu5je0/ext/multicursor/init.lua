@@ -154,17 +154,19 @@ local function visual_pattern()
   return '\\V' .. vim.fn.escape(text, '\\/')
 end
 
---- <C-n>：把当前位置留成一个 normal-mode cursor，primary 跳到下一个匹配，
---- 并开启 follow-mode。后续按 `ciw` 等原生 operator+motion 同时编辑各 cursor。
----
---- 整体必须 schedule：函数最终停在 normal mode 且开启 follow；若在当前 typed CmdAtom 内
---- 移动光标，上游会把整个 mapping LHS replay 到每个 cursor，导致数量级联。
-local busy = false
+-- 在 typed CmdAtom 结束后按输入顺序执行，每次都读取前一次操作完成后的光标位置。
+local function scheduled(action)
+  return function()
+    local win, buf = vim.api.nvim_get_current_win(), vim.api.nvim_get_current_buf()
+    vim.schedule(function()
+      if vim.api.nvim_get_current_win() == win and vim.api.nvim_get_current_buf() == buf then
+        action()
+      end
+    end)
+  end
+end
 
 local function ctrl_n()
-  if busy then
-    return
-  end
   local visual = vim.fn.mode():find('[vV\22]') ~= nil
   local buf = vim.api.nvim_get_current_buf()
   local pat = mc.active() and session_patterns[buf] or (visual and (visual_pattern() or word_pattern()) or word_pattern())
@@ -174,37 +176,29 @@ local function ctrl_n()
   remember_pattern(pat)
   local orig = visual and visual_start() or nil
 
-  busy = true
-  vim.schedule(function()
-    local pos = find_next(pat)
-    if not pos then
-      busy = false
-      vim.notify('multicursor: no next match', vim.log.levels.INFO)
-      return
+  local pos = find_next(pat)
+  if not pos then
+    vim.notify('multicursor: no next match', vim.log.levels.INFO)
+    return
+  end
+  if visual then
+    vim.cmd('normal! ' .. vim.keycode('<Esc>'))
+  else
+    -- 非 visual 时留下的是「光标下的词」：用 pattern 自身反向搜索取词首。
+    -- 光标停在词中间（如 `f|oo`）时直接取 `nvim_win_get_cursor()` 会得到词中间的列，
+    -- 原生 `matches()` 将 cursor 放在整词第一个字符。
+    local start = find_next(pat, 'bcnW')
+    if start then
+      orig = { start[1], start[2] - 1 }
     end
-    if visual then
-      vim.cmd('normal! ' .. vim.keycode('<Esc>'))
-    elseif not orig then
-      -- 非 visual 时留下的是「光标下的词」：用 pattern 自身反向搜索取词首。
-      -- 光标停在词中间（如 `f|oo`）时直接取 `nvim_win_get_cursor()` 会得到词中间的列，
-      -- 原生 `matches()` 将 cursor 放在整词第一个字符。
-      local start = find_next(pat, 'bcnW')
-      if start then
-        orig = { start[1], start[2] - 1 }
-      end
-    end
-    place_cursor(pos, orig)
-    vim.cmd('normal! 1q=')
-    session_patterns[buf] = pat
-    busy = false
-  end)
+  end
+  place_cursor(pos, orig)
+  vim.cmd('normal! 1q=')
+  session_patterns[buf] = pat
 end
 
 --- \A：在所有匹配处添加 cursor，保留距离原位置最近的一处作为 primary。
 local function select_all()
-  if busy then
-    return
-  end
   local visual = vim.fn.mode():find('[vV\22]') ~= nil
   local buf = vim.api.nvim_get_current_buf()
   local pat = mc.active() and session_patterns[buf] or (visual and (visual_pattern() or word_pattern()) or word_pattern())
@@ -214,37 +208,32 @@ local function select_all()
   remember_pattern(pat)
   local orig = visual and visual_start() or vim.api.nvim_win_get_cursor(0)
 
-  busy = true
-  vim.schedule(function()
-    if visual then
-      vim.cmd('normal! ' .. vim.keycode('<Esc>'))
+  if visual then
+    vim.cmd('normal! ' .. vim.keycode('<Esc>'))
+  end
+  local positions = find_all(pat)
+  if #positions == 0 then
+    return
+  end
+  local primary, distance = 1, math.huge
+  for i, pos in ipairs(positions) do
+    local d = math.abs(pos[1] - orig[1]) * 10000 + math.abs(pos[2] - orig[2])
+    if d < distance then
+      primary, distance = i, d
     end
-    local positions = find_all(pat)
-    if #positions == 0 then
-      busy = false
-      return
+  end
+  pause_follow()
+  clear()
+  vim.api.nvim_win_set_cursor(0, positions[primary])
+  for i, pos in ipairs(positions) do
+    if i ~= primary then
+      add_cursor(pos)
     end
-    local primary, distance = 1, math.huge
-    for i, pos in ipairs(positions) do
-      local d = math.abs(pos[1] - orig[1]) * 10000 + math.abs(pos[2] - orig[2])
-      if d < distance then
-        primary, distance = i, d
-      end
-    end
-    pause_follow()
-    clear()
-    vim.api.nvim_win_set_cursor(0, positions[primary])
-    for i, pos in ipairs(positions) do
-      if i ~= primary then
-        add_cursor(pos)
-      end
-    end
-    if #positions > 1 then
-      vim.cmd('normal! 1q=')
-      session_patterns[buf] = pat
-    end
-    busy = false
-  end)
+  end
+  if #positions > 1 then
+    vim.cmd('normal! 1q=')
+    session_patterns[buf] = pat
+  end
 end
 
 --- 会话里所有 cursor 的位置：primary（窗口光标）+ 各 anchor。
@@ -303,18 +292,6 @@ local function remove_current()
   return true
 end
 
---- <C-p>：移除当前光标。
-local function remove_region()
-  if busy then
-    return
-  end
-  busy = true
-  vim.schedule(function()
-    remove_current()
-    busy = false
-  end)
-end
-
 --- <C-x>：跳过当前 region（primary 所在处）并选下一个匹配。
 ---
 --- 丢弃 primary 的当前位置，并将其移动到下一个匹配。
@@ -322,9 +299,6 @@ end
 ---   例：anchors=[foo1], primary=foo2  →  skip  →  anchors=[foo1], primary=foo3
 --- 找不到下一个时保持现状并提示（不环绕）。
 local function skip_region()
-  if busy then
-    return
-  end
   local buf = vim.api.nvim_get_current_buf()
   local pat = session_patterns[buf] or vim.fn.getreg('/')
   if pat == '' then
@@ -332,43 +306,31 @@ local function skip_region()
     return
   end
 
-  busy = true
-  vim.schedule(function()
-    local c = vim.api.nvim_win_get_cursor(0)
-    local line = vim.api.nvim_buf_get_lines(0, c[1] - 1, c[1], true)[1] or ''
-    local view = vim.fn.winsaveview()
-    vim.api.nvim_win_set_cursor(0, { c[1], math.min(c[2] + 1, #line) })
-    local pos = vim.fn.searchpos(pat, 'W')
-    vim.fn.winrestview(view)
-    vim.api.nvim_win_set_cursor(0, c)
+  local c = vim.api.nvim_win_get_cursor(0)
+  local line = vim.api.nvim_buf_get_lines(0, c[1] - 1, c[1], true)[1] or ''
+  local view = vim.fn.winsaveview()
+  vim.api.nvim_win_set_cursor(0, { c[1], math.min(c[2] + 1, #line) })
+  local pos = vim.fn.searchpos(pat, 'W')
+  vim.fn.winrestview(view)
+  vim.api.nvim_win_set_cursor(0, c)
 
-    if pos[1] == 0 then
-      busy = false
-      vim.notify('multicursor: no more matches', vim.log.levels.INFO)
-      return
-    end
+  if pos[1] == 0 then
+    vim.notify('multicursor: no more matches', vim.log.levels.INFO)
+    return
+  end
 
-    if vim.fn.mode():find('[vV\22]') then
-      vim.cmd('normal! ' .. vim.keycode('<Esc>'))
-    end
-    pause_follow()
-    vim.api.nvim_win_set_cursor(0, { pos[1], pos[2] - 1 })
-    if mc.active() then
-      vim.cmd('normal! 1q=')
-    end
-    busy = false
-  end)
+  if vim.fn.mode():find('[vV\22]') then
+    vim.cmd('normal! ' .. vim.keycode('<Esc>'))
+  end
+  pause_follow()
+  vim.api.nvim_win_set_cursor(0, { pos[1], pos[2] - 1 })
+  if mc.active() then
+    vim.cmd('normal! 1q=')
+  end
 end
 
 --- <M-n>：在下方同列加一个 cursor（保持 virtual column），并开启 follow-mode。
----
---- 与 `<C-n>` 同一套原理：先关 follow -> 移光标 -> 再开 follow，
---- 避免命中 `follow && map_moved && !Visual.active` 级联。这里额外包一层 vim.schedule：
---- `<M-n>` 不经 visual 模式，schedule 能让整块不落进当次 CmdAtom，实测最稳。
 local function alt_n()
-  if busy then
-    return
-  end
   local cur = vim.api.nvim_win_get_cursor(0)
   local next_line = cur[1] + 1
   if next_line > vim.api.nvim_buf_line_count(0) then
@@ -376,20 +338,16 @@ local function alt_n()
   end
 
   local vcol = vim.fn.virtcol('.')
-  busy = true
-  vim.schedule(function()
-    pause_follow()
-    local col = vim.fn.virtcol2col(0, next_line, vcol)
-    if col <= 0 then
-      -- 下一行更短：落到该行行尾。
-      local text = vim.api.nvim_buf_get_lines(0, next_line - 1, next_line, true)[1] or ''
-      col = #text + 1
-    end
-    add_cursor(cur)
-    vim.api.nvim_win_set_cursor(0, { next_line, col - 1 })
-    vim.cmd('normal! 1q=')
-    busy = false
-  end)
+  pause_follow()
+  local col = vim.fn.virtcol2col(0, next_line, vcol)
+  if col <= 0 then
+    -- 下一行更短：落到该行行尾。
+    local text = vim.api.nvim_buf_get_lines(0, next_line - 1, next_line, true)[1] or ''
+    col = #text + 1
+  end
+  add_cursor(cur)
+  vim.api.nvim_win_set_cursor(0, { next_line, col - 1 })
+  vim.cmd('normal! 1q=')
 end
 
 --- <C-l>：multicursor 会话存在时清除光标（并 nohlsearch）。
@@ -461,7 +419,7 @@ local function capture_buf_map(buf, lhs, mode)
   return nil
 end
 
-function unmount_cl(buf_override, saved_override)
+local function unmount_cl(buf_override, saved_override)
   local buf = buf_override or cl_buf
   local saved = saved_override or cl_saved
   if buf == nil then
@@ -480,8 +438,8 @@ end
 --- 会话期间额外挂载的 buffer-local 键（<C-p>/<C-x>）。
 --- 它们只在会话中有意义，所以和 <C-l> 一样做成懒挂载 + 退出时还原。
 local SESSION_KEYS = {
-  { key = '<C-p>', fn = remove_region, desc = 'multicursor: remove region' },
-  { key = '<C-x>', fn = skip_region, desc = 'multicursor: skip region' },
+  { key = '<C-p>', fn = scheduled(remove_current), desc = 'multicursor: remove region' },
+  { key = '<C-x>', fn = scheduled(skip_region), desc = 'multicursor: skip region' },
 }
 local session_saved = {} ---@type table<string, table?> lhs -> 被覆盖的原 buffer-local 映射
 local session_buf = nil ---@type integer? 当前挂着会话键的 buffer
@@ -521,22 +479,14 @@ local function mount_session_keys(buf)
     vim.keymap.set('x', item.key, item.fn, opts)
   end
 end
---- 同时提供 n/x 映射：本模块以 normal-mode cursor 为主，但仍允许从用户自己的 visual
---- 选区开始会话；两种模式都可直接清除。
----
---- 注意顺序：先 unmount_cl() 再 clear()。因为 clear() 会触发上游 enable(false)
---- → sync_cl_map → unmount_cl，那时 cl_buf 已被置 nil，cl_saved 已在第一次
---- unmount 中被清掉，还原就丢了。先手动卸载并还原，再 clear。
+
+local sync_cl_map
+
+-- 清除和添加光标按同一顺序调度，避免先清空会话再执行队列里的添加操作。
 local function cl_action()
   vim.cmd('normal! ' .. vim.keycode('<Esc>'))
 
-  -- 关键：**不能在本回调里删正在执行的那个 <C-l> 映射**。实测在映射回调中
-  -- vim.keymap.del 掉自己会让回调立即中止（后面的语句不再执行）。
-  -- 所以这里只做「清除 + 记住要还原什么」，实际的 del/restore 全部交给
-  -- clear() 触发的 enable(false) → scheduled sync_cl_map（它不在本回调栈上）。
-  --
-  -- 但 enable(false) 里 sync_cl_map 已经看不到 cl_buf/session_buf（已被置 nil），
-  -- 所以先把它们「寄存」到 pending，让 sync_cl_map 用后再清。
+  -- 保存旧映射，等 enable(false) 触发 sync_cl_map 后再统一恢复。
   if mc.active() then
     pending_unmount = {
       cl = cl_buf and { buf = cl_buf, saved = cl_saved } or nil,
@@ -544,6 +494,7 @@ local function cl_action()
     }
     cl_buf, cl_saved = nil, nil
     session_buf, session_saved = nil, {}
+    pause_follow()
     clear()
     vim.cmd('nohlsearch')
   else
@@ -562,14 +513,12 @@ local function mount_cl(buf)
   local existing = capture_buf_map(buf, CL_KEY, 'n')
   cl_saved = existing and { buf = buf, map = existing, mode = 'n' } or nil
   local opts = { buffer = buf, nowait = true, silent = true, desc = 'multicursor: clear cursors' }
-  vim.keymap.set('n', CL_KEY, cl_action, opts)
-  vim.keymap.set('x', CL_KEY, cl_action, opts)
+  vim.keymap.set({ 'n', 'x' }, CL_KEY, scheduled(cl_action), opts)
 end
 
 --- 会话状态变化时同步 <C-l> 与其它会话键（当前 buffer）。
 --- 用 `mc.active()` 判断；cursor 是 per-buffer 的，所以还要在 BufEnter 等边界重查。
-local function sync_cl_map()
-  -- 先消化 cl_action 寄存的待卸载状态（它自己不能在本回调里删映射，见 cl_action）。
+sync_cl_map = function()
   if pending_unmount then
     local p = pending_unmount
     pending_unmount = nil
@@ -644,9 +593,9 @@ function M.setup()
     end,
   })
 
-  vim.keymap.set({ 'n', 'x' }, '<C-n>', ctrl_n, { silent = true, desc = 'multicursor: add next match' })
-  vim.keymap.set('n', '<M-n>', alt_n, { silent = true, desc = 'multicursor: add cursor below' })
-  vim.keymap.set({ 'n', 'x' }, '\\A', select_all, { silent = true, desc = 'multicursor: add all matches' })
+  vim.keymap.set({ 'n', 'x' }, '<C-n>', scheduled(ctrl_n), { silent = true, desc = 'multicursor: add next match' })
+  vim.keymap.set('n', '<M-n>', scheduled(alt_n), { silent = true, desc = 'multicursor: add cursor below' })
+  vim.keymap.set({ 'n', 'x' }, '\\A', scheduled(select_all), { silent = true, desc = 'multicursor: add all matches' })
 end
 
 return M

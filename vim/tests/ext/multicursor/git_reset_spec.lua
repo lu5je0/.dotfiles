@@ -1,6 +1,7 @@
 -- Real-key regressions: edit with native multicursors, then reset through the actual Git/DiffBase mappings.
 -- Usage: cd vim && nvim --headless -u NONE -i NONE -n -l tests/ext/multicursor/git_reset_spec.lua
 local rtp = vim.fn.fnamemodify(debug.getinfo(1, 'S').source:sub(2), ':p:h:h:h:h')
+local input = dofile(rtp .. '/tests/ext/multicursor/input.lua')
 
 local plugin = vim.fn.stdpath('data') .. '/lazy/gitsigns.nvim'
 local children, repos = {}, {}
@@ -43,8 +44,7 @@ local function child(backend, original, fileformat)
     return vim.rpcrequest(chan, 'nvim_exec_lua', code, args or {})
   end
   function c.feed(keys)
-    vim.rpcrequest(chan, 'nvim_input', keys)
-    c.lua('return nil')
+    input.feed(chan, keys)
   end
   function c.wait(code, args)
     if not vim.wait(5000, function() return c.lua(code, args) end, 25) then
@@ -89,7 +89,10 @@ local function child(backend, original, fileformat)
     end
   ]], { rtp, plugin, repo, backend, original })
   if backend == 'gitsigns' then
-    c.wait([[return vim.b.gitsigns_head ~= nil]])
+    c.wait([[
+      local entry = require('gitsigns.cache').cache[vim.api.nvim_get_current_buf()]
+      return entry ~= nil and entry.compare_text ~= nil and vim.fn.maparg(',gu', 'n') ~= ''
+    ]])
   end
   return c
 end
