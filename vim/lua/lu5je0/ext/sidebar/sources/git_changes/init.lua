@@ -1,5 +1,6 @@
 -- Git Changes source (Changes / Staged / Unstaged / Untracked).
 local state = require('lu5je0.ext.sidebar.state')
+local config = require('lu5je0.ext.sidebar.config')
 local lifecycle = require('lu5je0.ext.sidebar.lifecycle')
 local tabs = require('lu5je0.ext.sidebar.tabs')
 local folds = require('lu5je0.ext.sidebar.folds')
@@ -467,25 +468,15 @@ end
 
 -- ── locate ──────────────────────────────────────────────
 
+function M.prepare_locate(target)
+  if target.source_win ~= state.win then return end
+  local source = state[config.tabs[state.active_tab_idx].id]
+  local item = view.current_item(source.display_items)
+  target.path = item and item.type == 'file' and item.node.abs_path or nil
+end
+
 function M.locate(ctx, target)
-  local ts = ctx.state.git_changes
-  if not ts._first_located then
-    ts._first_located = true
-    M.locate_first_file()
-  elseif vim.fn.filereadable(target.path) == 1 then
-    M.locate_file(target.path)
-  else
-    M.render()
-  end
-end
-
-function M.locate_file(filepath)
-  locate_mod.locate_file(filepath, M.render, M.refresh, M.find_section_for_line)
-end
-
--- Cursor on the first changed file; used on the first entry to this tab.
-function M.locate_first_file()
-  locate_mod.locate_first_file(M.render, M.refresh)
+  locate_mod.locate(ctx, target.path, M.render)
 end
 
 -- Keep the logical cursor on the same item across redraws and compression.
@@ -629,7 +620,7 @@ function M.keymaps()
     { 'l', M.open_node, desc = 'Open node' },
     { '<cr>', M.open_node, desc = 'Open node' },
     { 'h', M.close_node, desc = 'Close node' },
-    { 'a', git_ops.stage_file, desc = 'Stage file' },
+    { 'a', git_ops.stage_item, desc = 'Stage file or directory' },
     { 'A', git_ops.stage_section, desc = 'Stage section' },
     { 'u', git_ops.undo_last_action, desc = 'Undo' },
     { '<C-r>', git_ops.redo_last_action, desc = 'Redo' },

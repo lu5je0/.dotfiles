@@ -13,8 +13,8 @@ local original_tab = vim.api.nvim_get_current_tabpage()
 local fixture = vim.fn.tempname()
 local system = vim.system
 
-local function run(argv)
-  local result = system(argv, { cwd = fixture, text = true }):wait()
+local function run(argv, cwd)
+  local result = system(argv, { cwd = cwd or fixture, text = true }):wait()
   assert(result.code == 0, result.stderr)
 end
 
@@ -27,6 +27,28 @@ local function has_path(section, path)
     return entry.path == path
   end)
 end
+
+r.run('gs locates the editor file after initial and stale Git status loads', function()
+  local repo = fixture .. '-locate'
+  vim.fn.mkdir(repo, 'p')
+  run({ 'git', 'init', '-q' }, repo)
+  vim.fn.writefile({ 'first' }, repo .. '/a.txt')
+  vim.cmd.tabnew()
+  vim.cmd.tcd(repo)
+  sidebar.setup()
+  for _, name in ipairs({ 'b.txt', 'c.txt' }) do
+    vim.fn.writefile({ name }, repo .. '/' .. name)
+    vim.cmd.edit(name)
+    vim.cmd([[normal \gs]])
+    wait_for(function()
+      local item = state.git_changes.display_items[vim.fn.line('.')]
+      return item and item.node.rel_path == name
+    end, 'Changes did not locate ' .. name)
+    vim.cmd('normal q')
+  end
+  vim.cmd.tabclose()
+  vim.fn.delete(repo, 'rf')
+end)
 
 r.run('Changes picks up external additions and edits while visible', function()
   vim.fn.mkdir(fixture .. '/sub/deep', 'p')

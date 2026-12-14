@@ -61,11 +61,11 @@ local function effective_section_for_file(section_key, node)
   end
 end
 
-local function get_file_item()
+local function get_change_item()
   if not state:is_open() then return nil, nil end
   local line = vim.api.nvim_win_get_cursor(state.win)[1]
   local item = state.git_changes.display_items[line]
-  if not item or item._is_section or not item.node or item.type ~= 'file' then
+  if not item or item._is_section or not item.node then
     return nil, nil
   end
   return item, find_section_for_line(line)
@@ -109,38 +109,14 @@ local function stage_paths(paths, section)
   return true
 end
 
--- ── stage file (a) ──────────────────────────────────────
+-- ── stage (a / A) ───────────────────────────────────────
 
-function M.stage_file()
-  local item, section_key = get_file_item()
-  if not item then return end
-  local node = item.node
-  local eff = effective_section_for_file(section_key, node)
-
-  if eff == 'staged' then
-    vim.notify('Already staged', vim.log.levels.INFO)
-    return
-  end
-
-  local path = node.rel_path or node.name
-  if not stage_paths({ path }, eff) then return end
-  vim.notify('Staged ' .. path, vim.log.levels.INFO)
-  refresh()
-end
-
--- ── stage section (A) ───────────────────────────────────
-
-function M.stage_section()
-  local section_key = get_section_key()
-  if not section_key then return end
-
-  local sections = state.git_changes.sections
-  local files = sections[section_key] or {}
+local function stage_files(files, section_key)
   local paths = {}
   for _, file in ipairs(files) do
     local x, y = (file.xy or ''):sub(1, 1), (file.xy or ''):sub(2, 2)
     if x == '?' or (y ~= ' ' and y ~= '?') then
-      paths[#paths + 1] = file.path
+      paths[#paths + 1] = file.rel_path or file.path
     end
   end
 
@@ -150,8 +126,29 @@ function M.stage_section()
   end
 
   if not stage_paths(paths, section_key) then return end
-  vim.notify(string.format('Staged %d files', #paths), vim.log.levels.INFO)
+  local subject = #paths == 1 and paths[1] or (#paths .. ' files')
+  vim.notify('Staged ' .. subject, vim.log.levels.INFO)
   refresh()
+end
+
+function M.stage_item()
+  local item, section = get_change_item()
+  if not item or not section or section == 'stashes' then return end
+  if section == 'staged' then
+    vim.notify('Already staged', vim.log.levels.INFO)
+    return
+  end
+  if item.type == 'file' then
+    stage_files({ item.node }, effective_section_for_file(section, item.node))
+  elseif item.type == 'dir' then
+    stage_files(collect_files_under(item.node), section)
+  end
+end
+
+function M.stage_section()
+  local section = get_section_key()
+  if not section then return end
+  stage_files(state.git_changes.sections[section] or {}, section)
 end
 
 -- ── discard (x / X) ────────────────────────────────────
@@ -214,8 +211,8 @@ local function discard(files, section, label)
 end
 
 function M.unstage_file()
-  local item, section = get_file_item()
-  if not item then return end
+  local item, section = get_change_item()
+  if not item or item.type ~= 'file' then return end
   if effective_section_for_file(section, item.node) ~= 'staged' then
     vim.notify('Not staged', vim.log.levels.INFO)
     return
@@ -224,11 +221,8 @@ function M.unstage_file()
 end
 
 function M.discard_file()
-  if not state:is_open() then return end
-  local line = vim.api.nvim_win_get_cursor(state.win)[1]
-  local item = state.git_changes.display_items[line]
-  if not item or item._is_section or not item.node then return end
-  local section = find_section_for_line(line)
+  local item, section = get_change_item()
+  if not item then return end
   if item.type == 'file' then
     discard({ item.node }, section, 'discarded')
   elseif item.type == 'dir' then

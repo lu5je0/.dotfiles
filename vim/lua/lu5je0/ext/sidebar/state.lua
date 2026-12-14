@@ -105,7 +105,7 @@ local function new_tab_state(tabpage)
       refresh_timer = nil,
       stash_folds = { pending = false, expand_dirs = nil },
       _is_loading = false,
-      _first_located = false,   -- first <leader>gs entry on this tabpage parks on the first changed file
+      _first_located = false,   -- fall back to the first change only on the first <leader>gs
     },
 
     history = {

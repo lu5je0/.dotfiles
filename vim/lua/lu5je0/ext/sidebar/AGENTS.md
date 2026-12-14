@@ -40,7 +40,7 @@ sidebar/
 │   ├── git_changes/
 │   │   ├── init.lua          -- git_changes source 门面
 │   │   ├── parser.lua        -- parse_git_status / files_to_tree_nodes / git_root 缓存（自失效）
-│   │   └── locate.lua        -- do_locate / do_locate_first 实现
+│   │   └── locate.lua        -- 按路径展开并定位变更文件
 │   ├── history/
 │   │   ├── init.lua          -- History source：提交树、勾选、历史 diff 目标与 open 入口
 │   │   ├── author_filter.lua -- 作者姓名和邮箱补全
@@ -92,9 +92,8 @@ Git 操作由 `ext/git/common/git-ops.lua` 管理日志、撤销和重做，`ind
 ## 快捷键
 
 - History 展开提交后，在文件或目录行按 `yn` 复制名称，按 `yp` 复制绝对路径。合并显示的目录行取末级目录。
-- `<leader>gs` 打开/定位 Git Changes tab（`locate_in_tab('git_changes')`）。
+- `<leader>gs` 切到 Git Changes，优先定位 Sidebar 光标下的文件或编辑窗口的当前文件。按仓库相对路径匹配 Changes，命中时展开分组和沿途目录。未命中时不添加临时条目，仅每个 tabpage 首次定位时回退到第一个变更文件。
 - `<leader>fu` 打开或聚焦 Undo。分支图复用 History 的 Tig 字形和配色，当前版本号用亮色加粗，淡色相对时间和 `S/s` 保存标记在右侧对齐。`Enter` 或 `l` 切到选中节点，`J` / `K` 用 `:earlier` / `:later` 按时间顺序切换，`Space` 在临时 buffer 重放选中节点及其父版本，显示该节点引入的改动。Undo 在切换编辑窗口、编辑和保存后刷新。
-- 每个 tabpage **首次**按 `<leader>gs` 进入 Git Changes 时，忽略当前 buffer，光标定位到第一个变更文件（`git_changes.locate_first_file`），由 per-tab `state.git_changes._first_located` 记录；之后同 tabpage 再按仍定位当前文件（`locate_file`）。
 - Files 和 History 的 `f` 在首行打开筛选浮窗。打开和取消时只更新筛选行，回车应用或清除空查询，`Esc` 保留之前的筛选。Files 按文件名匹配正则，也可用 `F` 清除筛选。
 
 - Files、Changes、Symbols、History 支持 `zo` 展开一层、`zc` 折叠最近一层、`zO` 递归展开、`zC` 递归折叠当前节点及其子折叠，以及 `zR` / `zM`。叶子行上的 `zC` 使用最近的可折叠父节点，保留其外层和旁支的开合状态。在 Files 根标题上按 `zC` 收起标题下所有目录。文件树和符号树的 `zR` 展开整棵树。Files 递归展开分批扫描和渲染，遵循隐藏目录设置并跳过符号链接。`Esc` 保留已显示的内容并停止后续批次，切页、换目录或关闭 Sidebar 也会取消任务。

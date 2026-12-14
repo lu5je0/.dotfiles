@@ -70,13 +70,13 @@
 
 Git Changes tab 由 `lua/lu5je0/ext/sidebar/` 提供。`<leader>gs` 打开/定位 sidebar 的 Git Changes tab，顶部 `Changes` 章节列出当前仓库所有受影响的文件（合并 staged / unstaged / untracked，每个路径只出现一次）。
 
-1. 每个 tabpage 首次进入 Git Changes 时光标定位到第一个变更文件；之后同 tabpage 再按仍定位当前文件。
+1. `<leader>gs` 优先定位 Sidebar 选中或正在编辑的变更文件。未命中时，每个 tabpage 首次定位回退到第一个变更文件。
 2. 每个文件名末尾显示 git porcelain 的 2 字符状态：
    - `MM` 同时有 staged 改动和 unstaged 改动
    - ` M` / `M ` 仅 unstaged 或仅 staged 修改
    - `A `, ` D`, `R `, `??` 等照常透出
 3. Changes 是预览定位入口；光标移到文件行时右侧 vsplit 自动按 file 的 XY 派发到正确的 diff 后端（worktree / index / HEAD）
-4. `a` 暂存当前文件，`A` 暂存当前章节中有工作区改动的文件。`x` 处理当前文件或目录，`X` 处理当前章节。对已暂存条目执行 discard 会取消暂存。
+4. `a` 暂存当前文件或当前目录在本分组下的所有待暂存文件，包含折叠的子目录，整批可一次撤销。`A` 暂存当前章节中有工作区改动的文件。`x` 处理当前文件或目录，`X` 处理当前章节。对已暂存条目执行 discard 会取消暂存。
 5. `u` 和 `<C-r>` 的历史按 tabpage 和 Git 工作树隔离。暂存区操作保留部分暂存内容和 `git add -N` 标记，并记录被嵌套路径替换的父文件。撤销和重做遇到暂存路径冲突或所需 blob 缺失时保留历史，可在冲突解除或对象恢复后重试。
    丢弃工作区改动时按仓库根目录解释文件名，撤销时恢复文件内容、权限和符号链接目标。遇到合并冲突，或同批操作要改动指向同一 inode 的多个硬链接时，整批停止。执行中失败时回滚已经完成的操作。
 6. statusline 总数以 Changes 章节计算，避免 `MM` 文件被双重计数
