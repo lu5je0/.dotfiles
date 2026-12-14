@@ -4,6 +4,7 @@ local root = vim.fn.fnamemodify(debug.getinfo(1, 'S').source:sub(2), ':p:h:h:h:h
 local h = dofile(root .. '/vim/tests/ext/sidebar/helpers.lua').make_runner()
 local fixture = vim.fn.tempname()
 vim.fn.mkdir(fixture, 'p')
+fixture = assert(vim.uv.fs_realpath(fixture))
 for i = 1, 120 do
   vim.fn.writefile({}, fixture .. ('/file-%03d.txt'):format(i))
 end

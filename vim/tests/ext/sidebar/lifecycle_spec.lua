@@ -58,6 +58,7 @@ sidebar.setup()
 local initial_tab = vim.api.nvim_get_current_tabpage()
 local fixture = vim.fn.tempname() .. '-lifecycle'
 vim.fn.mkdir(fixture .. '/.git', 'p')
+fixture = assert(vim.uv.fs_realpath(fixture))
 vim.fn.writefile({ 'one', 'two', 'three' }, fixture .. '/demo.txt')
 
 local function drain()

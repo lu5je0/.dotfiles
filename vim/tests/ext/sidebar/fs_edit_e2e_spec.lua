@@ -2127,19 +2127,26 @@ r.group('e2e: rename conflicts preserve externally created targets')
 
 for _, names in ipairs({ { 'foo', 'fo' }, { 'a', 'A' } }) do
   local src, dst = names[1], names[2]
-  r.run(src .. ' -> ' .. dst .. ' does not overwrite a different existing file', function()
+  r.run(src .. ' -> ' .. dst .. ' distinguishes a case-only rename from a conflicting file', function()
     with_write_fixture(function(t)
       writefile(t.dir .. '/' .. src, { 'source content' })
       local buf = t.open()
-      r.assert_truthy(not exists(t.dir .. '/' .. dst),
-        'fixture requires distinct source and destination paths')
-      -- The target appears after the snapshot, so it is not a requested deletion.
-      writefile(t.dir .. '/' .. dst, { 'external target content' })
+      local case_only = src:lower() == dst:lower() and exists(t.dir .. '/' .. dst)
+      if not case_only then
+        -- The target appears after the snapshot, so it is not a requested deletion.
+        writefile(t.dir .. '/' .. dst, { 'external target content' })
+      end
       vim.api.nvim_buf_set_lines(buf, 0, 1, false,
         { gsub(buf_lines(buf)[1], src .. '$', dst) })
 
       t.do_save()
 
+      if case_only then
+        r.assert_eq(vim.fn.readdir(t.dir), { dst }, 'the directory entry must use the new spelling')
+        r.assert_eq(readfile(t.dir .. '/' .. dst), 'source content')
+        r.assert_eq(vim.bo[buf].modified, false)
+        return
+      end
       r.assert_eq(readfile(t.dir .. '/' .. dst), 'external target content',
         'rename conflict must preserve the external target')
       r.assert_truthy(isfile(t.dir .. '/' .. src), 'blocked rename keeps its source')

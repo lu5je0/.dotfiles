@@ -94,6 +94,7 @@ local function child(kind, mode, via_files)
       })
     ]], { repo })
     c.feed(',e')
+    c.wait([[return require('lu5je0.ext.sidebar.state'):is_open()]])
     c.q([[vim.api.nvim_set_current_win(require('lu5je0.ext.sidebar.state').win)]])
   end
   c.feed(kind == 'line' and 'ggV,gl' or ',gl')

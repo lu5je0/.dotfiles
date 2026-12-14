@@ -111,6 +111,18 @@ local function render_keep_cursor()
   end
 end
 
+-- getcwd() resolves directory aliases such as /var -> /private/var on macOS.
+-- Keep paths already visible in the tree and preserve symlink file names.
+local function locate_path(path)
+  local cwd = vim.fn.getcwd()
+  if vim.fs.relpath(cwd, path) then return path, true end
+  local dir = M.anchor_dir(path)
+  local real = vim.uv.fs_realpath(dir)
+  if not real then return path, false end
+  local resolved = dir == path and real or vim.fs.joinpath(real, vim.fs.basename(path))
+  return resolved, vim.fs.relpath(cwd, resolved) ~= nil
+end
+
 function M.prepare_locate(target)
   if vim.fn.filereadable(target.path) ~= 1 then
     local fs_edit = require('lu5je0.ext.sidebar.sources.files.fs-edit')
@@ -118,10 +130,13 @@ function M.prepare_locate(target)
     target.path = session and session.root_dir or nil
   end
   if not target.path then return true end
-  local dir = M.anchor_dir(target.path)
-  if not vim.startswith(dir, vim.fn.getcwd()) then
+  local inside
+  target.path, inside = locate_path(target.path)
+  if not inside then
+    local dir = M.anchor_dir(target.path)
     return vim.fn.confirm('Target is outside cwd. Change directory to ' .. dir .. '?', '&Yes\n&No', 2) == 1
   end
+  return true
 end
 
 function M.locate(_ctx, target)
@@ -521,10 +536,10 @@ function M.find_file(filepath)
   if not filepath or filepath == '' then return end
   M.cancel_expand()
 
-  local cwd = vim.fn.getcwd()
-  local dir = M.anchor_dir(filepath)
-  if not vim.startswith(dir, cwd) then
-    vim.cmd('cd ' .. vim.fn.fnameescape(dir))
+  local inside
+  filepath, inside = locate_path(filepath)
+  if not inside then
+    vim.cmd('cd ' .. vim.fn.fnameescape(M.anchor_dir(filepath)))
     state.files.root = nil
   end
 

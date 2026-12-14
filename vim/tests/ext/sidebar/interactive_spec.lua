@@ -320,6 +320,20 @@ end)
 
 io.write(color.cyan .. 'reveal directory' .. color.reset .. '\n')
 
+run('directory aliases reveal the file inside cwd without following a symlink leaf', function(fixture)
+  local alias = vim.fn.tempname()
+  assert(vim.uv.fs_symlink(fixture, alias, { dir = true }))
+  assert(vim.uv.fs_symlink(fixture .. '/top.txt', fixture .. '/alpha/link.txt'))
+  local target = { path = alias .. '/alpha/link.txt' }
+  assert_truthy(files.prepare_locate(target))
+  assert_eq(target.path, fixture .. '/alpha/link.txt')
+  files.find_file(alias .. '/alpha/link.txt')
+  assert_eq(vim.fn.getcwd(), fixture)
+  local row = vim.api.nvim_win_get_cursor(state.win)[1]
+  assert_eq(state.files.display_items[row].node.abs_path, target.path)
+  assert(vim.uv.fs_unlink(alias))
+end)
+
 run('find_file on cwd itself keeps cwd and lands on the root row', function(fixture)
   files.find_file(fixture)
 
