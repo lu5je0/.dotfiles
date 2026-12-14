@@ -523,12 +523,15 @@ def test_empty_all():
 
         r = run_qtrash("--trash-dir", td, "empty", "--force", home=home)
         check("empty all: exit 0", r.returncode == 0, f"stderr={r.stderr}")
-        check("empty all: reports deleted",
-              "Deleted 3 item" in r.stdout, f"stdout={r.stdout!r}")
+        check("empty all: reports deleted count and size",
+              r.stdout.strip() == "Deleted 3 items (3 B).", f"stdout={r.stdout!r}")
 
         r2 = run_qtrash("--trash-dir", td, "list", home=home)
         check("empty all: list empty after",
               "No trashed files" in r2.stderr)
+        again = run_qtrash("--trash-dir", td, "empty", "-f", home=home)
+        check("empty all: already empty reports zero",
+              again.returncode == 0 and "0 B" in again.stdout, f"stdout={again.stdout!r}")
     finally:
         cleanup(home.parent)
 
@@ -549,8 +552,7 @@ def test_empty_days_filter():
                        home=home)
         check("empty days: exit 0", r.returncode == 0)
         check("empty days: nothing deleted (too recent)",
-              "empty" in r.stdout.lower() or "Deleted 0" in r.stdout
-              or "already empty" in r.stdout.lower(),
+              r.stdout.strip() == "Deleted 0 items (0 B).",
               f"stdout={r.stdout!r}")
 
         r2 = run_qtrash("--trash-dir", td, "list", home=home)

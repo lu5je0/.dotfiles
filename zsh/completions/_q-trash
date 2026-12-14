@@ -6,7 +6,7 @@ _q_trash_commands() {
     'list:list trashed files'
     'ls:list trashed files (alias)'
     'restore:interactively restore trashed files'
-    'empty:permanently delete trashed files'
+    'empty:permanently delete trashed files and report their total size'
     'size:show trash disk usage'
     'rm:move files to trash'
   )
@@ -32,6 +32,7 @@ _q_trash_restore() {
 
 _q_trash_empty() {
   _arguments -s \
+    '(-h --help)'{-h,--help}'[show help]' \
     '--trash-dir=[operate on specific trash dir]:dir:_directories' \
     '--days=[only delete items older than N days]:days: ' \
     '--current-disk[only empty files trashed from the current disk]' \

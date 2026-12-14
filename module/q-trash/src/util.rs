@@ -76,25 +76,31 @@ pub fn volume(path: &Path) -> io::Result<PathBuf> {
     volume_dir(full.parent().unwrap_or(Path::new("/")))
 }
 pub fn remove(path: &Path, one_fs: bool) -> io::Result<()> {
-    let meta = fs::symlink_metadata(path)?;
-    if meta.is_dir() {
-        remove_tree(path, one_fs.then_some(meta.dev()))
-    } else {
-        fs::remove_file(path)
-    }
+    remove_counted(path, one_fs, &mut 0)
 }
-fn remove_tree(path: &Path, dev: Option<u64>) -> io::Result<()> {
+pub fn remove_counted(path: &Path, one_fs: bool, bytes: &mut u64) -> io::Result<()> {
+    let meta = fs::symlink_metadata(path)?;
+    let dev = one_fs.then_some(meta.dev());
+    remove_entry(path, meta, dev, bytes)
+}
+fn remove_entry(
+    path: &Path,
+    meta: fs::Metadata,
+    dev: Option<u64>,
+    bytes: &mut u64,
+) -> io::Result<()> {
+    if !meta.is_dir() {
+        fs::remove_file(path)?;
+        *bytes = bytes.saturating_add(meta.len());
+        return Ok(());
+    }
     for entry in fs::read_dir(path)? {
-        let entry = entry?;
-        let meta = fs::symlink_metadata(entry.path())?;
-        if meta.is_dir() {
-            if dev.is_some_and(|d| d != meta.dev()) {
-                continue;
-            }
-            remove_tree(&entry.path(), dev)?;
-        } else {
-            fs::remove_file(entry.path())?;
+        let child = entry?.path();
+        let meta = fs::symlink_metadata(&child)?;
+        if meta.is_dir() && dev.is_some_and(|d| d != meta.dev()) {
+            continue;
         }
+        remove_entry(&child, meta, dev, bytes)?;
     }
     fs::remove_dir(path)
 }

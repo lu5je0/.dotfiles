@@ -17,6 +17,8 @@ q-trash size --current-disk
 
 `rm` 支持 `-f -i -I -r -R -d -v --interactive[=WHEN] --preserve-root --no-preserve-root --one-file-system --`，默认送入回收站，`--purge` 才真删。交互式 zsh 的 `rm` 已由仓库 `safe_rm` 接入。
 
+`q-trash empty` 完成后显示删除数量和总大小，例如 `Deleted 3 items (1.5 GB).`。大小与 `q-trash size` 一样按文件逻辑长度统计，包含子目录中的文件，符号链接只计链接本身。实际释放的磁盘空间可能因硬链接、稀疏文件或快照而不同。
+
 ## 安装
 
 NixOS / nix-darwin 通过共用软件清单，用各自平台的 Nixpkgs 构建安装同一份 Rust 包定义。x86_64 Linux 也可从仓库根目录独立构建或安装到用户 profile：

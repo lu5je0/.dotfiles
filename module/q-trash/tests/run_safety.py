@@ -179,13 +179,47 @@ class SafetyTests(unittest.TestCase):
 
     def test_days_old_item(self):
         self.put()
+        self.put("recent", "keep")
         info = self.trash / "info/item.trashinfo"
         text = info.read_text()
         text = "\n".join("DeletionDate=2000-01-01T00:00:00" if l.startswith("DeletionDate=") else l for l in text.splitlines()) + "\n"
         info.write_text(text)
-        result = self.run_cli("empty", "-f", "--days", "30")
+        result = self.run_cli("--trash-dir", self.trash, "empty", "-f", "--days", "30")
         self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout.strip(), b"Deleted 1 item (6 B).")
         self.assertFalse((self.trash / "files/item").exists())
+        self.assertTrue((self.trash / "files/recent").exists())
+
+    def test_empty_counts_nested_files_without_following_links(self):
+        nested = self.work / "tree/nested"
+        nested.mkdir(parents=True)
+        outside = self.work / "outside"
+        outside.write_bytes(b"x" * 8192)
+        link = nested / "link"
+        link.symlink_to(outside)
+        (nested / "data").write_bytes(b"x" * (1536 - link.lstat().st_size))
+        self.assertEqual(self.run_cli("rm", "-r", "tree").returncode, 0)
+        result = self.run_cli("--trash-dir", self.trash, "empty", input=b"y\n")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout.strip(), b"Deleted 1 item (1.5 KB).")
+        self.assertTrue(outside.exists())
+
+    @unittest.skipIf(os.geteuid() == 0, "root bypasses directory permissions")
+    def test_empty_excludes_failed_deletions(self):
+        self.put()
+        folder = self.work / "locked"
+        folder.mkdir()
+        (folder / "keep").write_bytes(b"x" * 4096)
+        self.assertEqual(self.run_cli("rm", "-r", "locked").returncode, 0)
+        locked = self.trash / "files/locked"
+        locked.chmod(0o500)
+        try:
+            result = self.run_cli("--trash-dir", self.trash, "empty", "-f")
+            self.assertEqual(result.returncode, 1)
+            self.assertEqual(result.stdout.strip(), b"Deleted 1 item (6 B).")
+            self.assertTrue((locked / "keep").exists())
+        finally:
+            locked.chmod(0o700)
 
     def test_latest_of_many_duplicates(self):
         for i in range(12):

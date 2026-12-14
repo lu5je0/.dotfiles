@@ -28,7 +28,16 @@ pub struct Entry {
     info: Option<PathBuf>,
     file: PathBuf,
 }
-const HELP: &str = "Usage: q-trash [--trash-dir DIR] COMMAND [OPTIONS]\nManage trash (list / restore / empty / size / rm).\n\nCommands:\n  list, ls [PATH]     list trashed files, optionally filtered by original path\n  restore [PATH]      restore newest exact match or select interactively\n  empty               permanently delete trashed files\n  size                show trash disk usage\n  rm [OPTION] FILE... move files to trash (rm-compatible)\n\nOptions:\n  --trash-dir DIR     operate on a specific freedesktop trash directory\n  --current-disk      restrict list/restore/empty/size to the current volume\n  --help              show help\n  --version           show version\n\nRestore: --all --overwrite --dest PATH\nEmpty:   -f, --force --days N\nRun 'q-trash rm --help' for rm options.";
+const HELP: &str = "Usage: q-trash [--trash-dir DIR] COMMAND [OPTIONS]\nManage trash (list / restore / empty / size / rm).\n\nCommands:\n  list, ls [PATH]     list trashed files, optionally filtered by original path\n  restore [PATH]      restore newest exact match or select interactively\n  empty               permanently delete trashed files and report their total size\n  size                show trash disk usage\n  rm [OPTION] FILE... move files to trash (rm-compatible)\n\nOptions:\n  --trash-dir DIR     operate on a specific freedesktop trash directory\n  --current-disk      restrict list/restore/empty/size to the current volume\n  --help              show help\n  --version           show version\n\nRestore: --all --overwrite --dest PATH\nEmpty:   -f, --force --days N\nRun 'q-trash rm --help' for rm options.";
+const EMPTY_HELP: &str = "Usage: q-trash empty [OPTIONS]
+Permanently delete trashed items and report their total size.
+
+Options:
+  --trash-dir DIR  operate on a specific freedesktop trash directory
+  --current-disk   restrict deletion to the current volume
+  --days N         only delete items at least N days old
+  -f, --force      skip confirmation
+  -h, --help       show help";
 #[derive(Default)]
 struct Options {
     trash: Option<PathBuf>,
@@ -78,7 +87,12 @@ fn run() -> Result<i32> {
         }
         match value.as_ref() {
             "--help" | "-h" if !end => {
-                println!("{HELP}");
+                let help = if command.as_deref() == Some("empty") {
+                    EMPTY_HELP
+                } else {
+                    HELP
+                };
+                println!("{help}");
                 return Ok(0);
             }
             "--version" if !end => {
@@ -172,13 +186,13 @@ fn manage(command: &str, opts: Options) -> Result<i32> {
                         .is_some_and(|stamp| (now - stamp).div_euclid(86400) >= days)
                 });
             }
-            if items.is_empty() {
-                println!("Trash is already empty.");
+            if items.is_empty() && opts.days.is_none() {
+                println!("Trash is already empty (0 B).");
                 return Ok(0);
             }
             let n = items.len();
             let suffix = if n == 1 { "" } else { "s" };
-            if !opts.force {
+            if n > 0 && !opts.force {
                 let age = opts
                     .days
                     .map(|d| format!(" (older than {d} days)"))
@@ -189,10 +203,11 @@ fn manage(command: &str, opts: Options) -> Result<i32> {
                 }
             }
             let mut deleted = 0;
+            let mut bytes = 0;
             let mut ok = true;
             for t in items {
                 if util::exists(&t.file) {
-                    if let Err(e) = util::remove(&t.file, false) {
+                    if let Err(e) = util::remove_counted(&t.file, false, &mut bytes) {
                         eprintln!("q-trash: cannot delete '{}': {e}", t.file.display());
                         ok = false;
                         continue;
@@ -208,8 +223,9 @@ fn manage(command: &str, opts: Options) -> Result<i32> {
                 deleted += 1;
             }
             println!(
-                "Deleted {deleted} item{}.",
-                if deleted == 1 { "" } else { "s" }
+                "Deleted {deleted} item{} ({}).",
+                if deleted == 1 { "" } else { "s" },
+                human_size(bytes)
             );
             Ok(if ok { 0 } else { 1 })
         }
