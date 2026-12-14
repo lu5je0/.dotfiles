@@ -89,6 +89,16 @@ static NSColor *hexColor(NSString *hex) {
 
 static NSDictionary<NSString *, NSColor *> *colors;
 
+@interface DashboardBackground : FlippedView
+@end
+
+@implementation DashboardBackground
+- (void)drawRect:(NSRect)dirtyRect {
+    [[NSImage imageNamed:@"backdrop"] drawInRect:self.bounds fromRect:NSZeroRect
+        operation:NSCompositingOperationSourceOver fraction:1 respectFlipped:YES hints:nil];
+}
+@end
+
 static NSView *box(NSView *parent, NSRect frame, NSString *color, CGFloat radius) {
     NSView *view = [[FlippedView alloc] initWithFrame:frame];
     view.wantsLayer = YES;
@@ -122,12 +132,11 @@ static NSTextField *label(NSView *parent, NSRect frame, CGFloat size, BOOL bold)
 }
 
 static NSImage *sectionImage(NSString *key) {
-    if ([key isEqual:@"processes"])
-        return [NSImage imageWithSystemSymbolName:@"list.bullet" accessibilityDescription:nil];
-    NSURL *url = [NSBundle.mainBundle URLForResource:key withExtension:@"svg" subdirectory:@"icons"];
-    NSImage *image = [[NSImage alloc] initWithContentsOfURL:url];
-    image.template = YES;
-    return image;
+    NSString *name = @{@"cpu": @"cpu", @"memory": @"memorychip", @"network": @"wifi",
+        @"disk": @"internaldrive", @"gpu": @"square.3.layers.3d", @"fan": @"fanblades",
+        @"processes": @"list.bullet"}[key];
+    return [[NSImage imageWithSystemSymbolName:name accessibilityDescription:nil]
+        imageWithSymbolConfiguration:[NSImageSymbolConfiguration configurationWithPointSize:13 weight:NSFontWeightMedium]];
 }
 
 static NSTimeInterval transitionDuration;
@@ -146,20 +155,24 @@ static NSTimeInterval transitionDuration;
     if ((self = [super initWithFrame:frame])) {
         CGFloat width = frame.size.width;
         self.wantsLayer = YES;
-        self.layer.backgroundColor = colors[@"card"].CGColor;
-        self.layer.borderColor = colors[@"cardBorder"].CGColor;
-        self.layer.borderWidth = 1;
         self.layer.cornerRadius = 10;
+        self.layer.masksToBounds = YES;
+        self.layer.borderWidth = 0.6;
+        self.layer.borderColor = colors[@"divider"].CGColor;
+        CAGradientLayer *surface = [CAGradientLayer layer];
+        surface.frame = self.bounds;
+        surface.colors = @[(__bridge id)[NSColor.whiteColor colorWithAlphaComponent:0.083].CGColor,
+                           (__bridge id)[NSColor.whiteColor colorWithAlphaComponent:0.038].CGColor];
+        [self.layer addSublayer:surface];
         _plot = [CALayer layer];
-        _plot.frame = CGRectMake(9, 29, width - 18, 16);
+        _plot.frame = CGRectMake(12, 32, width - 24, 16);
         [self.layer addSublayer:_plot];
-        _icon = [[NSImageView alloc] initWithFrame:NSMakeRect(9, 9, 15, 15)];
-        _icon.contentTintColor = colors[@"icon"];
+        _icon = [[NSImageView alloc] initWithFrame:NSMakeRect(10, 8, 17, 17)];
         [self addSubview:_icon];
-        _title = label(self, NSMakeRect(27, 7, 39, 18), 13, YES);
-        _value = label(self, NSMakeRect(61, 6, width - 68, 20), 14, YES);
+        _title = label(self, NSMakeRect(29, 8, 39, 18), 12, YES);
+        _value = label(self, NSMakeRect(63, 5, width - 72, 23), 16, YES);
         _value.alignment = NSTextAlignmentRight;
-        _detail = label(self, NSMakeRect(7, 50, width - 14, 17), 11, NO);
+        _detail = label(self, NSMakeRect(9, 51, width - 18, 17), 11, NO);
         _detail.allowsDefaultTighteningForTruncation = YES;
         _down = label(self, _detail.frame, 11, NO);
         _down.textColor = colors[@"down"];
@@ -171,9 +184,12 @@ static NSTimeInterval transitionDuration;
 - (void)setData:(NSDictionary *)data {
     if (![_data[@"key"] isEqual:data[@"key"]]) {
         _icon.image = sectionImage(data[@"key"]);
+        _icon.contentTintColor = colors[data[@"key"]];
         BOOL network = [data[@"key"] isEqual:@"network"];
-        if (network)
-            _value.font = [NSFont systemFontOfSize:12];
+        if (network) {
+            _value.font = [NSFont systemFontOfSize:12.5 weight:NSFontWeightSemibold];
+            [_value setFrameOrigin:NSMakePoint(63, 8)];
+        }
         _detail.textColor = colors[network ? @"up" : @"muted"];
         if ([data[@"key"] isEqual:@"cpu"] || [data[@"key"] isEqual:@"gpu"])
             _detail.alignment = NSTextAlignmentCenter;
@@ -188,8 +204,22 @@ static NSTimeInterval transitionDuration;
         [self updateMeter:data];
     if (![_data[@"title"] isEqual:data[@"title"]])
         _title.stringValue = data[@"title"];
-    if (![_data[@"value"] isEqual:data[@"value"]])
-        _value.stringValue = data[@"value"];
+    if (![_data[@"value"] isEqual:data[@"value"]]) {
+        NSString *value = data[@"value"];
+        NSRange space = [value rangeOfString:@" "];
+        if (space.location != NSNotFound && ([data[@"key"] isEqual:@"disk"] || [data[@"key"] isEqual:@"fan"])) {
+            NSMutableParagraphStyle *style = [NSMutableParagraphStyle new];
+            style.alignment = NSTextAlignmentRight;
+            NSMutableAttributedString *reading = [[NSMutableAttributedString alloc] initWithString:value
+                attributes:@{NSFontAttributeName: _value.font, NSForegroundColorAttributeName: colors[@"text"],
+                             NSParagraphStyleAttributeName: style}];
+            [reading addAttributes:@{NSFontAttributeName: [NSFont systemFontOfSize:10.5 weight:NSFontWeightMedium],
+                NSForegroundColorAttributeName: colors[@"muted"]} range:NSMakeRange(space.location, value.length - space.location)];
+            _value.attributedStringValue = reading;
+        } else {
+            _value.stringValue = value;
+        }
+    }
     BOOL changed = ![_data[@"detail"] isEqual:data[@"detail"]] || ![_data[@"down"] isEqual:data[@"down"]];
     _data = data;
     if (!changed)
@@ -231,7 +261,7 @@ static CGMutablePathRef linePath(NSArray *points, CGFloat width, CGFloat base, B
     [CATransaction setDisableActions:YES];
     if (!_plot.sublayers.count) {
         CALayer *axis = [CALayer layer];
-        axis.frame = CGRectMake(0, base, width, 1);
+        axis.frame = CGRectMake(0, base, width, 0.5);
         axis.backgroundColor = [NSColor.whiteColor colorWithAlphaComponent:0.12].CGColor;
         [_plot addSublayer:axis];
     }
@@ -247,7 +277,8 @@ static CGMutablePathRef linePath(NSArray *points, CGFloat width, CGFloat base, B
                 shape = [CAShapeLayer layer];
                 shape.frame = _plot.bounds;
                 shape.lineJoin = kCALineJoinRound;
-                shape.lineWidth = 1.6;
+                shape.lineCap = kCALineCapRound;
+                shape.lineWidth = 1.25;
                 shape.strokeColor = fill ? NULL : color.CGColor;
                 shape.fillColor = fill ? [color colorWithAlphaComponent:[line[@"opacity"] doubleValue]].CGColor : NULL;
                 [_plot addSublayer:shape];
@@ -281,24 +312,28 @@ static CGMutablePathRef linePath(NSArray *points, CGFloat width, CGFloat base, B
     [CATransaction setAnimationDuration:transitionDuration];
     [CATransaction setAnimationTimingFunction:[CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseOut]];
     if (!_plot.sublayers.count) {
-        _plot.frame = CGRectMake(9, 34, NSWidth(self.bounds) - 18, 8);
-        _plot.cornerRadius = 4;
-        _plot.backgroundColor = [NSColor.whiteColor colorWithAlphaComponent:0.16].CGColor;
-        CALayer *fill = [CALayer layer];
-        fill.cornerRadius = 4;
+        NSColor *color = hexColor(data[@"color"]);
+        _plot.frame = CGRectMake(12, 37, NSWidth(self.bounds) - 24, 5);
+        _plot.cornerRadius = 2.5;
+        _plot.backgroundColor = [color colorWithAlphaComponent:0.16].CGColor;
+        CAGradientLayer *fill = [CAGradientLayer layer];
+        fill.colors = @[(__bridge id)[color colorWithAlphaComponent:0.7].CGColor, (__bridge id)color.CGColor];
+        fill.startPoint = CGPointMake(0, 0.5);
+        fill.endPoint = CGPointMake(1, 0.5);
+        fill.cornerRadius = 2.5;
         fill.anchorPoint = CGPointZero;
-        fill.backgroundColor = hexColor(data[@"color"]).CGColor;
         [_plot addSublayer:fill];
     }
     CGFloat percent = [data[@"meter"] doubleValue];
-    CGFloat width = percent <= 0 ? 0 : 8 + (NSWidth(_plot.bounds) - 8) * MIN(1, percent / 100);
-    _plot.sublayers.firstObject.bounds = CGRectMake(0, 0, width, 8);
+    CGFloat width = NSWidth(_plot.bounds) * MAX(0, MIN(1, percent / 100));
+    _plot.sublayers.firstObject.bounds = CGRectMake(0, 0, width, NSHeight(_plot.bounds));
     [CATransaction commit];
 }
 @end
 
 @interface PanelButton : NSButton
 @property (nonatomic) BOOL selected;
+@property (nonatomic) BOOL plain;
 @end
 
 @implementation PanelButton {
@@ -321,13 +356,17 @@ static CGMutablePathRef linePath(NSArray *points, CGFloat width, CGFloat base, B
 
 - (void)setSelected:(BOOL)selected {
     _selected = selected;
-    self.contentTintColor = colors[selected ? @"selected" : @"text"];
+    self.contentTintColor = colors[selected ? @"link" : @"text"];
     self.needsDisplay = YES;
 }
 
 - (void)drawRect:(NSRect)rect {
-    [colors[_selected ? @"active" : _hover && self.enabled ? @"hover" : @"control"] setFill];
-    [[NSBezierPath bezierPathWithRoundedRect:self.bounds xRadius:6 yRadius:6] fill];
+    BOOL hovered = _hover && self.enabled;
+    if (!_plain || hovered || _selected) {
+        CGFloat radius = MIN(9, NSHeight(self.bounds) / 2);
+        [colors[_selected ? @"active" : hovered ? @"hover" : @"control"] setFill];
+        [[NSBezierPath bezierPathWithRoundedRect:self.bounds xRadius:radius yRadius:radius] fill];
+    }
     [super drawRect:rect];
 }
 @end
@@ -338,7 +377,7 @@ static PanelButton *button(NSView *parent, NSRect frame, NSString *title, id tar
     control.target = target;
     control.action = action;
     control.bordered = NO;
-    control.font = [NSFont systemFontOfSize:11];
+    control.font = [NSFont systemFontOfSize:11.5 weight:NSFontWeightMedium];
     control.selected = NO;
     control.focusRingType = NSFocusRingTypeNone;
     [parent addSubview:control];
@@ -365,16 +404,16 @@ static NSSwitch *settingSwitch(NSView *group, CGFloat y, NSString *title, id tar
 }
 
 static NSView *groupBox(NSView *body, CGFloat y, CGFloat height) {
-    NSView *group = box(body, NSMakeRect(12, y, NSWidth(body.bounds) - 24, height), @"card", 10);
-    group.layer.borderColor = colors[@"cardBorder"].CGColor;
-    group.layer.borderWidth = 1;
+    NSView *group = box(body, NSMakeRect(12, y, NSWidth(body.bounds) - 24, height), @"control", 10);
+    group.layer.borderColor = colors[@"divider"].CGColor;
+    group.layer.borderWidth = 0.6;
     return group;
 }
 
 @interface ProcessRow : FlippedView
 @property (nonatomic, readonly) NSDictionary *row;
 @property (nonatomic, readonly) NSRunningApplication *app;
-- (instancetype)initWithFrame:(NSRect)frame target:(id)target action:(SEL)action;
+- (instancetype)initWithFrame:(NSRect)frame barWidth:(CGFloat)barWidth target:(id)target action:(SEL)action;
 - (void)show:(NSDictionary *)row;
 @end
 
@@ -385,23 +424,29 @@ static NSView *groupBox(NSView *body, CGFloat y, CGFloat height) {
     PanelButton *_end;
 }
 
-- (instancetype)initWithFrame:(NSRect)frame target:(id)target action:(SEL)action {
+- (instancetype)initWithFrame:(NSRect)frame barWidth:(CGFloat)barWidth target:(id)target action:(SEL)action {
     if ((self = [super initWithFrame:frame])) {
         CGFloat width = frame.size.width;
-        self.wantsLayer = YES;
+        CGFloat barX = width - 106 - barWidth;
+        NSView *track = box(self, NSMakeRect(barX, 16, barWidth, 4), @"track", 2);
         _fill = [CALayer layer];
         _fill.anchorPoint = CGPointZero;
-        _fill.backgroundColor = colors[@"fill"].CGColor;
-        _fill.cornerRadius = 4;
-        [self.layer addSublayer:_fill];
-        _icon = [[NSImageView alloc] initWithFrame:NSMakeRect(7, 9, 19, 18)];
+        _fill.backgroundColor = [colors[@"link"] colorWithAlphaComponent:0.84].CGColor;
+        _fill.cornerRadius = 2;
+        [track.layer addSublayer:_fill];
+        _icon = [[NSImageView alloc] initWithFrame:NSMakeRect(4, 5, 27, 27)];
+        _icon.contentTintColor = colors[@"muted"];
         [self addSubview:_icon];
-        _name = label(self, NSMakeRect(31, 2, width - 152, 17), 12, YES);
-        _pid = label(self, NSMakeRect(31, 18, 150, 15), 10, NO);
+        _name = label(self, NSMakeRect(36, 2, barX - 42, 17), 12.5, YES);
+        _name.font = [NSFont systemFontOfSize:12.5 weight:NSFontWeightMedium];
+        _pid = label(self, NSMakeRect(36, 19, barX - 42, 15), 10, NO);
         _pid.textColor = colors[@"pid"];
-        _value = label(self, NSMakeRect(width - 122, 9, 79, 19), 13, YES);
+        _value = label(self, NSMakeRect(width - 103, 9, 67, 19), 12.5, YES);
         _value.alignment = NSTextAlignmentRight;
-        _end = button(self, NSMakeRect(width - 38, 8, 36, 21), @"结束", target, action);
+        _end = button(self, NSMakeRect(width - 30, 5, 26, 26), @"", target, action);
+        _end.plain = YES;
+        symbol(_end, @"xmark.circle", @"结束进程");
+        _end.contentTintColor = colors[@"pid"];
     }
     return self;
 }
@@ -430,7 +475,7 @@ static NSView *groupBox(NSView *body, CGFloat y, CGFloat height) {
         [CATransaction setDisableActions:!_row || !self.window.visible];
         [CATransaction setAnimationDuration:transitionDuration];
         [CATransaction setAnimationTimingFunction:[CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseOut]];
-        _fill.bounds = CGRectMake(0, 0, [row[@"width"] doubleValue], NSHeight(self.bounds));
+        _fill.bounds = CGRectMake(0, 0, [row[@"width"] doubleValue], 4);
         [CATransaction commit];
     }
     if (![_row[@"value"] isEqual:row[@"value"]])
@@ -446,7 +491,7 @@ static NSView *groupBox(NSView *body, CGFloat y, CGFloat height) {
     NSScrollView *_scroll;
     FlippedView *_toolbar, *_body, *_footer;
     CGFloat _width;
-    NSTextField *_search, *_total, *_empty, *_status;
+    NSTextField *_search, *_empty, *_status;
     PanelButton *_cpu, *_memory, *_cancel, *_confirm;
     NSSwitch *_login;
     NSButton *_launch;
@@ -467,19 +512,25 @@ static NSView *groupBox(NSView *body, CGFloat y, CGFloat height) {
         [model[@"colors"].toDictionary enumerateKeysAndObjectsUsingBlock:^(NSString *key, NSString *hex, BOOL *stop) {
             palette[key] = hexColor(hex);
         }];
+        palette[@"control"] = [NSColor.whiteColor colorWithAlphaComponent:0.07];
+        palette[@"divider"] = [NSColor.whiteColor colorWithAlphaComponent:0.11];
+        palette[@"hover"] = [NSColor.whiteColor colorWithAlphaComponent:0.14];
+        palette[@"active"] = [palette[@"link"] colorWithAlphaComponent:0.20];
+        palette[@"track"] = [palette[@"link"] colorWithAlphaComponent:0.12];
+        palette[@"segment"] = [NSColor.blackColor colorWithAlphaComponent:0.21];
         colors = palette;
     }
     return self;
 }
 
 - (void)loadView {
-    self.view = [[FlippedView alloc] initWithFrame:NSMakeRect(0, 0, _width + 24, 647)];
+    self.view = [[DashboardBackground alloc] initWithFrame:NSMakeRect(0, 0, _width + 24, 647)];
     self.view.appearance = [NSAppearance appearanceNamed:NSAppearanceNameDarkAqua];
     self.view.wantsLayer = YES;
-    self.view.layer.backgroundColor = colors[@"background"].CGColor;
-    self.view.layer.borderColor = colors[@"border"].CGColor;
-    self.view.layer.borderWidth = 1;
+    self.view.layer.borderColor = [NSColor.whiteColor colorWithAlphaComponent:0.22].CGColor;
+    self.view.layer.borderWidth = 0.75;
     self.view.layer.cornerRadius = 12;
+    self.view.layer.cornerCurve = kCACornerCurveContinuous;
     self.view.layer.masksToBounds = YES;
     _toolbar = [[FlippedView alloc] initWithFrame:NSZeroRect];
     _footer = [[FlippedView alloc] initWithFrame:NSZeroRect];
@@ -491,7 +542,7 @@ static NSView *groupBox(NSView *body, CGFloat y, CGFloat height) {
 
 - (void)viewDidLayout {
     [super viewDidLayout];
-    // AppKit 在菜单栏边缘可能压缩弹窗。按实际可见高度布局，只滚动监控内容。
+    // 屏幕高度不足时保持工具栏和底栏可见，只滚动监控内容。
     CGFloat top = NSMaxY(_toolbar.frame);
     CGFloat bottom = NSHeight(self.view.bounds) - 52;
     _footer.frame = NSMakeRect(0, bottom, NSWidth(self.view.bounds), 52);
@@ -506,55 +557,65 @@ static NSView *groupBox(NSView *body, CGFloat y, CGFloat height) {
     [self layoutDashboard];
 }
 
-- (CGFloat)toolbar:(CGFloat)y processes:(BOOL)processes {
+- (CGFloat)toolbar {
+    CGFloat y = 14;
     if (_pinned) {
-        box(_toolbar, NSMakeRect(_width / 2 - 5, y - 2, 34, 4), @"muted", 2);
-        y += 12;
+        box(_toolbar, NSMakeRect(_width / 2 - 5, 8, 34, 4), @"divider", 2);
+        y += 6;
     }
     if (_showingSettings) {
-        PanelButton *back = button(_toolbar, NSMakeRect(12, y, 26, 26), @"", self, @selector(settings));
+        PanelButton *back = button(_toolbar, NSMakeRect(13, y, 28, 28), @"", self, @selector(settings));
         symbol(back, @"chevron.left", @"返回监控");
-        NSTextField *title = label(_toolbar, NSMakeRect(46, y + 3, _width - 68, 20), 14, YES);
+        NSTextField *title = label(_toolbar, NSMakeRect(48, y + 3, _width - 72, 22), 15, YES);
         title.stringValue = @"监控设置";
         title.alignment = NSTextAlignmentCenter;
-        return y + 26;
-    }
-    if (processes) {
-        NSView *search = box(_toolbar, NSMakeRect(12, y, _width - 64, 26), @"control", 7);
-        NSImageView *icon = [[NSImageView alloc] initWithFrame:NSMakeRect(8, 6, 14, 14)];
-        icon.image = [NSImage imageWithSystemSymbolName:@"magnifyingglass" accessibilityDescription:@"搜索"];
-        icon.contentTintColor = colors[@"icon"];
-        [search addSubview:icon];
-        if (!_search) {
-            _search = [[NSTextField alloc] initWithFrame:NSMakeRect(34, 5, NSWidth(search.bounds) - 40, 18)];
-            _search.bordered = NO;
-            _search.drawsBackground = NO;
-            _search.focusRingType = NSFocusRingTypeNone;
-            _search.font = [NSFont systemFontOfSize:12];
-            _search.textColor = colors[@"text"];
-            _search.placeholderAttributedString = [[NSAttributedString alloc] initWithString:@"搜索进程或 PID"
-                attributes:@{NSForegroundColorAttributeName: colors[@"muted"]}];
-            _search.usesSingleLineMode = YES;
-            _search.delegate = self;
-        }
-        [search addSubview:_search];
     } else {
-        _search = nil;
-        label(_toolbar, NSMakeRect(10, y + 3, 230, 22), 14, YES).stringValue = @"系统监控";
+        NSImageView *logo = [[NSImageView alloc] initWithFrame:NSMakeRect(16, y + 1, 26, 26)];
+        logo.image = [NSImage imageNamed:@"rings"];
+        [_toolbar addSubview:logo];
+        label(_toolbar, NSMakeRect(49, y + 2, 210, 24), 16, YES).stringValue = @"系统监控";
+        PanelButton *pin = button(_toolbar, NSMakeRect(_width - 51, y, 28, 28), @"", self, @selector(pin));
+        symbol(pin, _pinned ? @"pin.fill" : @"pin", _pinned ? @"取消固定" : @"固定面板");
+        pin.selected = _pinned;
+        PanelButton *settings = button(_toolbar, NSMakeRect(_width - 17, y, 28, 28), @"", self, @selector(settings));
+        symbol(settings, @"gearshape", @"监控设置");
     }
-    PanelButton *pin = button(_toolbar, NSMakeRect(_width - 46, y, 26, 26), @"", self, @selector(pin));
-    symbol(pin, @"pin.fill", _pinned ? @"取消固定" : @"固定面板");
-    pin.selected = _pinned;
-    PanelButton *settings = button(_toolbar, NSMakeRect(_width - 14, y, 26, 26), @"", self, @selector(settings));
-    symbol(settings, @"wrench.and.screwdriver.fill", @"监控设置");
-    return y + 26;
+    return y + 41;
+}
+
+- (void)processControls:(CGFloat)y {
+    NSView *search = box(_body, NSMakeRect(12, y, _width - 114, 28), @"control", 10);
+    search.layer.borderWidth = 0.6;
+    search.layer.borderColor = colors[@"divider"].CGColor;
+    NSImageView *icon = [[NSImageView alloc] initWithFrame:NSMakeRect(9, 7, 14, 14)];
+    icon.image = [NSImage imageWithSystemSymbolName:@"magnifyingglass" accessibilityDescription:@"搜索"];
+    icon.contentTintColor = colors[@"muted"];
+    [search addSubview:icon];
+    if (!_search) {
+        _search = [[NSTextField alloc] initWithFrame:NSMakeRect(27, 5, NSWidth(search.bounds) - 38, 18)];
+        _search.bordered = NO;
+        _search.drawsBackground = NO;
+        _search.focusRingType = NSFocusRingTypeNone;
+        _search.font = [NSFont systemFontOfSize:12];
+        _search.textColor = colors[@"text"];
+        _search.placeholderAttributedString = [[NSAttributedString alloc] initWithString:@"搜索进程或 PID"
+            attributes:@{NSForegroundColorAttributeName: colors[@"pid"]}];
+        _search.usesSingleLineMode = YES;
+        _search.delegate = self;
+    }
+    [search addSubview:_search];
+
+    NSView *sort = box(_body, NSMakeRect(_width - 92, y + 1, 104, 26), @"segment", 10);
+    _cpu = button(sort, NSMakeRect(2, 2, 50, 22), @"CPU", self, @selector(sort:));
+    _memory = button(sort, NSMakeRect(52, 2, 50, 22), @"内存", self, @selector(sort:));
+    _cpu.plain = _memory.plain = YES;
 }
 
 - (CGFloat)settingsPage {
     JSValue *prefs = _model[@"prefs"];
     NSArray *keys = _model[@"sectionKeys"].toArray;
     CGFloat height = [_layout[@"settingHeight"] doubleValue];
-    CGFloat y = [self divider:0];
+    CGFloat y = 0;
     label(_body, NSMakeRect(12, y, _width, 16), 11, NO).stringValue = @"显示项目";
     y += 20;
     NSView *items = groupBox(_body, y, height * keys.count);
@@ -562,10 +623,10 @@ static NSView *groupBox(NSView *body, CGFloat y, CGFloat height) {
         NSString *key = keys[i], *title = [_model[@"sections"][key] toString];
         CGFloat center = (i + 0.5) * height;
         if (i)
-            box(items, NSMakeRect(12, i * height, _width - 24, 1), @"divider", 0);
+            box(items, NSMakeRect(12, i * height, _width - 24, 0.5), @"divider", 0);
         NSImageView *icon = [[NSImageView alloc] initWithFrame:NSMakeRect(12, center - 8, 16, 16)];
         icon.image = sectionImage(key);
-        icon.contentTintColor = colors[@"icon"];
+        icon.contentTintColor = colors[key];
         [items addSubview:icon];
         label(items, NSMakeRect(36, center - 9, 180, 19), 13, YES).stringValue = title;
         NSSwitch *control = settingSwitch(items, center, title, self, @selector(toggle:));
@@ -598,19 +659,13 @@ static NSView *groupBox(NSView *body, CGFloat y, CGFloat height) {
         choice.identifier = themes[i];
         choice.selected = [[prefs[@"statusTheme"] toString] isEqual:choice.identifier];
     }
-    box(general, NSMakeRect(12, height, _width - 24, 1), @"divider", 0);
+    box(general, NSMakeRect(12, height, _width - 24, 0.5), @"divider", 0);
     label(general, NSMakeRect(10, height + 14, 160, 19), 12, YES).stringValue = @"登录时启动";
     _login = settingSwitch(general, height * 1.5, @"登录时启动", self, @selector(toggleLogin));
     _login.state = LaunchAtLogin();
-    box(_footer, NSMakeRect(12, 8, _width, 1), @"divider", 0);
     PanelButton *quit = button(_footer, NSMakeRect(_width - 64, 17, 76, 23), @"退出监控", self, @selector(quit));
     quit.contentTintColor = colors[@"warning"];
     return y + NSHeight(general.frame);
-}
-
-- (CGFloat)divider:(CGFloat)y {
-    box(_body, NSMakeRect(12, y + 8, _width, 1), @"divider", 0);
-    return y + 17;
 }
 
 - (void)layoutDashboard {
@@ -621,8 +676,9 @@ static NSView *groupBox(NSView *body, CGFloat y, CGFloat height) {
     _cards = [NSMutableArray array];
     _rows = [NSMutableArray array];
     BOOL processes = [_model[@"prefs"][@"visible"][@"processes"] toBool];
-    CGFloat header = [self toolbar:12 processes:processes];
+    CGFloat header = [self toolbar];
     _toolbar.frame = NSMakeRect(0, 0, _width + 24, header);
+    box(_footer, NSMakeRect(15, 8, _width - 6, 0.5), @"divider", 0);
     CGFloat y = _showingSettings ? [self settingsPage] : [self overview:processes];
     [_body setFrameSize:NSMakeSize(_width + 24, y)];
     NSSize size = NSMakeSize(_width + 24, header + y + 52);
@@ -642,7 +698,6 @@ static NSView *groupBox(NSView *body, CGFloat y, CGFloat height) {
     CGFloat y = 0;
     NSArray *cards = [_model invokeMethod:@"cards" withArguments:@[]].toArray;
     if (cards.count) {
-        y = [self divider:y];
         CGFloat gap = [_layout[@"columnGap"] doubleValue];
         CGFloat width = (_width - gap) / 2;
         for (NSUInteger i = 0; i < cards.count; ++i) {
@@ -658,14 +713,10 @@ static NSView *groupBox(NSView *body, CGFloat y, CGFloat height) {
         y += 72;
     }
     if (processes) {
-        y = [self divider:y];
-        label(_body, NSMakeRect(10, y + 1, 38, 20), 14, YES).stringValue = @"进程";
-        _total = label(_body, NSMakeRect(48, y + 3, 100, 17), 11, NO);
-        _cpu = button(_body, NSZeroRect, @"CPU", self, @selector(sort:));
-        _memory = button(_body, NSZeroRect, @"内存", self, @selector(sort:));
-        _cpu.frame = NSMakeRect(_width - 69, y, 42, 21);
-        _memory.frame = NSMakeRect(_width - 24, y, 36, 21);
-        y += 29;
+        if (cards.count)
+            y += 15;
+        [self processControls:y];
+        y += 36;
         CGFloat h = [_layout[@"rowHeight"] doubleValue], gap = [_layout[@"rowGap"] doubleValue];
         NSInteger count = [_layout[@"rows"] integerValue];
         CGFloat height = count * (h + gap) - gap;
@@ -674,7 +725,7 @@ static NSView *groupBox(NSView *body, CGFloat y, CGFloat height) {
         _empty.alignment = NSTextAlignmentCenter;
         for (NSInteger i = 0; i < count; ++i) {
             ProcessRow *row = [[ProcessRow alloc] initWithFrame:NSMakeRect(0, i * (h + gap), _width, h)
-                target:self action:@selector(requestEnd:)];
+                barWidth:[_layout[@"processBarWidth"] doubleValue] target:self action:@selector(requestEnd:)];
             [list addSubview:row];
             [_rows addObject:row];
         }
@@ -685,15 +736,14 @@ static NSView *groupBox(NSView *body, CGFloat y, CGFloat height) {
         label(_body, NSMakeRect(10, y + 8, _width, 19), 11, NO).stringValue = @"在设置中选择要显示的项目";
         y += 27;
     }
-    box(_footer, NSMakeRect(12, 8, _width, 1), @"divider", 0);
     CGFloat footerY = 17;
-    _status = label(_footer, NSMakeRect(10, footerY + 4, _width - 112, 17), 11, NO);
+    _status = label(_footer, NSMakeRect(15, footerY + 4, _width - 112, 17), 11.5, NO);
     _cancel = button(_footer, NSMakeRect(_width - 90, footerY + 1, 36, 21), @"取消", self, @selector(cancelEnd));
     _confirm = button(_footer, NSMakeRect(_width - 48, footerY + 1, 60, 21), @"确认结束", self, @selector(endProcess));
     _confirm.contentTintColor = colors[@"warning"];
     _launch = [NSButton buttonWithTitle:@"活动监视器 ↗" target:self action:@selector(activityMonitor)];
     _launch.frame = NSMakeRect(_width - 70, footerY, 84, 23);
-    _launch.font = [NSFont boldSystemFontOfSize:12];
+    _launch.font = [NSFont systemFontOfSize:12 weight:NSFontWeightMedium];
     _launch.bordered = NO;
     _launch.contentTintColor = colors[@"link"];
     [_footer addSubview:_launch];
@@ -773,15 +823,12 @@ static NSView *groupBox(NSView *body, CGFloat y, CGFloat height) {
     _memory.selected = _byMemory;
     _cpu.title = _byMemory ? @"CPU" : @"CPU ↓";
     _memory.title = _byMemory ? @"内存 ↓" : @"内存";
-    CGFloat split = _width - (_byMemory ? 34 : 27);
-    _cpu.frame = NSMakeRect(_width - 69, NSMinY(_cpu.frame), split - (_width - 69), 21);
-    _memory.frame = NSMakeRect(split + 3, NSMinY(_memory.frame), _width + 9 - split, 21);
     NSString *sort = _byMemory ? @"rss" : @"cpu";
     NSArray *rows = [_model invokeMethod:@"processes" withArguments:@[_search.stringValue, sort]].toArray;
-    _total.stringValue = [_model invokeMethod:@"count" withArguments:@[]].toString;
+    NSInteger total = [_model invokeMethod:@"count" withArguments:@[]].toInt32;
     _empty.hidden = rows.count > 0;
-    _empty.stringValue = _total.integerValue ? @"没有匹配的进程" : @"正在读取进程…";
-    _status.stringValue = [NSString stringWithFormat:@"显示前 %lu 项", (unsigned long)rows.count];
+    _empty.stringValue = total ? @"没有匹配的进程" : @"正在读取进程…";
+    _status.stringValue = [NSString stringWithFormat:@"%ld 个进程 · 显示前 %lu 项", (long)total, (unsigned long)rows.count];
     for (NSUInteger i = 0; i < _rows.count; ++i)
         [_rows[i] show:i < rows.count ? rows[i] : nil];
 }

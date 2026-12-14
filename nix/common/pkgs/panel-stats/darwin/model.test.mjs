@@ -92,7 +92,7 @@ test('面板按共用顺序排列六张卡片，缺少传感器时保留单位',
     assert.equal(model.cards().length, 5);
 });
 
-test('进程计数、行数、排序和背景条宽度与 GNOME 一致', () => {
+test('进程按占用排序，短条按当前列表最高值等比缩放', () => {
     const model = createModel();
     const processes = Array.from({length: 12}, (_, i) =>
         ({name: 'Test', pid: i + 1, start: 1, seconds: 0, rss: (i + 1) * 1024}));
@@ -100,8 +100,9 @@ test('进程计数、行数、排序和背景条宽度与 GNOME 一致', () => {
     const rows = model.processes('', 'rss');
     assert.equal(model.count(), 12);
     assert.equal(rows.length, 7);
-    assert.equal(rows[0].width, 175);
-    assert.equal(rows[6].width, 87);
+    assert.equal(rows[0].width, model.panel.processBarWidth);
+    assert.equal(rows[6].width, model.panel.processBarWidth / 2);
+    assert.equal(model.processes('6', 'rss')[0].width, model.panel.processBarWidth);
     assert.equal(rows[6].value, '6 KiB');
     assert.equal(model.processes('', 'cpu')[0].width, 0);
 });

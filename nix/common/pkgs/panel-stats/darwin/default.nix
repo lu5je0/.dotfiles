@@ -31,6 +31,7 @@ stdenv.mkDerivation {
       resvg -w "$((size * 2))" darwin/PanelStats.svg "$icon@2x.png"
     done
     icnsutil -c icns -o PanelStats.icns PanelStats.iconset
+    resvg -w 760 shared/icons/backdrop.svg backdrop@2x.png
 
     tsc -p darwin
     esbuild darwin/model.ts --bundle --format=iife --global-name=PanelStats \
@@ -54,8 +55,7 @@ stdenv.mkDerivation {
     app="$out/Applications/Panel Stats.app/Contents"
     mkdir -p "$app/MacOS" "$app/Resources" "$out/bin"
     cp darwin/Info.plist "$app/"
-    cp -r shared/icons "$app/Resources/"
-    cp darwin/panel-stats.js darwin/macmon-LICENSE PanelStats.icns "$app/Resources/"
+    cp darwin/panel-stats.js darwin/macmon-LICENSE shared/icons/rings.svg backdrop@2x.png PanelStats.icns "$app/Resources/"
     cp panel-stats "$app/MacOS/"
     makeWrapper "$app/MacOS/panel-stats" "$out/bin/panel-stats"
     runHook postInstall

@@ -1,0 +1,30 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="380" height="650" viewBox="0 0 380 650">
+  <defs>
+    <linearGradient id="base" x2="0" y2="1">
+      <stop stop-color="#1c212c"/>
+      <stop offset=".5" stop-color="#212933"/>
+      <stop offset="1" stop-color="#262e3b"/>
+    </linearGradient>
+    <radialGradient id="blue" gradientUnits="userSpaceOnUse" cx="20" cy="0" r="320">
+      <stop stop-color="#395b93" stop-opacity=".39"/>
+      <stop offset="1" stop-color="#395b93" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="green" gradientUnits="userSpaceOnUse" cx="350" cy="30" r="280">
+      <stop stop-color="#14786f" stop-opacity=".30"/>
+      <stop offset="1" stop-color="#14786f" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="slate" gradientUnits="userSpaceOnUse" cx="0" cy="530" r="320">
+      <stop stop-color="#496797" stop-opacity=".20"/>
+      <stop offset="1" stop-color="#496797" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="teal" gradientUnits="userSpaceOnUse" cx="380" cy="610" r="305">
+      <stop stop-color="#267369" stop-opacity=".14"/>
+      <stop offset="1" stop-color="#267369" stop-opacity="0"/>
+    </radialGradient>
+  </defs>
+  <rect width="380" height="650" fill="url(#base)"/>
+  <rect width="380" height="650" fill="url(#blue)"/>
+  <rect width="380" height="650" fill="url(#green)"/>
+  <rect width="380" height="650" fill="url(#slate)"/>
+  <rect width="380" height="650" fill="url(#teal)"/>
+</svg>

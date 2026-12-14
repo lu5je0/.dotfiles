@@ -15,15 +15,40 @@ static NSURL *preferencesURL(void) {
 
 @implementation FloatingPanel
 - (BOOL)canBecomeKeyWindow { return YES; }
+- (void)cancelOperation:(id)sender { [self close]; }
 @end
 
-@interface PanelStats : NSObject <NSApplicationDelegate, NSPopoverDelegate>
+static NSScreen *screenAt(NSPoint point) {
+    for (NSScreen *screen in NSScreen.screens)
+        if (NSPointInRect(point, screen.frame))
+            return screen;
+    return NSScreen.mainScreen;
+}
+
+static NSPoint menuAnchor(NSStatusBarButton *button) {
+    NSRect rect = [button.window convertRectToScreen:[button convertRect:button.bounds toView:nil]];
+    NSPoint mouse = NSEvent.mouseLocation;
+    // 菜单栏镜像到另一块屏幕时，状态项窗口的坐标可能还留在原屏。
+    BOOL mirrored = NSApp.currentEvent.type == NSEventTypeLeftMouseUp && !NSPointInRect(mouse, rect);
+    NSScreen *screen = mirrored ? screenAt(mouse) : button.window.screen;
+    if (mirrored || !screen || NSIsEmptyRect(rect) || NSMaxY(rect) < NSMaxY(screen.frame) - 48) {
+        // 手动启动时状态项有时还没完成布局，先靠菜单栏右侧展开。
+        if (!mirrored)
+            screen = NSScreen.mainScreen;
+        CGFloat x = mirrored ? mouse.x : NSMaxX(screen.visibleFrame) - 210;
+        CGFloat bottom = NSMaxY(screen.frame) - NSStatusBar.systemStatusBar.thickness;
+        return NSMakePoint(x, MIN(bottom, NSMaxY(screen.visibleFrame)) - 5);
+    }
+    return NSMakePoint(NSMidX(rect), NSMinY(rect) - 5);
+}
+
+@interface PanelStats : NSObject <NSApplicationDelegate, NSWindowDelegate>
 @end
 
 @implementation PanelStats {
     NSStatusItem *_item;
-    NSPopover *_popover;
-    FloatingPanel *_floating;
+    FloatingPanel *_panel;
+    NSPoint _anchor;
     Dashboard *_dashboard;
     NSString *_statusTheme;
     JSValue *_model;
@@ -31,7 +56,7 @@ static NSURL *preferencesURL(void) {
     RingView *_rings;
     PanelSensors *_sensors;
     BOOL _panelDue, _reading, _closing;
-    NSUInteger _popoverTransition, _generation, _samples;
+    NSUInteger _transition, _generation, _samples;
     double _nextDetail;
 }
 
@@ -68,13 +93,17 @@ static NSURL *preferencesURL(void) {
         if (save)
             [weakSelf preferencesChanged];
     }];
-    _popover = [NSPopover new];
-    // 再点图标时由 toggle 收起，避免鼠标按下就自动关闭、松开又重新弹出。
-    _popover.behavior = NSPopoverBehaviorSemitransient;
-    _popover.animates = NO;
-    _popover.appearance = [NSAppearance appearanceNamed:NSAppearanceNameDarkAqua];
-    _popover.contentViewController = _dashboard;
-    _popover.delegate = self;
+    _panel = [[FloatingPanel alloc] initWithContentRect:NSZeroRect
+        styleMask:NSWindowStyleMaskBorderless | NSWindowStyleMaskNonactivatingPanel
+        backing:NSBackingStoreBuffered defer:NO];
+    _panel.delegate = self;
+    _panel.releasedWhenClosed = NO;
+    _panel.hidesOnDeactivate = NO;
+    _panel.collectionBehavior = NSWindowCollectionBehaviorMoveToActiveSpace | NSWindowCollectionBehaviorFullScreenAuxiliary;
+    _panel.opaque = NO;
+    _panel.backgroundColor = NSColor.clearColor;
+    _panel.hasShadow = YES;
+    _panel.contentViewController = _dashboard;
 
     _panelDue = YES;
     [self tick:nil];
@@ -86,9 +115,9 @@ static NSURL *preferencesURL(void) {
 }
 
 - (BOOL)applicationShouldHandleReopen:(NSApplication *)app hasVisibleWindows:(BOOL)visible {
-    if (_floating)
-        [_floating makeKeyAndOrderFront:nil];
-    else if (!self.isOpen)
+    if (self.isOpen)
+        [_panel makeKeyAndOrderFront:nil];
+    else
         [self toggle];
     return NO;
 }
@@ -112,88 +141,50 @@ static NSURL *preferencesURL(void) {
 }
 
 - (BOOL)isOpen {
-    return (_popover.shown && !_closing) || _floating.visible;
-}
-
-- (void)closeFloating {
-    [_floating orderOut:nil];
-    _floating.contentViewController = nil;
-    _floating = nil;
-    _popover.contentViewController = _dashboard;
+    return _panel.visible && !_closing;
 }
 
 - (void)updatePresentation {
+    BOOL pinned = _dashboard.pinned;
+    BOOL keepPosition = pinned && _panel.visible;
     NSSize size = _dashboard.preferredContentSize;
-    if (!_dashboard.pinned) {
-        BOOL unpinning = _floating != nil;
-        if (unpinning)
-            [self closeFloating];
-        _popover.contentSize = size;
-        if (!_popover.shown) {
-            [_popover showRelativeToRect:_item.button.bounds ofView:_item.button preferredEdge:NSRectEdgeMinY];
-            // 菜单栏弹窗再次展开时，AppKit 不一定会自动把焦点交给它。
-            NSWindow *window = _dashboard.view.window;
-            if (window) {
-                window.alphaValue = unpinning ? 1 : 0;
-                [window makeKeyWindow];
-                if (!unpinning)
-                    [self fadePopoverIn:YES];
-                [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(popoverLostFocus:)
-                    name:NSWindowDidResignKeyNotification object:window];
-            }
-        }
-        return;
-    }
-
-    // 固定时将同一个面板移到可拖动的独立窗口，保留图表和采样基线。
-    NSRect old = _dashboard.view.window.frame;
-    NSScreen *screen = _dashboard.view.window.screen ?: _item.button.window.screen;
-    if (!_floating) {
-        _floating = [[FloatingPanel alloc] initWithContentRect:old
-            styleMask:NSWindowStyleMaskBorderless | NSWindowStyleMaskNonactivatingPanel
-            backing:NSBackingStoreBuffered defer:NO];
-        _floating.hidesOnDeactivate = NO;
-        _floating.movableByWindowBackground = YES;
-        _floating.level = NSFloatingWindowLevel;
-        _floating.opaque = NO;
-        _floating.backgroundColor = NSColor.clearColor;
-        _floating.hasShadow = YES;
-        [_popover close];
-        _popover.contentViewController = nil;
-        _floating.contentViewController = _dashboard;
-    }
-    NSRect area = screen.visibleFrame;
-    CGFloat x = MAX(NSMinX(area), MIN(NSMidX(old) - size.width / 2, NSMaxX(area) - size.width));
-    CGFloat y = MAX(NSMinY(area), MIN(NSMaxY(old), NSMaxY(area)) - size.height);
-    [_floating setFrame:NSMakeRect(x, y, size.width, size.height) display:YES];
-    [_floating makeKeyAndOrderFront:nil];
+    NSPoint top = keepPosition ? NSMakePoint(NSMidX(_panel.frame), NSMaxY(_panel.frame)) : _anchor;
+    NSRect area = (keepPosition ? _panel.screen : screenAt(top)).visibleFrame;
+    size.height = MIN(size.height, NSHeight(area) - 12);
+    CGFloat x = MAX(NSMinX(area), MIN(top.x - size.width / 2, NSMaxX(area) - size.width));
+    CGFloat y = MAX(NSMinY(area), MIN(top.y, NSMaxY(area)) - size.height);
+    _panel.movableByWindowBackground = pinned;
+    _panel.level = pinned ? NSFloatingWindowLevel : NSPopUpMenuWindowLevel;
+    [_panel setFrame:NSMakeRect(round(x), round(y), size.width, size.height) display:YES];
+    [_item.button highlight:!pinned];
 }
 
-// 淡出结束前保持气泡与按钮关联，连点反向时系统高亮不会中断。
-- (void)fadePopoverIn:(BOOL)opening {
-    NSWindow *window = _dashboard.view.window;
+// 连点反向时，上一轮淡出的回调不能再关闭面板。
+- (void)fadeIn:(BOOL)opening {
     _closing = !opening;
-    NSUInteger transition = ++_popoverTransition;
+    NSUInteger transition = ++_transition;
     [NSAnimationContext runAnimationGroup:^(NSAnimationContext *context) {
         context.duration = opening ? 0.12 : 0.09;
-        window.animator.alphaValue = opening ? 1 : 0;
+        self->_panel.animator.alphaValue = opening ? 1 : 0;
     } completionHandler:^{
-        if (!opening && transition == self->_popoverTransition)
-            [self->_popover close];
+        if (!opening && transition == self->_transition)
+            [self->_panel close];
     }];
 }
 
 - (void)toggle {
-    if (_floating) {
-        [self closeFloating];
-        [self resetDetails];
-    } else if (_popover.shown) {
-        [self fadePopoverIn:_closing];
-    } else {
-        [_dashboard prepareToShow];
-        [self updatePresentation];
-        [self poll];
+    if (_panel.visible) {
+        [self fadeIn:_closing];
+        return;
     }
+
+    _anchor = menuAnchor(_item.button);
+    [_dashboard prepareToShow];
+    [self updatePresentation];
+    _panel.alphaValue = 0;
+    [_panel makeKeyAndOrderFront:nil];
+    [self fadeIn:YES];
+    [self poll];
 }
 
 - (void)resetDetails {
@@ -204,20 +195,18 @@ static NSURL *preferencesURL(void) {
     [_model invokeMethod:@"resetDetails" withArguments:@[]];
 }
 
-- (void)popoverLostFocus:(NSNotification *)notification {
-    if (!_floating && self.isOpen)
-        [_popover performClose:nil];
+- (void)windowDidResignKey:(NSNotification *)notification {
+    NSEvent *event = NSApp.currentEvent;
+    BOOL toggling = event.type == NSEventTypeLeftMouseDown && event.window == _item.button.window;
+    if (!_dashboard.pinned && self.isOpen && !toggling)
+        [self fadeIn:NO];
 }
 
-- (void)popoverWillClose:(NSNotification *)notification {
-    _popoverTransition++;
-    [NSNotificationCenter.defaultCenter removeObserver:self name:NSWindowDidResignKeyNotification object:nil];
-}
-
-- (void)popoverDidClose:(NSNotification *)notification {
+- (void)windowWillClose:(NSNotification *)notification {
+    _transition++;
     _closing = NO;
-    if (!_floating)
-        [self resetDetails];
+    [_item.button highlight:NO];
+    [self resetDetails];
 }
 
 - (NSArray *)ringTargets {

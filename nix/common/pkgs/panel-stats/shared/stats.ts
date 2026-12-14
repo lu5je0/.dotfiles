@@ -181,22 +181,22 @@ export function updateUsage(previous: Usage | undefined, history: History, visib
 }
 
 export const PANEL = {
-    transitionMs: 360, width: 336, rows: 7, rowHeight: 36, rowGap: 2, columnGap: 6, cardGap: 7, settingHeight: 46,
+    transitionMs: 360, width: 344, rows: 7, rowHeight: 36, rowGap: 1, processBarWidth: 54,
+    columnGap: 8, cardGap: 8, settingHeight: 46,
 };
 
 export const COLORS = {
-    up: '#ff856a', down: '#4ce2ef', memory: '#51e5a4', gpu: '#ff81bd',
-    background: '#2e2f33', border: '#55565b', card: '#3a3b40', cardBorder: '#4b4c52',
-    text: '#fafafa', muted: '#c4c6cc', icon: '#dcdee2', divider: '#47484d',
-    control: '#404146', hover: '#53545a', active: '#405570', selected: '#c8e4ff',
+    up: '#ffa081', down: '#61d6f1', cpu: '#73bdff', memory: '#59dfb6', network: '#61d6f1',
+    disk: '#ffbc75', gpu: '#b69aff', fan: '#6bdbd8', processes: '#81bdff',
+    text: '#f4f7fc', muted: '#b4bdcb', icon: '#dcdee2',
+    pid: '#a3afbf', link: '#81bdff', warning: '#ff9d92',
     switchOn: '#4486c8', switchOff: '#61646c',
-    fill: '#3a4c60', pid: '#b9bec6', link: '#83c5ff', warning: '#ff9d92',
 };
 
 export function processDisplay(row: Pick<Process, Sort>, sort: Sort, max: Reading) {
     const value = sort === 'rss' ? formatBytes(row.rss) :
         row.cpu == null ? '–%' : `${row.cpu.toFixed(1)}%`;
-    const width = Math.round(PANEL.width * 0.52 * (row[sort] ?? 0) / (max || 1));
+    const width = Math.round(PANEL.processBarWidth * (row[sort] ?? 0) / (max || 1));
     return {value, width};
 }
 
@@ -219,16 +219,16 @@ export function chart<K extends keyof Charts>(kind: K, samples: Charts[K]) {
         return max;
     }
     if (kind === 'cpu') {
-        const max = trace('busy', '#60baff', 25, 0.94);
-        trace('system', '#bda0ff', max, 0.97);
+        const max = trace('busy', COLORS.cpu, 25, 0.20);
+        trace('system', '#bda0ff', max, 0.20);
     } else if (kind === 'network') {
-        trace('up', COLORS.up, 1024, 0.84);
-        trace('down', COLORS.down, 1024, 0.84, -1);
+        trace('up', COLORS.up, 1024, 0.20);
+        trace('down', COLORS.down, 1024, 0.20, -1);
     } else if (kind === 'disk') {
         trace('write', '#b993ff', 65536, 0.16);
-        trace('read', '#ffb45b', 65536, 0.16);
+        trace('read', COLORS.disk, 65536, 0.16);
     } else if (kind === 'fan') {
-        trace('rpm', '#57e1d7', 1400, 0.06);
+        trace('rpm', COLORS.fan, 1400, 0.06);
     }
     return {base, lines};
 }

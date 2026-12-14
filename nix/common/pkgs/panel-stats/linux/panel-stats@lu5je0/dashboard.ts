@@ -33,10 +33,7 @@ type PanelMenu = PopupMenu.PopupMenu & {
 
 const CENTER = Clutter.ActorAlign.CENTER;
 const END = Clutter.ActorAlign.END;
-const MUTED = `color: ${COLORS.muted}; font-size: 11px;`;
-const BOLD = 'font-weight: bold;';
-const CARD = `background-color: ${COLORS.card}; border: 1px solid ${COLORS.cardBorder}; ` +
-    'border-radius: 10px; padding: 6px 8px; spacing: 3px;';
+const BOLD = 'font-weight: 600;';
 const {width: CONTENT_WIDTH, rows: ROWS, rowHeight: ROW_HEIGHT, rowGap: ROW_GAP} = PANEL;
 const PREFS = GLib.build_filenamev([GLib.get_user_config_dir(), 'panel-stats.json']);
 
@@ -56,10 +53,10 @@ function add<T extends Clutter.Actor>(parent: Clutter.Actor, child: T): T {
     return child;
 }
 
-function box(parent: Clutter.Actor, style = '', vertical = false) {
+function box(parent: Clutter.Actor, style = '', vertical = false, style_class = '') {
     return add(parent, new St.BoxLayout({
         orientation: vertical ? Clutter.Orientation.VERTICAL : Clutter.Orientation.HORIZONTAL,
-        style,
+        style, style_class,
     }));
 }
 
@@ -67,37 +64,33 @@ function label(parent: Clutter.Actor, text: string, style = '') {
     return add(parent, new St.Label({text, style, y_align: CENTER}));
 }
 
+function detail(parent: Clutter.Actor, text: string) {
+    return add(parent, new St.Label({text, y_align: CENTER, style_class: 'stats-detail'}));
+}
+
 function field(parent: Clutter.Actor, width: number) {
-    const value = new St.Label({x_expand: true, x_align: END, y_align: CENTER, style: MUTED});
+    const value = new St.Label({x_expand: true, x_align: END, y_align: CENTER, style_class: 'stats-detail'});
     add(parent, new St.Bin({child: value, x_expand: false, style: `font-size: 11px; min-width: ${width}em;`}));
     return value;
 }
 
 function icon(name: string, size: number) {
-    return new St.Icon({icon_name: name, icon_size: size, y_align: CENTER, style: `color: ${COLORS.icon};`});
+    return new St.Icon({icon_name: name, icon_size: size, y_align: CENTER});
 }
 
-function button(parent: Clutter.Actor, text: string, action: () => void, symbol?: string) {
+function button(parent: Clutter.Actor, text: string, action: () => void, symbol?: string, plain = false) {
     const control = add(parent, new St.Button({
-        accessible_name: text, can_focus: true, y_align: CENTER,
+        accessible_name: text, can_focus: true, y_align: CENTER, style_class: plain ? 'stats-button plain' : 'stats-button',
         child: symbol ? icon(symbol, 15) : new St.Label({text}),
     }));
-    const style = symbol ? 'width: 26px; height: 26px;' : 'padding: 3px 7px; font-size: 11px;';
-    const paint = () => {
-        const selected = control.hover || control.has_key_focus();
-        control.style = style + 'border-radius: 6px; background-color: ' +
-            (control.checked ? `${COLORS.active}; color: ${COLORS.selected};` :
-                selected ? `${COLORS.hover};` : `${COLORS.control};`);
-    };
-    for (const signal of ['notify::hover', 'notify::checked', 'key-focus-in', 'key-focus-out'] as const)
-        control.connect(signal, paint);
-    paint();
+    control.style = symbol ? 'width: 26px; height: 26px;' :
+        (plain ? 'width: 50px; height: 22px; font-size: 11px;' : 'padding: 3px 7px; font-size: 11px;');
     control.connect('clicked', action);
     return control;
 }
 
 function divider(parent: Clutter.Actor) {
-    return add(parent, new St.Widget({style: `height: 1px; background-color: ${COLORS.divider};`}));
+    return add(parent, new St.Widget({style_class: 'stats-divider'}));
 }
 
 function drawing(parent: Clutter.Actor, height: number, paint: Paint) {
@@ -162,9 +155,9 @@ function transition(actor: Clutter.Actor, frame: (t: number) => void) {
     };
 }
 
-function plot(cr: Cairo.Context, width: number, height: number, {base, lines}: Plot, t: number, shift: number) {
+function plot(cr: Cairo.Context, width: number, height: number, {base, lines}: Plot, t: number, shift: number, axis: string) {
     const y = (value: number) => 1 + value * (height - 2);
-    color(cr, '#ffffff', 0.12);
+    color(cr, axis, 0.12);
     cr.rectangle(0, y(base), width, 1);
     cr.fill();
     for (const {color: tint, opacity, points, from} of lines) {
@@ -180,7 +173,7 @@ function plot(cr: Cairo.Context, width: number, height: number, {base, lines}: P
         for (let i = 1; i < points.length; i++)
             cr.lineTo(width * at(i, 0), y(at(i, 1)));
         cr.setLineJoin(Cairo.LineJoin.ROUND);
-        cr.setLineWidth(1.6);
+        cr.setLineWidth(1.25);
         color(cr, tint);
         cr.strokePreserve();
         cr.lineTo(width, y(base));
@@ -194,7 +187,7 @@ function meter(cr: Cairo.Context, width: number, height: number, percent: number
     const r = height / 2;
     cr.setLineWidth(height);
     cr.setLineCap(Cairo.LineCap.ROUND);
-    color(cr, '#ffffff', 0.16);
+    color(cr, tint, 0.16);
     cr.moveTo(r, r);
     cr.lineTo(width - r, r);
     cr.stroke();
@@ -212,24 +205,24 @@ function sectionIcon(key: Card) {
 }
 
 function card(parent: Clutter.Actor, key: Card, read: () => Plot | number) {
-    const tile = box(parent, CARD, true);
+    const tile = box(parent, 'padding: 6px 10px; spacing: 4px;', true, 'stats-card');
     tile.x_expand = true;
     const heading = box(tile, 'spacing: 5px;');
     add(heading, sectionIcon(key));
-    label(heading, SECTIONS[key], BOLD + 'font-size: 13px;').x_expand = true;
-    const value = label(heading, '–', BOLD + 'font-size: 14px;');
+    label(heading, SECTIONS[key], BOLD + 'font-size: 12px;').x_expand = true;
+    const value = label(heading, '–', BOLD + (key === 'disk' || key === 'fan' ? 'font-size: 14px;' : 'font-size: 16px;'));
     let target = read();
     let from = 0, progress = 1, shift = 0;
     const percent = () => typeof target === 'number' ? from + (target - from) * progress : 0;
     const viewport = add(tile, new St.Widget({clip_to_allocation: true, layout_manager: new Clutter.BinLayout()}));
-    const area = drawing(viewport, typeof target === 'number' ? 8 : 18, (cr, w, h) => {
+    const area = drawing(viewport, typeof target === 'number' ? 5 : 18, (cr, w, h) => {
         if (typeof target === 'number')
-            meter(cr, w, h, percent(), key === 'gpu' ? COLORS.gpu : COLORS.memory);
+            meter(cr, w, h, percent(), COLORS[key]);
         else
-            plot(cr, w, h, target, progress, shift);
+            plot(cr, w, h, target, progress, shift, COLORS.text);
     });
     if (typeof target === 'number')
-        viewport.style = 'margin: 5px 0;';
+        viewport.style = 'margin: 6px 0 7px;';
     const play = transition(area, t => {
         progress = t;
         area.queue_repaint();
@@ -304,20 +297,21 @@ class ProcessRow {
     private row: AppProcess | null = null;
 
     constructor(parent: Clutter.Actor, request: (row: AppProcess | null) => void) {
-        this.actor = add(parent, new St.Widget({layout_manager: new Clutter.BinLayout(),
-            style: `height: ${ROW_HEIGHT}px;`}));
-        this.fill = add(this.actor, new St.Widget({x_expand: true, y_expand: true, scale_x: 0,
-            style: `background-color: ${COLORS.fill}; border-radius: 4px;`}));
-        const line = box(this.actor, 'spacing: 7px; padding: 0 2px 0 7px;');
-        line.x_expand = line.y_expand = true;
-        this.icon = add(line, new St.Bin({y_align: CENTER, style: 'width: 19px;'}));
+        const line = this.actor = box(parent, `height: ${ROW_HEIGHT}px; spacing: 7px; padding: 0 2px 0 5px;`);
+        this.icon = add(line, new St.Bin({y_align: CENTER, style: 'width: 24px;'}));
         const names = box(line, '', true);
         names.x_expand = true;
         names.y_align = CENTER;
         this.title = label(names, '', BOLD + 'font-size: 12px;');
-        this.pid = label(names, '', `font-size: 10px; color: ${COLORS.pid};`);
-        this.value = label(line, '', BOLD + 'font-size: 13px;');
-        this.end = button(line, '结束', () => request(this.row));
+        this.pid = label(names, '', 'font-size: 10px;');
+        this.pid.style_class = 'stats-pid';
+        this.fill = new St.Widget({x_expand: true, y_expand: true, scale_x: 0,
+            style_class: 'stats-fill'});
+        add(line, new St.Bin({child: this.fill, y_align: CENTER,
+            style_class: 'stats-track', style: `width: ${PANEL.processBarWidth}px; height: 4px;`}));
+        this.value = new St.Label({x_align: END, y_align: CENTER, style: BOLD + 'font-size: 12px;'});
+        add(line, new St.Bin({child: this.value, y_align: CENTER, style: 'width: 65px;'}));
+        this.end = button(line, '结束进程', () => request(this.row), 'window-close-symbolic', true);
     }
 
     show(row: AppProcess | undefined, sort: Sort, max: number) {
@@ -331,7 +325,7 @@ class ProcessRow {
             this.title.text = row.title;
             this.pid.text = `PID ${row.pid}`;
             const app = row.app ?? Shell.AppSystem.get_default().lookup_app(row.icon + '.desktop');
-            this.icon.child = app?.create_icon_texture(18) ?? icon(row.icon, 18);
+            this.icon.child = app?.create_icon_texture(24) ?? icon(row.icon, 22);
         }
         if (row.canEnd !== this.row?.canEnd || row.pid !== this.row?.pid || row.title !== this.row?.title) {
             this.end.reactive = this.end.can_focus = row.canEnd;
@@ -343,7 +337,7 @@ class ProcessRow {
             this.value.text = value;
         if (width !== this.width) {
             this.width = width;
-            transform(this.fill, width / CONTENT_WIDTH, 0, !!this.row && canAnimate(this.fill));
+            transform(this.fill, width / PANEL.processBarWidth, 0, !!this.row && canAnimate(this.fill));
         }
         this.row = row;
     }
@@ -369,7 +363,6 @@ export class Dashboard {
     private handle: St.Bin;
     private scroll: St.ScrollView;
     private overview: St.BoxLayout;
-    private gridDivider: St.Widget;
     private listSection: St.BoxLayout;
     private noItems: St.Label;
     private lines!: St.BoxLayout[];
@@ -386,7 +379,6 @@ export class Dashboard {
     private options!: St.BoxLayout;
     private grid!: St.BoxLayout;
     private hidden!: St.BoxLayout;
-    private title!: St.Label;
     private cpuDetail!: St.Label;
     private bytes!: St.Label;
     private up!: St.Label;
@@ -396,7 +388,6 @@ export class Dashboard {
     private gpuTemp!: St.Label;
     private gpuPower!: St.Label;
     private channel!: St.Label;
-    private count!: St.Label;
     private empty!: St.Label;
     private status!: St.Label;
     private cpu!: Tile;
@@ -411,7 +402,6 @@ export class Dashboard {
         this.menu = menu as PanelMenu;
         this.onChange = onChange;
         menu.actor.add_style_class_name('panel-stats-menu');
-        menu.box.style = 'padding: 5px 11px;';
         this.handle = add(menu.box, new St.Bin({
             visible: false, reactive: true, accessible_name: '拖动面板', style: 'height: 12px;',
             child: new St.Widget({x_align: CENTER, y_align: CENTER,
@@ -427,27 +417,25 @@ export class Dashboard {
         const root = this.overview = box(pages, 'spacing: 8px;', true);
         this.toolbar(root);
         this.settingsPage(pages);
-        this.gridDivider = divider(root);
         this.cards(root, history);
         this.setupDrag();
         this.listSection = box(root, 'spacing: 8px;', true);
-        divider(this.listSection);
         this.list(this.listSection);
-        this.noItems = label(root, '在设置中选择要显示的项目', MUTED);
+        this.noItems = detail(root, '在设置中选择要显示的项目');
         divider(root);
         this.footer(root);
+        this.up.style = `color: ${COLORS.up};`;
+        this.down.style = `color: ${COLORS.down};`;
+        this.launch.style = `color: ${COLORS.link}; font-weight: bold; font-size: 12px;`;
+        (this.accept.child as St.Label).style = `color: ${COLORS.warning};`;
         this.layout();
     }
 
     toolbar(root: St.BoxLayout) {
-        const tools = box(root, 'spacing: 6px;');
-        this.title = label(tools, '系统监控', BOLD + 'font-size: 14px;');
-        this.title.x_expand = true;
-        this.search = add(tools, new St.Entry({hint_text: '搜索进程或 PID', x_expand: true,
-            can_focus: true, style: 'height: 26px; padding: 0 8px; border-radius: 7px; ' +
-                `background-color: ${COLORS.control}; color: white; font-size: 12px;`}));
-        this.search.set_primary_icon(icon('system-search-symbolic', 14));
-        this.search.clutter_text.connect('text-changed', () => this.confirm(null));
+        const tools = box(root, 'spacing: 8px; padding: 3px 0 5px 3px;');
+        add(tools, new St.Icon({gicon: new Gio.FileIcon({file: ICONS.get_child('rings.svg')}),
+            icon_size: 26, y_align: CENTER}));
+        label(tools, '系统监控', BOLD + 'font-size: 16px;').x_expand = true;
         this.pin = button(tools, '固定面板', () => this.togglePin(), 'view-pin-symbolic');
         this.settings = button(tools, '监控设置', () => this.showSettings(true), 'preferences-system-symbolic');
     }
@@ -461,9 +449,8 @@ export class Dashboard {
         title.x_expand = true;
         title.x_align = CENTER;
         add(header, new St.Widget({style: 'width: 26px;'}));
-        divider(this.options);
-        label(this.options, '显示项目', MUTED);
-        const switches = box(this.options, CARD + 'padding: 0 12px; spacing: 0;', true);
+        detail(this.options, '显示项目');
+        const switches = box(this.options, 'padding: 0 12px; spacing: 0;', true, 'stats-card');
         for (const key of sectionKeys) {
             const name = SECTIONS[key];
             if (key !== 'cpu')
@@ -478,7 +465,7 @@ export class Dashboard {
                 x_expand: true}));
             const paint = () => {
                 control.style = `height: ${PANEL.settingHeight - 1}px; border-radius: 6px;` +
-                    (control.hover || control.has_key_focus() ? `background-color: ${COLORS.control};` : '');
+                    (control.hover || control.has_key_focus() ? 'background-color: rgba(129,189,255,0.12);' : '');
                 knob.x_align = control.checked ? END : Clutter.ActorAlign.START;
                 track.style = 'width: 30px; height: 16px; padding: 2px; border-radius: 10px; ' +
                     `background-color: ${control.checked ? COLORS.switchOn : COLORS.switchOff};`;
@@ -490,14 +477,14 @@ export class Dashboard {
             paint();
             this.switches.set(key, control);
         }
-        label(this.options, '采样', MUTED);
+        detail(this.options, '采样');
         this.choiceRow('进程与设备刷新间隔', 'interval', INTERVALS.map(seconds => [seconds, `${seconds} 秒`]));
-        label(this.options, '通用', MUTED);
+        detail(this.options, '通用');
         this.choiceRow('状态栏主题', 'statusTheme', [['dark', '深底'], ['white', '浅底']]);
     }
 
     choiceRow<K extends Choice>(title: string, key: K, options: [Preferences[K], string][]) {
-        const row = box(this.options, CARD + 'padding: 12px; spacing: 6px;');
+        const row = box(this.options, 'padding: 12px; spacing: 6px;', false, 'stats-card');
         label(row, title, 'font-size: 12px;').x_expand = true;
         const choices = options.map(([value, text]) => {
             const choice = button(row, text, () => {
@@ -544,10 +531,9 @@ export class Dashboard {
             line.add_child(tile);
         }
         this.lines.forEach((line, i) => line.visible = i * 2 < count);
-        this.grid.visible = this.gridDivider.visible = count > 0;
+        this.grid.visible = count > 0;
         this.noItems.visible = count === 0 && !this.visible.processes;
-        this.title.visible = !this.visible.processes;
-        this.search.visible = this.listSection.visible = this.visible.processes;
+        this.listSection.visible = this.visible.processes;
         this.enabled = WORKER_SECTIONS.filter(key => this.visible[key]);
     }
 
@@ -634,48 +620,49 @@ export class Dashboard {
         const plotter = <K extends keyof Charts>(kind: K, samples: Charts[K]) => () => read(kind, samples);
         const top = pair();
         this.cpu = card(top, 'cpu', plotter('cpu', history.cpu));
-        this.cpuDetail = label(this.cpu.footer, '', MUTED);
+        this.cpuDetail = detail(this.cpu.footer, '');
         this.cpuDetail.x_expand = true;
         this.cpuDetail.x_align = CENTER;
         this.memory = card(top, 'memory', () => this.used);
-        this.bytes = label(this.memory.footer, '– / – GiB', MUTED);
+        this.bytes = detail(this.memory.footer, '– / – GiB');
 
         const middle = pair();
         this.network = card(middle, 'network', plotter('network', history.network));
         this.network.value.style = 'font-size: 12px;';
-        this.up = label(this.network.footer, '↑ –', MUTED + `color: ${COLORS.up};`);
+        this.up = detail(this.network.footer, '↑ –');
         this.up.x_expand = true;
-        this.down = label(this.network.footer, '↓ –', MUTED + `color: ${COLORS.down};`);
-        this.disk = card(middle, 'disk',
-            plotter('disk', this.diskHistory));
-        this.free = label(this.disk.footer, '可用 –', MUTED);
+        this.down = detail(this.network.footer, '↓ –');
+        this.disk = card(middle, 'disk', plotter('disk', this.diskHistory));
+        this.free = detail(this.disk.footer, '可用 –');
 
         const bottom = pair();
         this.gpu = card(bottom, 'gpu', () => this.gpuBusy);
         this.vram = field(this.gpu.footer, 4.2);
-        label(this.gpu.footer, '  · ', MUTED);
+        detail(this.gpu.footer, '  · ');
         this.gpuTemp = field(this.gpu.footer, 3.1);
-        label(this.gpu.footer, '  · ', MUTED);
+        detail(this.gpu.footer, '  · ');
         this.gpuPower = field(this.gpu.footer, 3.2);
         this.fan = card(bottom, 'fan', plotter('fan', this.fanHistory));
-        this.channel = label(this.fan.footer, '主板风扇', MUTED);
+        this.channel = detail(this.fan.footer, '主板风扇');
         this.lines = [top, middle, bottom];
         this.hidden = box(grid);
         this.hidden.hide();
     }
 
     list(root: St.BoxLayout) {
-        const header = box(root, 'spacing: 9px;');
-        label(header, '进程', BOLD + 'font-size: 14px;');
-        this.count = label(header, '–', MUTED);
-        this.count.x_expand = true;
-        const tabs = box(header, 'spacing: 3px;');
-        this.cpuTab = button(tabs, 'CPU ↓', () => this.changeSort('cpu'));
-        this.ramTab = button(tabs, '内存', () => this.changeSort('rss'));
+        const header = box(root, 'spacing: 10px; padding-top: 6px;');
+        this.search = add(header, new St.Entry({hint_text: '搜索进程或 PID', x_expand: true,
+            can_focus: true, style_class: 'stats-search'}));
+        this.search.set_primary_icon(icon('system-search-symbolic', 14));
+        this.search.clutter_text.connect('text-changed', () => this.confirm(null));
+        const tabs = box(header, 'padding: 2px; border-radius: 10px;', false, 'stats-tabs');
+        tabs.y_align = CENTER;
+        this.cpuTab = button(tabs, 'CPU ↓', () => this.changeSort('cpu'), undefined, true);
+        this.ramTab = button(tabs, '内存', () => this.changeSort('rss'), undefined, true);
         this.cpuTab.checked = true;
         const height = ROWS * ROW_HEIGHT + (ROWS - 1) * ROW_GAP;
         const list = box(root, `spacing: ${ROW_GAP}px; min-height: ${height}px;`, true);
-        this.empty = label(list, '正在读取进程…', MUTED);
+        this.empty = detail(list, '正在读取进程…');
         this.empty.x_align = CENTER;
         this.rows = Array.from({length: ROWS}, () => new ProcessRow(list, row => this.confirm(row)));
     }
@@ -691,13 +678,12 @@ export class Dashboard {
 
     footer(root: St.BoxLayout) {
         const footer = box(root, 'spacing: 6px; height: 23px;');
-        this.status = label(footer, '', MUTED);
+        this.status = detail(footer, '');
         this.status.x_expand = true;
         this.cancel = button(footer, '取消', () => this.confirm(null));
         this.accept = button(footer, '确认结束', () => this.endProcess());
-        this.accept.style += `color: ${COLORS.warning};`;
         this.launch = add(footer, new St.Button({label: '系统监视器 ↗', can_focus: true,
-            y_align: CENTER, style: `color: ${COLORS.link}; font-weight: bold; font-size: 12px;`}));
+            y_align: CENTER}));
         this.launch.connect('clicked', () => {
             const app = Shell.AppSystem.get_default().lookup_app('io.missioncenter.MissionCenter.desktop');
             if (app) {
@@ -739,10 +725,9 @@ export class Dashboard {
         if (this.pending)
             return;
         const top = topProcesses(this.processes, this.search.text, this.sort, ROWS);
-        this.count.text = this.processes.length.toString();
         this.empty.visible = !top.length;
         this.empty.text = this.processes.length ? '没有匹配的进程' : '正在读取进程…';
-        this.status.text = this.visible.processes ? `显示前 ${top.length} 项` : '';
+        this.status.text = this.visible.processes ? `${this.processes.length} 个进程 · 显示前 ${top.length} 项` : '';
         const max = top[0]?.[this.sort] || 1;
         this.rows.forEach((row, i) => row.show(top[i], this.sort, max));
     }
@@ -763,12 +748,8 @@ export class Dashboard {
             }
             return;
         }
-        // PanelMenu.Button 每次展开都会重设最大高度，在它之后设置实色背景。
-        this.menu.actor.style += `-arrow-background-color: ${COLORS.background}; -arrow-border-color: ${COLORS.border};`;
-        if (this.pin.checked) {
+        if (this.pin.checked)
             this.handle.visible = this.grid.reactive = true;
-            this.menu.actor.style += '-arrow-rise: 0px;';
-        }
         this.search.text = '';
         this.options.hide();
         this.overview.show();
