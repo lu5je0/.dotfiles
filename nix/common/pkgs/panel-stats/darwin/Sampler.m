@@ -105,13 +105,11 @@ static NSDictionary *networkCounters(void) {
     return interfaces;
 }
 
-NSDictionary *ReadUsage(BOOL cpu, BOOL memory, BOOL network) {
+NSDictionary *ReadUsage(BOOL network) {
     NSMutableDictionary *result = [NSMutableDictionary dictionary];
     mach_port_t host = mach_host_self();
-    if (cpu)
-        result[@"cpu"] = cpuCounters(host);
-    if (memory)
-        result[@"memory"] = memoryUsage(host);
+    result[@"cpu"] = cpuCounters(host);
+    result[@"memory"] = memoryUsage(host);
     mach_port_deallocate(mach_task_self(), host);
     if (network)
         result[@"network"] = networkCounters();
@@ -282,15 +280,17 @@ static NSArray *readLinks(void) {
     return links;
 }
 
-NSMutableDictionary *ReadDetails(BOOL disk, BOOL gpu, BOOL processes, NSString *page) {
+NSMutableDictionary *ReadTotals(BOOL disk, BOOL gpu) {
     NSMutableDictionary *result = [NSMutableDictionary dictionary];
     if (disk) {
-        struct statfs fs;
-        if (statfs("/", &fs) == 0) {
-            result[@"free"] = @(fs.f_bavail * fs.f_bsize);
-            result[@"total"] = @(fs.f_blocks * fs.f_bsize);
+        NSDictionary *stats = deviceStats("IOBlockStorageDriver", CFSTR("Statistics"));
+        NSMutableDictionary *disks = [NSMutableDictionary dictionary];
+        for (NSString *key in stats) {
+            NSNumber *read = stats[key][@"Bytes (Read)"], *write = stats[key][@"Bytes (Write)"];
+            if (read && write)
+                disks[key] = @{@"read": read, @"write": write};
         }
-        result[@"disks"] = deviceStats("IOBlockStorageDriver", CFSTR("Statistics"));
+        result[@"disks"] = disks;
     }
     if (gpu) {
         for (NSDictionary *stats in deviceStats("IOAccelerator", CFSTR("PerformanceStatistics")).allValues) {
@@ -301,6 +301,18 @@ NSMutableDictionary *ReadDetails(BOOL disk, BOOL gpu, BOOL processes, NSString *
             }
         }
     }
+    return result;
+}
+
+NSMutableDictionary *ReadDetails(BOOL disk, BOOL gpu, BOOL processes, NSString *page) {
+    NSMutableDictionary *result = ReadTotals(disk, gpu);
+    if (disk) {
+        struct statfs fs;
+        if (statfs("/", &fs) == 0) {
+            result[@"free"] = @(fs.f_bavail * fs.f_bsize);
+            result[@"total"] = @(fs.f_blocks * fs.f_bsize);
+        }
+    }
     if ([page isEqual:@"cpu"])
         readCores(result);
     if ([page isEqual:@"memory"])
@@ -309,7 +321,7 @@ NSMutableDictionary *ReadDetails(BOOL disk, BOOL gpu, BOOL processes, NSString *
         result[@"links"] = readLinks();
     if ([page isEqual:@"network"])
         result[@"traffic"] = output(@"/usr/bin/nettop", @[@"-P", @"-n", @"-x", @"-L", @"1", @"-J", @"bytes_in,bytes_out"]);
-    if (processes || [page isEqual:@"disk"] || [page isEqual:@"cpu"] || [page isEqual:@"memory"])
+    if (processes || [page isEqual:@"disk"] || [page isEqual:@"memory"])
         result[@"processes"] = processCounters([page isEqual:@"disk"]);
     return result;
 }

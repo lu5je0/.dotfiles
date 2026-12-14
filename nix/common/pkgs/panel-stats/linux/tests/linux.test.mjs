@@ -1,9 +1,22 @@
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
+import {Details} from '../../shared/details.ts';
 import {chartReader, cpuUsage, formatBytes, formatCpu, formatGpu, networkRates, ringTargets} from '../../shared/stats.ts';
 import {
-    chartMotion, cpuCounters, cpuMHz, memoryUsage, networkCounters, packageWatts, ringSteps, trafficLine,
+    chartMotion, cpuCounters, cpuMHz, diskCounters, memoryUsage, networkCounters, packageWatts, ringSteps, trafficLine,
 } from '../panel-stats@lu5je0/linux.ts';
+
+test('磁盘速率只统计同一物理整盘，按每扇区 512 字节计算', () => {
+    const names = ['nvme0n1', 'nvme0n1p1', 'sda', 'sda1', 'dm-0', 'loop0', 'zram0'];
+    const disks = diskCounters(names.map(name => `8 0 ${name} 0 0 2 0 0 0 4 0`).join('\n'));
+    const count = {read: 1024, write: 2048};
+    assert.deepEqual(disks, {sda: count, nvme0n1: count});
+    const model = new Details();
+    model.recordTotals(0, {sda: {read: 512, write: 1024}}, null);
+    assert.equal(model.disk, null);
+    model.recordTotals(5, disks, null);
+    assert.deepEqual(model.disk, {read: 512 / 5, write: 1024 / 5});
+});
 
 test('CPU 使用累计值的差，包含 nice 和中断，避免重复计算 guest', () => {
     const start = cpuCounters('cpu  200 0 300 1000 0 0 0 0 0 0\ncpu0 1 2 3\n');

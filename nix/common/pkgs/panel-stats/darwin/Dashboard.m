@@ -470,18 +470,14 @@ static NSView *groupBox(NSView *body, CGFloat y, CGFloat height) {
 @property (nonatomic, copy) NSDictionary *data;
 @property (nonatomic) NSInteger range;
 @property (nonatomic) BOOL network;
-@property (nonatomic, copy) void (^turnPage)(NSInteger);
+@property (nonatomic, readonly) CGFloat tableTop;
+@property (nonatomic, readonly) NSInteger rowCount;
 @end
 
 @implementation DetailCanvas
-- (void)scrollWheel:(NSEvent *)event {
-    if (self.turnPage && [self.data[@"pages"] integerValue] > 1 && !event.hasPreciseScrollingDeltas &&
-        event.scrollingDeltaY != 0) {
-        self.turnPage(event.scrollingDeltaY < 0 ? 1 : -1);
-        return;
-    }
-    [super scrollWheel:event];
-}
+- (CGFloat)tableTop { return _network ? 248 : 210; }
+- (CGFloat)rowsHeight { return NSHeight(self.bounds) - self.tableTop - 63; }
+- (NSInteger)rowCount { return MAX(1, (NSInteger)(self.rowsHeight / 25)); }
 
 static void drawText(NSString *text, CGFloat x, CGFloat y, CGFloat width, CGFloat size, NSColor *color, BOOL right) {
     NSMutableParagraphStyle *style = [NSMutableParagraphStyle new];
@@ -540,17 +536,18 @@ static void drawGraph(NSDictionary *chart, NSRect frame) {
     drawText(_range == 60 ? @"1 分钟前" : _range == 300 ? @"5 分钟前" : @"1 小时前", 13, 156, 90, 10, muted, NO);
     drawText(@"现在", width - 63, 156, 50, 10, muted, YES);
     drawText(data[@"note"], 13, 176, width - 26, 11, muted, NO);
-    CGFloat y = _network ? 248 : 210;
+    CGFloat y = self.tableTop;
     if ([data[@"table"] boolValue]) {
         drawText(@"进程", 3, y + 37, 115, 11, muted, NO);
         drawText(@"PID", 119, y + 37, 49, 11, muted, YES);
+        CGFloat rowHeight = self.rowsHeight / self.rowCount;
         y += 63;
         for (NSArray *row in data[@"rows"]) {
             drawText(row[0], 3, y, 115, 12, text, NO);
             drawText(row[1], 119, y + 1, 49, 11, muted, YES);
             drawText(row[2], 169, y, 83, 11.5, tint, YES);
             drawText(row[3], 253, y, 86, 11.5, other, YES);
-            y += 29;
+            y += rowHeight;
         }
         return;
     }
@@ -587,10 +584,10 @@ static void drawGraph(NSDictionary *chart, NSRect frame) {
 @implementation Dashboard {
     NSString *_detailKey;
     BOOL _connection, _ascending;
-    NSInteger _column, _page, _range;
+    NSInteger _column, _range;
     DetailCanvas *_canvas;
     NSMutableArray<PanelButton *> *_periods;
-    PanelButton *_left, *_right, *_previous, *_next;
+    PanelButton *_left, *_right;
     NSSearchField *_detailSearch;
     JSValue *_model;
     NSDictionary *_layout;
@@ -749,19 +746,6 @@ static void drawGraph(NSDictionary *chart, NSRect frame) {
         control.state = [prefs[@"visible"][key] toBool];
     }
     y += NSHeight(items.frame) + 10;
-    label(_body, NSMakeRect(12, y, _width, 16), 11, NO).stringValue = @"采样";
-    y += 20;
-    NSView *timing = groupBox(_body, y, height);
-    label(timing, NSMakeRect(10, 14, 180, 19), 12, YES).stringValue = @"进程与设备刷新间隔";
-    CGFloat x = _width - 12;
-    for (NSNumber *time in [_model[@"intervals"].toArray reverseObjectEnumerator]) {
-        PanelButton *choice = button(timing, NSMakeRect(x - 39, 12, 39, 22),
-            [NSString stringWithFormat:@"%@ 秒", time], self, @selector(interval:));
-        choice.tag = time.integerValue;
-        choice.selected = [prefs[@"interval"] toInt32] == choice.tag;
-        x -= 45;
-    }
-    y += height + 10;
     label(_body, NSMakeRect(12, y, _width, 16), 11, NO).stringValue = @"通用";
     y += 20;
     NSView *general = groupBox(_body, y, 2 * height);
@@ -797,7 +781,7 @@ static void drawGraph(NSDictionary *chart, NSRect frame) {
     _canvas = nil;
     _detailSearch = nil;
     _periods = nil;
-    _left = _right = _previous = _next = nil;
+    _left = _right = nil;
     CGFloat y = _showingSettings ? [self settingsPage] : _detailKey ? [self detailPage] : [self overview:processes];
     [_body setFrameSize:NSMakeSize(_width + 24, _canvas ? NSHeight(_canvas.frame) : y)];
     NSSize size = NSMakeSize(_width + 24, header + y + 52);
@@ -888,7 +872,6 @@ static void drawGraph(NSDictionary *chart, NSRect frame) {
     _connection = [_detailKey isEqual:@"network"];
     _ascending = NO;
     _column = _connection ? 1 : 0;
-    _page = 0;
     _range = 60;
     [self changePage];
 }
@@ -912,7 +895,6 @@ static void drawGraph(NSDictionary *chart, NSRect frame) {
     if (_connection == sender.tag)
         return;
     _connection = sender.tag;
-    _page = 0;
     [self changePage];
 }
 
@@ -926,12 +908,6 @@ static void drawGraph(NSDictionary *chart, NSRect frame) {
 - (void)sortDetail:(NSButton *)sender {
     _ascending = _column == sender.tag && !_ascending;
     _column = sender.tag;
-    _page = 0;
-    [self renderDetail];
-}
-
-- (void)turnPage:(NSButton *)sender {
-    _page += sender.tag;
     [self renderDetail];
 }
 
@@ -950,16 +926,17 @@ static void drawGraph(NSDictionary *chart, NSRect frame) {
     }
     if (net) {
         for (int i = 0; i < 2; ++i) {
+            BOOL connection = i == 0;
             PanelButton *tab = button(_canvas, NSMakeRect(i * 174, 208, 170, 30),
-                i ? @"连接信息" : @"进程流量", self, @selector(networkTab:));
-            tab.tag = i;
-            tab.selected = _connection == i;
+                connection ? @"连接信息" : @"进程流量", self, @selector(networkTab:));
+            tab.tag = connection;
+            tab.selected = _connection == connection;
         }
     }
     _status = label(_footer, NSMakeRect(15, 22, 224, 18), 11, NO);
     _detailSearch = nil;
     if ([_detailKey isEqual:@"disk"] || (net && !_connection)) {
-        CGFloat y = net ? 248 : 210;
+        CGFloat y = _canvas.tableTop;
         _detailSearch = [[NSSearchField alloc] initWithFrame:NSMakeRect(0, y, _width, 27)];
         _detailSearch.placeholderString = @"搜索进程或 PID";
         _detailSearch.delegate = self;
@@ -968,26 +945,15 @@ static void drawGraph(NSDictionary *chart, NSRect frame) {
         _right = button(_canvas, NSMakeRect(263, y + 32, 80, 24), @"", self, @selector(sortDetail:));
         _left.plain = _right.plain = YES;
         _right.tag = 1;
-        _previous = button(_footer, NSMakeRect(_width - 101, 18, 53, 24), @"上一页", self, @selector(turnPage:));
-        _next = button(_footer, NSMakeRect(_width - 41, 18, 53, 24), @"下一页", self, @selector(turnPage:));
-        _previous.tag = -1;
-        _next.tag = 1;
-        __weak Dashboard *weakSelf = self;
-        _canvas.turnPage = ^(NSInteger step) {
-            Dashboard *dashboard = weakSelf;
-            if (dashboard)
-                [dashboard turnPage:step > 0 ? dashboard->_next : dashboard->_previous];
-        };
-    } else {
-        button(_footer, NSMakeRect(_width - 85, 18, 97, 24), @"活动监视器 ↗", self, @selector(activityMonitor)).plain = YES;
     }
+    button(_footer, NSMakeRect(_width - 85, 18, 97, 24), @"活动监视器 ↗", self, @selector(activityMonitor)).plain = YES;
     [self renderDetail];
     return 516;
 }
 
 - (void)renderDetail {
     NSDictionary *data = [_model invokeMethod:@"view" withArguments:@[
-        @(_range), _detailSearch.stringValue ?: @"", @(_column), @(_ascending), @(_page)]].toDictionary;
+        @(_range), _detailSearch.stringValue ?: @"", @(_column), @(_ascending), @(_canvas.rowCount)]].toDictionary;
     if (!data)
         return;
     _canvas.range = _range;
@@ -999,14 +965,7 @@ static void drawGraph(NSDictionary *chart, NSRect frame) {
         _right.title = data[@"columns"][1];
         _left.selected = _column == 0;
         _right.selected = _column == 1;
-        _page = [data[@"page"] integerValue];
-        NSInteger pages = [data[@"pages"] integerValue];
-        _previous.enabled = _page > 0;
-        _next.enabled = _page + 1 < pages;
-        _previous.hidden = _next.hidden = pages <= 1;
-        NSString *status = _canvas.network ? [@"TCP + UDP    " stringByAppendingString:data[@"status"]] : data[@"status"];
-        _status.stringValue = pages > 1 ? [NSString stringWithFormat:@"%@    %ld / %ld",
-            status, (long)_page + 1, (long)pages] : status;
+        _status.stringValue = _canvas.network ? [@"TCP + UDP    " stringByAppendingString:data[@"status"]] : data[@"status"];
     } else {
         _status.stringValue = @"实时监控";
         height = MAX(height, (_connection ? 248 : 210) + 20 + [data[@"info"] count] * 24 +
@@ -1035,11 +994,6 @@ static void drawGraph(NSDictionary *chart, NSRect frame) {
     if ([item.identifier isEqual:@"processes"])
         _search.stringValue = @"";
     _onChange(YES);
-}
-
-- (void)interval:(PanelButton *)item {
-    _model[@"prefs"][@"interval"] = @(item.tag);
-    [self selectChoice:item];
 }
 
 - (void)statusTheme:(PanelButton *)item {
@@ -1075,7 +1029,6 @@ static void drawGraph(NSDictionary *chart, NSRect frame) {
 
 - (void)controlTextDidChange:(NSNotification *)notification {
     if (notification.object == _detailSearch) {
-        _page = 0;
         [self renderDetail];
         return;
     }

@@ -12,14 +12,13 @@ import type {History, Reading, Ring, Theme, Usage} from '../../shared/types.ts';
 import type {EnergySample} from './linux.ts';
 import {canAnimate, Dashboard} from './dashboard.ts';
 
-import {cpuCounters, cpuMHz, memoryUsage, networkCounters, packageWatts, ringSteps} from './linux.ts';
+import {cpuCounters, cpuMHz, diskCounters, memoryUsage, networkCounters, packageWatts, ringSteps} from './linux.ts';
 import {RING_WIDTH, ringFrame, ringTargets, samplingPlan, updateUsage} from '../../shared/stats.ts';
 
 Gio._promisify(Gio.File.prototype, 'load_contents_async');
 Gio._promisify(Gio.File.prototype, 'enumerate_children_async');
 
-const INTERVAL_MS = 500;
-const PANEL_INTERVAL_MS = 1000;
+const INTERVAL_MS = 1000;
 const TRANSITION_MS = 250;
 
 async function read(path: string, cancellable: Gio.Cancellable) {
@@ -141,7 +140,8 @@ class Indicator {
     private _details: Dashboard;
     private _rings: St.DrawingArea;
     private _frame: Ring[];
-    private _panelTicks = 0;
+    private _tick = 0;
+    private _gpuPath?: Promise<string | null>;
     private _panelCpu: Reading;
     private _panelMemory: Reading;
     private _history: History = {cpu: [], network: []};
@@ -265,13 +265,19 @@ class Indicator {
         this._reading = true;
         try {
             const previous = this._sample;
-            const panelDue = !previous || (this._panelTicks + 1) * INTERVAL_MS >= PANEL_INTERVAL_MS;
             const {visible} = this._details;
-            const plan = samplingPlan(visible, panelDue, !!this._sensors);
-            const [stat, meminfo, network] = await Promise.all([
-                plan.cpu ? read('/proc/stat', cancellable) : null,
-                plan.memory ? read('/proc/meminfo', cancellable) : null,
+            const open = !!this._sensors;
+            const plan = samplingPlan(visible, this._tick, open);
+            this._tick = open ? 1 : this._tick + 1;
+            if (plan.gpu)
+                this._gpuPath ??= findSensor('/sys/class/hwmon', /^hwmon\d+$/, ['amdgpu'], cancellable)
+                    .then(dir => dir && dir + '/device/gpu_busy_percent').catch(() => null);
+            const [stat, meminfo, network, disk, gpu] = await Promise.all([
+                read('/proc/stat', cancellable),
+                read('/proc/meminfo', cancellable),
                 plan.network ? read('/proc/net/dev', cancellable).then(dev => activeNetwork(dev, cancellable)) : null,
+                plan.disk ? read('/proc/diskstats', cancellable).then(diskCounters).catch(() => undefined) : undefined,
+                plan.gpu ? this._gpuPath!.then(path => readNumber(path, cancellable)) : null,
             ]);
             if (cancellable.is_cancelled())
                 return;
@@ -282,12 +288,11 @@ class Indicator {
                 memory: meminfo ? memoryUsage(meminfo) : null,
                 network,
             });
-            this._details.recordUsage(this._sample, plan);
-            if (previous) {
-                this._panelTicks = panelDue ? 0 : this._panelTicks + 1;
-                if (panelDue)
-                    this._updateRings(this._sample.cpu?.busy, this._sample.memory?.percent);
-            }
+            this._details.recordUsage(this._sample);
+            if (plan.disk || plan.gpu)
+                this._details.recordTotals(this._sample.time, visible.disk ? disk : undefined, visible.gpu ? gpu : null);
+            if (previous)
+                this._updateRings(this._sample.cpu?.busy, this._sample.memory?.percent);
             if (this._sensors) {
                 this._refreshDetails(this._sensors);
                 this._details.poll();

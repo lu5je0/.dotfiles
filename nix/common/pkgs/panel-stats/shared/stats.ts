@@ -128,23 +128,19 @@ export const SECTIONS = {
 };
 export const sectionKeys = Object.keys(SECTIONS) as Section[];
 export const cardKeys = sectionKeys.filter(key => key !== 'processes');
-export const INTERVALS = [1, 2, 5];
 export const WORKER_SECTIONS: Section[] = ['disk', 'gpu', 'fan', 'processes'];
 
 export function preferences(saved?: SavedPreferences): Preferences {
     return {
         statusTheme: saved?.statusTheme === 'white' ? 'white' : 'dark',
-        interval: saved?.interval != null && INTERVALS.includes(saved.interval) ? saved.interval : 1,
         visible: Object.fromEntries(sectionKeys.map(key => [key, saved?.visible?.[key] !== false])) as Visibility,
     };
 }
 
-export function samplingPlan(visible: Visibility, panelDue: boolean, open: boolean) {
-    return {
-        cpu: panelDue || (open && visible.cpu),
-        memory: panelDue || (open && visible.memory),
-        network: visible.network,
-    };
+// 双环每秒更新。其余总量收起后每五秒读取一次，详情采集器只在展开时运行。
+export function samplingPlan(visible: Visibility, tick: number, open: boolean) {
+    const due = open || tick % 5 === 0;
+    return {network: due && visible.network, gpu: due && visible.gpu, disk: due && visible.disk};
 }
 
 export function memorySample(used: number, total: number) {
@@ -164,19 +160,22 @@ export function addPoint<T>(history: Timed<T>[], time: number, point: T) {
         history.shift();
 }
 
-// 未安排采样时保留上一次读数；采样失败则清空基线。
 export function updateUsage(previous: Usage | undefined, history: History, visible: Visibility,
     plan: ReturnType<typeof samplingPlan>, {time, counters, memory, network}: Sample): Usage {
-    const cpu = plan.cpu ? cpuUsage(previous?.counters, counters) : previous?.cpu;
-    const rates = network && networkRates(previous?.network, network, time - (previous?.time ?? time));
-    if (visible.cpu && plan.cpu && cpu)
+    const cpu = cpuUsage(previous?.counters, counters);
+    if (visible.cpu && cpu)
         addPoint(history.cpu, time, cpu);
-    if (visible.network && rates)
+
+    // 跳过网卡读取的几个时刻不能推进流量基线。
+    const rates = plan.network
+        ? network && networkRates(previous?.network, network, time - (previous?.networkTime ?? time))
+        : previous?.rates;
+    if (plan.network && rates)
         addPoint(history.network, time, rates);
     return {
-        time, cpu, network, rates,
-        counters: plan.cpu ? counters : previous?.counters,
-        memory: plan.memory ? memory : previous?.memory,
+        time, cpu, counters, memory, rates,
+        network: plan.network ? network : previous?.network,
+        networkTime: plan.network ? time : previous?.networkTime,
     };
 }
 
@@ -210,9 +209,14 @@ export function chart<K extends keyof Charts>(kind: K, samples: Charts[K]) {
 
     const data: Record<string, number>[] = samples;
     const last = data[data.length - 1];
-    const x = (i: number) => kind === 'disk'
-        ? 1 - (last.time - data[i].time) / 60
-        : i / (data.length - 1);
+    const span = last.time - data[0].time;
+    const x = (i: number) => {
+        if (kind === 'disk')
+            return 1 - (last.time - data[i].time) / 60;
+        if (kind === 'network' && span > 0)
+            return (data[i].time - data[0].time) / span;
+        return i / (data.length - 1);
+    };
     function trace(key: string, color: string, floor: number, opacity: number, direction = 1) {
         const max = Math.max(floor, ...data.map(s => s[key]));
         const points = data.map((s, i) => [x(i), base * (1 - direction * s[key] / max)]);

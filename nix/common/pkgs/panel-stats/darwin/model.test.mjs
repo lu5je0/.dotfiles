@@ -31,8 +31,8 @@ test('双环和卡片使用相同的 CPU 与内存百分比', () => {
     const model = createModel();
     const first = {user: 1, system: 1, idle: 1};
     const memory = {used: 1024 ** 3, total: 2 * 1024 ** 3, percent: 50};
-    assert.equal(model.usage({cpu: first, memory}, 1, true, false).label, 'CPU –%，内存 50%');
-    const panel = model.usage({cpu: {user: 3, system: 2, idle: 8}, memory}, 2, true, true);
+    assert.equal(model.usage({cpu: first, memory}, 1, 0, false).label, 'CPU –%，内存 50%');
+    const panel = model.usage({cpu: {user: 3, system: 2, idle: 8}, memory}, 2, 1, true);
     assert.equal(panel.label, 'CPU 30%，内存 50%');
     assert.equal(card(model, 'cpu').value, '30%');
     assert.equal(card(model, 'memory').detail, '1.0 / 2.0 GiB');
@@ -42,29 +42,42 @@ test('双环和卡片使用相同的 CPU 与内存百分比', () => {
 test('切换网卡、关闭监控项和重新开启时不产生流量尖峰', () => {
     const model = createModel({visible: {cpu: false, memory: false}});
     const network = rx => ({en0: {rx, tx: 300}});
-    model.usage({network: network(100)}, 1, false, false);
-    model.usage({network: network(600)}, 1.5, false, false);
+    model.usage({network: network(100)}, 1, 0, false);
+    model.usage({network: network(600)}, 1.5, 0, false);
     assert.match(card(model, 'network').down, /1.0 KB\/s/);
     model.toggle('network');
     assert.equal(card(model, 'network'), undefined);
-    assert.ok(!Object.values(model.plan(false, false)).some(Boolean));
-    assert.ok(model.plan(true, false).cpu && model.plan(true, false).memory);
+    assert.deepEqual(model.plan(5, false), {network: false, disk: true, gpu: true});
+    assert.equal(model.plan(1, true).network, false);
     model.toggle('network');
-    model.usage({network: network(20000)}, 2, false, false);
+    model.usage({network: network(20000)}, 2, 0, false);
     assert.equal(card(model, 'network').down, '↓ 0 B/s');
-    model.usage({network: network(21000)}, 64, false, false);
+    model.usage({network: network(21000)}, 64, 0, false);
     assert.equal(card(model, 'network').chart.lines.length, 0);
 });
 
-test('磁盘按设备和真实时间差计算，收起面板丢弃基线', () => {
+test('磁盘按设备和真实时间差计算，跨开合保留历史，关闭卡片才清空基线', () => {
     const model = createModel();
-    const drive = bytes => ({'Bytes (Read)': bytes, 'Bytes (Write)': 50});
+    const drive = bytes => ({read: bytes, write: 50});
     model.details({disks: {a: drive(200)}}, 10);
     model.details({disks: {a: drive(4200), b: drive(99000)}, gpu: 0}, 12);
     assert.equal(card(model, 'disk').value, '2.0 KB/s');
     assert.equal(card(model, 'gpu').value, '0%');
     model.resetDetails();
-    model.details({disks: {a: drive(100000)}}, 13);
+    model.totals({disks: {a: drive(14200)}, gpu: 15}, 17);
+    assert.equal(card(model, 'disk').value, '2.0 KB/s');
+    assert.equal(card(model, 'gpu').value, '15%');
+    model.details({disks: {a: drive(15000)}}, 17.01);
+    assert.equal(card(model, 'disk').value, '2.0 KB/s');
+    model.details({disks: {a: drive(16200)}, gpu: 25}, 18);
+    assert.equal(card(model, 'disk').value, '2.0 KB/s');
+    for (const key of ['disk', 'gpu']) {
+        model.select(key);
+        assert.equal(model.view().chart.lines[0].points.length, 3);
+        model.toggle(key);
+        model.toggle(key);
+    }
+    model.details({disks: {a: drive(100000)}}, 19);
     assert.equal(card(model, 'disk').value, '– MB/s');
     assert.equal(card(model, 'gpu').value, '–%');
 });
@@ -86,7 +99,7 @@ test('面板按共用顺序排列六张卡片，缺少传感器时保留单位',
     assert.deepEqual(Array.from(model.cards(), c => c.key), ['cpu', 'memory', 'network', 'disk', 'gpu', 'fan']);
     assert.equal(card(model, 'fan').value, '– RPM');
     assert.equal(card(model, 'cpu').detail, '– °C · – GHz · – W');
-    model.usage({network: {en0: {label: 'Wi-Fi', rx: 1, tx: 3}}}, 1, true, true);
+    model.usage({network: {en0: {label: 'Wi-Fi', rx: 1, tx: 3}}}, 1, 1, true);
     assert.equal(card(model, 'network').value, 'Wi-Fi');
     model.toggle('fan');
     assert.equal(model.cards().length, 5);
@@ -140,7 +153,7 @@ test('启动缺少 CPU 差值时，下一次有效读数能从空环过渡到目
     const model = createModel();
     const sample = (user, idle) => model.usage({
         cpu: {user, system: 0, idle}, memory: {used: 67, total: 100},
-    }, user, true, false);
+    }, user, 0, false);
     const a = sample(1, 1), b = sample(13, 89);
     assert.equal(a.cpu, undefined);
     assert.equal(b.cpu, 12);
@@ -190,7 +203,7 @@ test('nettop 同一 PID 多行合计，重进时不跨会话差分', () => {
 test('内存压力使用系统等级，独立于占用率，并绘制单独曲线', () => {
     const model = createModel();
     model.select('memory');
-    model.usage({memory: {used: 90, total: 100}}, 1, true, true);
+    model.usage({memory: {used: 90, total: 100}}, 1, 1, true);
     for (const pressure of [1, 2, 3])
         model.details({wired: 10, compressed: 5, pressure}, pressure);
     const data = model.view();
@@ -203,7 +216,7 @@ test('重新打开时立即显示双环历史，隐藏卡片后清空，网络�
     const model = createModel();
     const tick = (time, open) => model.usage({
         cpu: {user: time, system: 0, idle: time}, memory: {used: 25, total: 100},
-    }, time, true, open);
+    }, time, time, open);
     tick(1, false);
     tick(2, true);
     model.resetDetails();

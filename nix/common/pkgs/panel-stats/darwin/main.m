@@ -55,9 +55,8 @@ static NSPoint menuAnchor(NSStatusBarButton *button) {
     NSDictionary *_last;
     RingView *_rings;
     PanelSensors *_sensors;
-    BOOL _panelDue, _reading, _closing;
-    NSUInteger _transition, _generation, _samples;
-    double _nextDetail;
+    BOOL _reading, _closing;
+    NSUInteger _transition, _generation, _tick;
 }
 
 - (void)applicationDidFinishLaunching:(NSNotification *)note {
@@ -105,9 +104,8 @@ static NSPoint menuAnchor(NSStatusBarButton *button) {
     _panel.hasShadow = YES;
     _panel.contentViewController = _dashboard;
 
-    _panelDue = YES;
     [self tick:nil];
-    NSTimer *timer = [NSTimer timerWithTimeInterval:0.5 target:self selector:@selector(tick:)
+    NSTimer *timer = [NSTimer timerWithTimeInterval:1.0 target:self selector:@selector(tick:)
                                          userInfo:nil repeats:YES];
     [NSRunLoop.mainRunLoop addTimer:timer forMode:NSRunLoopCommonModes];
     if (![NSProcessInfo.processInfo.arguments containsObject:@"--login"])
@@ -149,8 +147,6 @@ static NSPoint menuAnchor(NSStatusBarButton *button) {
     if (![_samplingPage isEqual:page]) {
         _samplingPage = page;
         _generation++;
-        _nextDetail = 0;
-        _samples = 0;
         if (_dashboard.showingSettings)
             [self resetDetails];
         [self poll];
@@ -200,8 +196,6 @@ static NSPoint menuAnchor(NSStatusBarButton *button) {
 - (void)resetDetails {
     _generation++;
     _sensors = nil;
-    _samples = 0;
-    _nextDetail = 0;
     [_model invokeMethod:@"resetDetails" withArguments:@[]];
 }
 
@@ -235,22 +229,37 @@ static NSPoint menuAnchor(NSStatusBarButton *button) {
 
 - (void)tick:(NSTimer *)timer {
     BOOL open = self.isOpen && !_dashboard.showingSettings;
-    JSValue *plan = [_model invokeMethod:@"plan" withArguments:@[@(_panelDue), @(open)]];
-    NSDictionary *sample = ReadUsage([plan[@"cpu"] toBool], [plan[@"memory"] toBool], [plan[@"network"] toBool]);
-    JSValue *values = [_model invokeMethod:@"usage" withArguments:@[
-        sample, @(NSProcessInfo.processInfo.systemUptime), @(_panelDue), @(open)]];
-    if (_panelDue)
-        [self updateRings:values.toDictionary];
-    _panelDue = !_panelDue;
+    JSValue *plan = [_model invokeMethod:@"plan" withArguments:@[@(_tick), @(open)]];
+    NSDictionary *sample = ReadUsage([plan[@"network"] toBool]);
+    double now = NSProcessInfo.processInfo.systemUptime;
+    JSValue *values = [_model invokeMethod:@"usage" withArguments:@[sample, @(now), @(_tick), @(open)]];
+    _tick = open ? 1 : _tick + 1;
+    [self updateRings:values.toDictionary];
     if (open) {
         [_dashboard refreshDetails:NO];
         [self poll];
+        return;
     }
+
+    // 收起时只读 IOKit 总量，不启动传感器、进程遍历或外部工具。
+    BOOL disk = [plan[@"disk"] toBool], gpu = [plan[@"gpu"] toBool];
+    if (_reading || (!disk && !gpu))
+        return;
+    _reading = YES;
+    NSUInteger generation = _generation;
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
+        NSDictionary *totals = ReadTotals(disk, gpu);
+        dispatch_async(dispatch_get_main_queue(), ^{
+            self->_reading = NO;
+            if (generation == self->_generation)
+                [self->_model invokeMethod:@"totals" withArguments:@[totals, @(now)]];
+        });
+    });
 }
 
 - (void)poll {
     double now = NSProcessInfo.processInfo.systemUptime;
-    if (!self.isOpen || _dashboard.showingSettings || _reading || now < _nextDetail)
+    if (!self.isOpen || _dashboard.showingSettings || _reading)
         return;
     JSValue *visible = _model[@"prefs"][@"visible"];
     BOOL disk = [visible[@"disk"] toBool], gpu = [visible[@"gpu"] toBool], processes = [visible[@"processes"] toBool];
@@ -273,8 +282,6 @@ static NSPoint menuAnchor(NSStatusBarButton *button) {
             if (generation != self->_generation || !self.isOpen)
                 return;
             [self->_model invokeMethod:@"details" withArguments:@[sample, @(now)]];
-            double interval = [self->_model[@"prefs"][@"interval"] toDouble];
-            self->_nextDetail = now + (self->_samples++ ? interval - 0.05 : 0.25);
             [self->_dashboard refreshDetails:YES];
         });
     });

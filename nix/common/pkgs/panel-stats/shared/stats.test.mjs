@@ -93,9 +93,8 @@ test('进程按 CPU 或 RSS 降序，先搜索全部进程再取前几项', () =
     assert.equal(rows[0].pid, 258);
 });
 
-test('设置省略的项目默认开启，显式关闭和采样间隔可保存', () => {
+test('设置省略的项目默认开启，保留显示选项，忽略旧采样间隔', () => {
     const defaults = preferences();
-    assert.equal(defaults.interval, 1);
     assert.equal(defaults.statusTheme, 'dark');
     assert.equal(preferences({interval: 2}).statusTheme, 'dark');
     assert.equal(preferences({statusTheme: 'unknown'}).statusTheme, 'dark');
@@ -104,32 +103,31 @@ test('设置省略的项目默认开启，显式关闭和采样间隔可保存',
     assert.equal(saved.statusTheme, 'white');
     assert.deepEqual(WORKER_SECTIONS.filter(key => saved.visible[key]), ['disk', 'gpu']);
     assert.deepEqual(preferences(JSON.parse(JSON.stringify(saved))), saved);
-    assert.equal(preferences({interval: 0}).interval, 1);
+    assert.ok(!('interval' in saved));
 });
 
 test('全部关闭后只在顶栏刷新时读 CPU 和内存，不读网卡', () => {
     const {visible} = preferences();
     for (const key of Object.keys(visible))
         visible[key] = false;
-    assert.deepEqual(samplingPlan(visible, false, true),
-        {cpu: false, memory: false, network: false});
-    assert.deepEqual(samplingPlan(visible, true, true),
-        {cpu: true, memory: true, network: false});
+    for (const open of [true, false])
+        assert.deepEqual(samplingPlan(visible, 0, open), {disk: false, gpu: false, network: false});
     assert.deepEqual(WORKER_SECTIONS.filter(key => visible[key]), []);
 });
 
-test('采样间隔内保留内存读数，历史按真实时间淘汰，失败后重建基线', () => {
+test('双环每秒读取内存，历史按真实时间淘汰，失败后重建基线', () => {
     const history = {cpu: [], network: []};
     const {visible} = preferences();
     let previous;
     visible.memory = false;
-    const tick = (time, counters, memory) => {
-        const plan = samplingPlan(visible, !!memory, true);
+    const tick = (time, counters) => {
+        const memory = memorySample(2 ** 30, 2 ** 31);
+        const plan = samplingPlan(visible, time, false);
         previous = updateUsage(previous, history, visible, plan, {time, counters, memory});
     };
     const counters = n => ({user: n, system: 0, idle: n});
-    tick(1, counters(1), memorySample(2 ** 30, 2 ** 31));
-    tick(1.5, counters(2));
+    tick(0, counters(1));
+    tick(1, counters(2));
     assert.equal(previous.cpu.busy, 50);
     assert.equal(previous.memory.percent, 50);
     assert.equal(formatMemory(previous.memory), '1.0 / 2.0 GiB');
@@ -164,25 +162,36 @@ test('折线按采样时间滑动，旧点退出，新点从右端延伸，同�
     assert.equal(read('fan', data).lines[0].from, undefined);
 });
 
-test('收起时保留顶栏 CPU 和网络历史，不增加双环采样频率', () => {
+test('收起时总量每五秒采集，展开后每秒采集，速率和图表使用实际时间差', () => {
     const {visible} = preferences();
     const history = {cpu: [], network: []};
-    const plan = samplingPlan(visible, false, false);
-    assert.deepEqual(plan, {cpu: false, memory: false, network: true});
-    const closed = samplingPlan(visible, true, false);
+    const model = new Details();
     let previous;
-    for (const time of [1, 2, 3]) {
-        previous = updateUsage(previous, history, visible, closed, {
-            time, counters: {user: time, idle: time, system: 0},
-            network: new Map([['en0', {rx: time * 10, tx: time * 5}]]),
+    for (let time = 0; time <= 12; ++time) {
+        const open = time === 6 || time === 7;
+        const plan = samplingPlan(visible, time <= 7 ? time : time - 7, open);
+        const due = [0, 5, 6, 7, 12].includes(time);
+        assert.deepEqual(plan, {network: due, disk: due, gpu: due});
+        previous = updateUsage(previous, history, visible, plan, {
+            time, counters: {user: time, idle: time, system: 0}, memory: memorySample(time + 1, 100),
+            network: plan.network ? new Map([['en0', {rx: time * 10, tx: time * 5}]]) : null,
         });
+        model.recordUsage(previous, visible);
+        if (time === 7)
+            model.reset();
+        if (time >= 5)
+            assert.deepEqual(previous.rates, {down: 10, up: 5});
     }
-    assert.deepEqual(history.cpu.map(s => s.time), [2, 3]);
-    assert.equal(history.network[1].down, 10);
-    assert.equal(history.network[1].up, 5);
+    assert.equal(history.cpu.length, 12);
+    assert.deepEqual(history.network.map(s => s.time), [0, 5, 6, 7, 12]);
+    assert.equal(chart('network', history.network).lines[0].points[1][0], 5 / 12);
+    model.select('network');
+    assert.equal(model.view().chart.lines[0].points.length, 5);
+    model.select('memory');
+    assert.equal(model.view().chart.lines[0].points.length, 13);
 });
 
-test('磁盘按进程和启动时间差分，排序、搜索、分页、重进和计数器重置', () => {
+test('磁盘按进程和启动时间差分，排序、搜索、行数限制、重进和计数器重置', () => {
     const model = new Details();
     model.select('disk');
     const row = (pid, write, start = 1) => ({pid, name: 'app ' + pid, start, write, read: 200 - pid, cpu: 0, rss: 1});
@@ -190,11 +199,11 @@ test('磁盘按进程和启动时间差分，排序、搜索、分页、重进�
     assert.equal(model.view().rows[0][2], '–');
     const rows = Array.from({length: 7}, (_, i) => row(i + 1, 10 + 2 * i));
     model.devices(12, {}, [...rows, row(8, 0), row(9, 200, 2)]);
-    assert.equal(model.view().pages, 2);
+    assert.equal(model.view(60, '', 0, false, 8).rows.length, 8);
     assert.equal(model.view().rows[0][2], '6 B/s');
     assert.equal(model.view(60, '', 0, true).rows[0][2], '0 B/s');
-    assert.deepEqual(model.view(60, '', 0, false, 1).rows.map(r => r[2]), ['0 B/s', '–', '–']);
-    assert.equal(model.view(60, 'APP 7').rows.length, 1);
+    assert.deepEqual(model.view(60, '', 0, false, 9).rows.slice(-3).map(r => r[2]), ['0 B/s', '–', '–']);
+    assert.equal(model.view(60, 'APP 9', 0, false, 1).rows[0][0], 'app 9');
     model.select();
     model.select('disk');
     model.devices(14, {}, [row(1, 110)]);
@@ -208,7 +217,8 @@ test('网络上下行排序互相独立，切页后清空流量行，连接页�
     assert.equal(model.view().table, false);
     model.select('network', false);
     model.traffic([{name: 'A', pid: 1, up: 20, down: 2}, {name: 'B', pid: 2, up: 10, down: 3}]);
-    assert.equal(model.view(60, '', 1).rows[0][0], 'B');
+    assert.deepEqual(model.view(60, '', 1, false, 1).rows.map(row => row[0]), ['B']);
+    assert.equal(model.view(60, 'A', 1, false, 1).rows[0][0], 'A');
     assert.equal(model.view(60, '', 0).rows[0][0], 'A');
     model.select('network', true);
     model.devices(1, {links: [{name: 'en0', wifi: true, speed: 1201}, {name: 'en1', wifi: false, speed: 2500}]}, []);
@@ -221,17 +231,24 @@ test('内存曲线跨面板会话保留，只记实际采样点并淘汰一小�
     const model = new Details();
     model.select('memory');
     const {visible} = preferences();
-    const tick = (time, due) => model.recordUsage({time, memory: memorySample(3, 4)},
-        visible, samplingPlan(visible, due, false));
+    const tick = time => model.recordUsage({time, memory: memorySample(3, 4)}, visible);
     for (const time of [1, 61, 121])
-        tick(time, true);
+        tick(time);
     assert.equal(model.view(60).chart.lines[0].points.length, 2);
     assert.equal(model.view(300).chart.lines[0].points.length, 3);
     model.reset();
-    tick(121.5, false);
-    tick(122, true);
+    tick(122);
     model.select('memory');
     assert.equal(model.view(300).chart.lines[0].points.length, 4);
-    tick(3723, true);
+    tick(3723);
     assert.equal(model.view(3600).chart.lines.length, 0);
+});
+
+test('总览有进程数据时 CPU 详情不列进程，内存详情仍显示内存排名', () => {
+    const model = new Details();
+    model.select('cpu');
+    model.devices(1, {}, [{pid: 42, name: 'Editor', start: 1, cpu: 88, rss: 2048}]);
+    assert.deepEqual(model.view().info, []);
+    model.select('memory');
+    assert.deepEqual(model.view().info.at(-1), ['Editor  ·  42', '2 KiB']);
 });

@@ -31,14 +31,6 @@ class MonitorTest(unittest.TestCase):
             close.assert_called_once_with(42)
             send.assert_not_called()
 
-    def test_physical_disks(self):
-        text = "".join(f"8 0 {dev} 0 0 2 0 0 0 4 0\n" for dev in
-                       ["nvme0n1", "nvme0n1p1", "sda", "sda1", "dm-0", "loop0", "zram0"])
-        disks = monitor.disk_counters(text)
-        self.assertEqual(disks, {"sda": (2, 4), "nvme0n1": (2, 4)})
-        self.assertIsNone(monitor.disk_rates({}, disks, 1))
-        self.assertEqual(monitor.disk_rates({"sda": (1, 2)}, disks, 0.5), {"read": 1024, "write": 2048})
-
     def test_detail_sources_only_on_selected_page(self):
         with patch.object(monitor, "connections", return_value=[]) as links, \
                 patch.object(monitor, "processes", return_value=({}, [{"pid": 1}])) as processes, \
@@ -48,6 +40,13 @@ class MonitorTest(unittest.TestCase):
             processes.assert_called_once()
             links.assert_called_once()
             io.assert_called_once_with(1)
+
+    def test_cpu_detail_only_reads_cores_when_process_list_hidden(self):
+        with patch.object(monitor, "processes") as processes, patch.object(
+                Path, "read_text", return_value="cpu0 1 0 2 3 0 0 0 0"):
+            self.assertEqual(list(monitor.samples(set(), ["cpu"])),
+                             [{"cores": [{"user": 1, "system": 2, "idle": 3}]}])
+            processes.assert_not_called()
 
     def test_io_permission_and_wireless(self):
         with patch.object(Path, "read_text", side_effect=PermissionError):

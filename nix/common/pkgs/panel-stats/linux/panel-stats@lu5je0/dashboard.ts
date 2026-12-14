@@ -12,18 +12,18 @@ import {Details, ranges} from '../../shared/details.ts';
 import {Monitor, terminate, watchTraffic, type DeviceSample, type LinuxProcess} from './monitor.ts';
 import {chartMotion} from './linux.ts';
 import {
-    addPoint, cardKeys, chartReader, type Plot, sectionKeys, COLORS, formatBytes, formatCpu, formatGpu, formatMemory, formatRate, INTERVALS,
+    addPoint, cardKeys, chartReader, type Plot, sectionKeys, COLORS, formatBytes, formatCpu, formatGpu, formatMemory, formatRate,
     PANEL, preferences, processDisplay, SECTIONS, topProcesses, WORKER_SECTIONS,
 } from '../../shared/stats.ts';
 
 import type {
-    Card, Charts, History, Network, Preferences, Reading, Section, Sort, Usage,
+    Card, Charts, DiskCounters, History, Network, Preferences, Reading, Section, Sort, Usage,
 } from '../../shared/types.ts';
 
 type Paint = (cr: Cairo.Context, width: number, height: number) => void;
 type Tile = ReturnType<typeof card>;
 type AppProcess = LinuxProcess & {app?: Shell.App; title: string; icon?: string};
-type Choice = 'interval' | 'statusTheme';
+type Choice = 'statusTheme';
 
 // Shell 51 用选项对象控制过渡，并允许传 null 解除锚定。@girs 仍声明为旧签名。
 type PanelMenu = PopupMenu.PopupMenu & {
@@ -363,7 +363,6 @@ class DetailPage {
     private range = 60;
     private column = 0;
     private ascending = false;
-    private page = 0;
     private search: St.Entry;
     private primary: St.Label;
     private secondary: St.Label;
@@ -377,14 +376,11 @@ class DetailPage {
     private info: [St.Label, St.Label][] = [];
     private table: St.BoxLayout;
     private sort: St.Button[];
-    private cells: St.Label[][];
-    private status: St.Label;
-    private prev: St.Button;
-    private next: St.Button;
+    private cells: St.Label[][] = [];
     private tabs: St.Button[] = [];
     private periods: St.Button[];
 
-    constructor(parent: St.BoxLayout, private model: Details, change: (connection: boolean) => void) {
+    constructor(parent: St.BoxLayout, private model: Details, private status: St.Label, change: (connection: boolean) => void) {
         this.column = model.key === 'network' ? 1 : 0;
         this.data = model.view();
         const surface = model.key === 'memory' ? COLORS.memoryCard : COLORS.cpuCard;
@@ -407,10 +403,11 @@ class DetailPage {
         this.note = detail(top, '');
         if (model.key === 'network') {
             const tabs = box(parent, 'padding: 3px; border-radius: 8px;', false, 'stats-tabs');
-            this.tabs = ['进程流量', '连接信息'].map((text, i) => {
+            this.tabs = ['连接信息', '进程流量'].map((text, i) => {
+                const connection = i === 0;
                 const tab = button(tabs, text, () => {
-                    if (model.connection !== !!i)
-                        change(!!i);
+                    if (model.connection !== connection)
+                        change(connection);
                 }, undefined, true);
                 tab.x_expand = true;
                 tab.style = 'height: 24px; font-size: 12px;';
@@ -420,12 +417,10 @@ class DetailPage {
         this.fields = box(parent, 'padding: 8px 12px;', true, 'stats-card');
         this.coreGrid = box(this.fields, 'spacing: 5px; padding: 3px 0 6px;', true);
         this.table = box(parent, 'spacing: 4px;', true);
+        this.table.y_expand = true;
         this.search = add(this.table, new St.Entry({hint_text: '搜索进程或 PID', can_focus: true, style_class: 'stats-search'}));
         this.search.set_primary_icon(icon('search', 14));
-        this.search.clutter_text.connect('text-changed', () => {
-            this.page = 0;
-            this.refresh();
-        });
+        this.search.clutter_text.connect('text-changed', () => this.refresh());
         const headings = box(this.table);
         detail(headings, '进程').x_expand = true;
         detail(headings, 'PID').style = 'width: 35px;';
@@ -433,25 +428,42 @@ class DetailPage {
             const control = button(headings, '排序', () => {
                 this.ascending = this.column === i && !this.ascending;
                 this.column = i;
-                this.page = 0;
                 this.refresh();
             }, undefined, true);
             control.style = 'width: 82px; height: 24px; font-size: 11px;';
             return control;
         });
         divider(this.table);
-        const list = box(this.table, 'min-height: 174px;', true);
-        list.reactive = true;
-        list.connect('scroll-event', (_actor, event) => {
-            const dir = event.get_scroll_direction();
-            if (dir !== Clutter.ScrollDirection.UP && dir !== Clutter.ScrollDirection.DOWN)
-                return Clutter.EVENT_PROPAGATE;
-            this.page += dir === Clutter.ScrollDirection.UP ? -1 : 1;
-            this.refresh();
-            return Clutter.EVENT_STOP;
+        const list = box(this.table, '', true);
+        list.y_expand = true;
+        list.layout_manager.homogeneous = true;
+        // 在布局完成后按剩余高度分配行，避免在分配尺寸时修改子节点。
+        let resize = 0;
+        list.connect('notify::height', () => {
+            if (resize)
+                return;
+            resize = GLib.idle_add(GLib.PRIORITY_DEFAULT_IDLE, () => {
+                resize = 0;
+                const scale = St.ThemeContext.get_for_stage(global.stage).scale_factor;
+                if (list.mapped && list.height > 0)
+                    this.resizeRows(list, Math.max(1, Math.floor(list.height / (25 * scale))));
+                return GLib.SOURCE_REMOVE;
+            });
         });
-        this.cells = Array.from({length: 6}, () => {
-            const row = box(list, 'height: 29px;');
+        list.connect('destroy', () => {
+            if (resize)
+                GLib.Source.remove(resize);
+        });
+        this.resizeRows(list, ROWS);
+    }
+
+    private resizeRows(list: St.BoxLayout, count: number) {
+        if (count === this.cells.length)
+            return;
+        list.destroy_all_children();
+        this.cells = Array.from({length: count}, () => {
+            const row = box(list);
+            row.y_expand = true;
             return [126, 54, 82, 82].map((width, i) => {
                 if (!i)
                     return label(row, '', 'width: ' + width + 'px; font-size: 12px;');
@@ -459,18 +471,13 @@ class DetailPage {
                 return label(slot, '', 'font-size: 11px; color: ' + [COLORS.pid, this.data.tint, this.data.other][i - 1] + ';');
             });
         });
-        const nav = box(this.table, 'spacing: 5px;');
-        this.status = detail(nav, '');
-        this.status.x_expand = true;
-        this.prev = button(nav, '上一页', () => { this.page--; this.refresh(); });
-        this.next = button(nav, '下一页', () => { this.page++; this.refresh(); });
         this.refresh();
     }
 
     refresh() {
-        const data = this.data = this.model.view(this.range, this.search.text, this.column, this.ascending, this.page);
+        const data = this.data = this.model.view(this.range, this.search.text, this.column, this.ascending, this.cells.length);
         this.periods.forEach((control, i) => control.checked = ranges[i] === this.range);
-        this.tabs.forEach((tab, i) => tab.checked = this.model.connection === !!i);
+        this.tabs.forEach((tab, i) => tab.checked = this.model.connection === (i === 0));
         this.primary.text = data.primary;
         this.primary.style = BOLD + 'font-size: 18px; color: ' + data.tint + ';';
         this.secondary.text = data.secondary;
@@ -520,16 +527,12 @@ class DetailPage {
         });
         if (!data.table)
             return;
-        this.page = data.page;
         this.cells.forEach((row, i) => row.forEach((cell, j) => cell.text = data.rows[i]?.[j] ?? ''));
         this.sort.forEach((control, i) => {
             (control.child as St.Label).text = data.columns[i];
             control.checked = this.column === i;
         });
-        this.status.text = data.status + (data.pages > 1 ? '    ' + (data.page + 1) + '/' + data.pages : '');
-        this.prev.visible = this.next.visible = data.pages > 1;
-        this.prev.reactive = data.page > 0;
-        this.next.reactive = data.page + 1 < data.pages;
+        this.status.text = (this.model.key === 'network' ? 'TCP + UDP    ' : '') + data.status;
     }
 }
 
@@ -549,7 +552,6 @@ export class Dashboard {
     private onChange: (key: Section | Choice) => void;
     private sort: Sort = 'cpu';
     private processes: AppProcess[] = [];
-    private diskHistory: Charts['disk'] = [];
     private fanHistory: Charts['fan'] = [];
     private enabled: Section[] = [];
     private monitor: Monitor | null = null;
@@ -557,7 +559,6 @@ export class Dashboard {
     private pending: AppProcess | null = null;
     private repositionId = 0;
     private used = 0;
-    private gpuBusy = 0;
     private switches = new Map<Section, St.Button>();
     private handle: St.Bin;
     private scroll: St.ScrollView;
@@ -596,7 +597,7 @@ export class Dashboard {
     private gpu!: Tile;
     private fan!: Tile;
 
-    constructor(menu: PopupMenu.PopupMenu, private history: History, onChange: (key: Section | Choice) => void,
+    constructor(menu: PopupMenu.PopupMenu, history: History, onChange: (key: Section | Choice) => void,
         private onMonitoring: (active: boolean) => void) {
         this.menu = menu as PanelMenu;
         this.onChange = onChange;
@@ -684,8 +685,6 @@ export class Dashboard {
             paint();
             this.switches.set(key, control);
         }
-        detail(this.options, '采样');
-        this.choiceRow('进程与设备刷新间隔', 'interval', INTERVALS.map(seconds => [seconds, `${seconds} 秒`]));
         detail(this.options, '通用');
         this.choiceRow('状态栏主题', 'statusTheme', [['dark', '深底'], ['white', '浅底']]);
     }
@@ -727,8 +726,8 @@ export class Dashboard {
         this.scroll.vadjustment?.set_value(0);
         this.confirm(null);
         if (key) {
-            this.status.text = key === 'network' && !connection ? 'TCP + UDP' : '实时监控';
-            this.page ??= new DetailPage(this.pageBody, this.model, tab => this.showCard(key, tab));
+            this.status.text = '实时监控';
+            this.page ??= new DetailPage(this.pageBody, this.model, this.status, tab => this.showCard(key, tab));
             this.page.refresh();
             this.home.grab_key_focus();
             if (key === 'network' && !connection) {
@@ -877,11 +876,11 @@ export class Dashboard {
         this.up = detail(this.network.footer, '↑ –');
         this.up.x_expand = true;
         this.down = detail(this.network.footer, '↓ –');
-        this.disk = card(middle, 'disk', plotter('disk', this.diskHistory));
+        this.disk = card(middle, 'disk', plotter('disk', this.model.diskHistory));
         this.free = detail(this.disk.footer, '可用 –');
 
         const bottom = pair();
-        this.gpu = card(bottom, 'gpu', () => this.gpuBusy);
+        this.gpu = card(bottom, 'gpu', () => this.model.gpuBusy ?? 0);
         this.vram = field(this.gpu.footer, 4.2);
         detail(this.gpu.footer, '  · ');
         this.gpuTemp = field(this.gpu.footer, 3.1);
@@ -1015,9 +1014,10 @@ export class Dashboard {
             this.monitor = null;
             return;
         }
-        this.diskHistory.length = this.fanHistory.length = 0;
+        this.fanHistory.length = 0;
         this.confirm(null);
-        this.updateDevices({gpu: {}});
+        this.showTotals();
+        this.updateDevices({});
         this.poll(true);
     }
 
@@ -1032,7 +1032,7 @@ export class Dashboard {
         try {
             this.monitor ??= new Monitor(this.enabled);
             monitor = this.monitor;
-            const sample = await monitor.sample(force ? 0 : this.prefs.interval - 0.05, page);
+            const sample = await monitor.sample(page);
             if (!sample || monitor !== this.monitor || version !== this.version)
                 return;
             this.failed = false;
@@ -1057,11 +1057,27 @@ export class Dashboard {
         }
     }
 
-    updateDevices({gpu = {}, rpm, fan, disk, free}: DeviceSample) {
+    recordTotals(time: number, disks: DiskCounters | undefined, gpu: Reading) {
+        this.model.recordTotals(time, disks, gpu);
+        if (this.menu.isOpen && this.overview.visible)
+            this.showTotals();
+    }
+
+    private showTotals() {
         if (this.visible.gpu) {
-            this.gpuBusy = gpu.busy ?? 0;
-            [this.gpu.value.text, this.vram.text, this.gpuTemp.text, this.gpuPower.text] = formatGpu(gpu);
+            this.gpu.value.text = (this.model.gpuBusy ?? '–') + '%';
             this.gpu.refresh();
+        }
+        if (this.visible.disk) {
+            const disk = this.model.disk;
+            this.disk.value.text = disk ? formatRate(disk.read + disk.write) : '– MB/s';
+            this.disk.refresh();
+        }
+    }
+
+    updateDevices({gpu = {}, rpm, fan, free}: DeviceSample) {
+        if (this.visible.gpu) {
+            [, this.vram.text, this.gpuTemp.text, this.gpuPower.text] = formatGpu(gpu);
         }
         if (this.visible.fan) {
             this.fan.value.text = `${rpm ?? '–'} RPM`;
@@ -1070,19 +1086,12 @@ export class Dashboard {
                 addPoint(this.fanHistory, GLib.get_monotonic_time() / 1e6, {rpm});
             this.fan.refresh();
         }
-        if (this.visible.disk) {
+        if (this.visible.disk)
             this.free.text = `可用 ${formatBytes(free)}`;
-            this.disk.value.text = disk ? formatRate(disk.read + disk.write) : '– MB/s';
-            if (disk) {
-                const time = GLib.get_monotonic_time() / 1e6;
-                addPoint(this.diskHistory, time, disk);
-            }
-            this.disk.refresh();
-        }
     }
 
-    recordUsage(sample: Usage, plan: {cpu: boolean; memory: boolean}) {
-        this.model.recordUsage(sample, this.visible, plan);
+    recordUsage(sample: Usage) {
+        this.model.recordUsage(sample, this.visible);
     }
 
     update(sample: Usage, temperature?: Reading, watts?: Reading, mhz?: Reading) {
@@ -1103,7 +1112,7 @@ export class Dashboard {
             this.down.text = `↓ ${formatRate(rates.down)}`;
             this.network.refresh();
         }
-        this.model.update(this.history, this.cpuDetail.text);
+        this.model.cpuText = this.cpuDetail.text;
         this.page?.refresh();
     }
 }

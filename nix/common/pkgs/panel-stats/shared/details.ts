@@ -1,6 +1,6 @@
-import {COLORS, cpuUsage, formatBytes, formatGpu, formatMemory, formatRate, processDisplay, topProcesses} from './stats.ts';
+import {addPoint, COLORS, cpuUsage, formatBytes, formatGpu, formatMemory, formatRate, PANEL, topProcesses} from './stats.ts';
 import type {Plot} from './stats.ts';
-import type {Card, CpuCounters, DiskRates, Gpu, History, Process, Reading, Usage, Visibility} from './types.ts';
+import type {Card, Charts, CpuCounters, DiskCounters, DiskRates, Gpu, Process, Reading, Usage, Visibility} from './types.ts';
 
 export type Traffic = {name: string; pid: number; up: number; down: number};
 export type Link = {
@@ -15,7 +15,7 @@ export type Extra = {
     total?: number;
 };
 export type IOProcess = Process & {read?: number; write?: number};
-type Device = Extra & {gpu?: Gpu; rpm?: Reading; disk?: DiskRates | null; free?: number};
+type Device = Extra & {gpu?: Gpu; rpm?: Reading; free?: number};
 type Point = {time: number; a: number; b: number};
 type Row = {name: string; pid: number; left?: number; right?: number};
 type Pair = [string, string];
@@ -67,7 +67,7 @@ export class Details {
     private history = new Map<Card | 'pressure', Point[]>();
     private usage: Usage = {time: 0};
     private device: Device = {};
-    private cpuText = '';
+    cpuText = '';
     private processes: IOProcess[] = [];
     private cores: Reading[] = [];
     private rows: Row[] = [];
@@ -75,15 +75,15 @@ export class Details {
     private last = 0;
     private message = '';
     private coreCounters?: CpuCounters[];
+    private baseline?: {time: number; disks: DiskCounters};
+    readonly diskHistory: Charts['disk'] = [];
+    disk: DiskRates | null = null;
+    gpuBusy: Reading;
     key?: Card;
     connection = false;
 
     reset() {
-        // 双环仍在更新，收起时只丢弃依赖面板采集的历史。
-        for (const key of this.history.keys()) {
-            if (key !== 'cpu' && key !== 'memory')
-                this.history.delete(key);
-        }
+        this.history.delete('fan');
         this.cpuText = '';
         this.device = {};
         this.processes = [];
@@ -92,6 +92,13 @@ export class Details {
 
     clearHistory(key: Card) {
         this.history.delete(key);
+        if (key === 'disk') {
+            this.baseline = undefined;
+            this.disk = null;
+            this.diskHistory.length = 0;
+        } else if (key === 'gpu') {
+            this.gpuBusy = null;
+        }
     }
 
     select(key?: Card, connection = key === 'network') {
@@ -120,32 +127,42 @@ export class Details {
         this.history.set(key, series);
     }
 
-    // 复用顶栏和面板的实际采样，跳过仅刷新网络的半秒时刻。
-    recordUsage(sample: Usage, visible: Visibility, plan: {cpu: boolean; memory: boolean}) {
+    recordUsage(sample: Usage, visible: Visibility) {
         this.usage = sample;
-        if (visible.cpu && plan.cpu)
+        if (visible.cpu)
             this.append('cpu', sample.time, sample.cpu?.busy);
-        if (visible.memory && plan.memory)
+        if (visible.memory)
             this.append('memory', sample.time, sample.memory?.percent);
+        if (visible.network && sample.networkTime === sample.time && sample.rates)
+            this.append('network', sample.time, sample.rates.up, sample.rates.down);
     }
 
-    update(history: History, cpuText: string) {
-        const sample = this.usage;
-        this.cpuText = cpuText;
-        if (!this.history.has('network')) {
-            for (const point of history.network)
-                this.append('network', point.time, point.up, point.down);
-        } else if (sample.rates) {
-            this.append('network', sample.time, sample.rates.up, sample.rates.down);
-        }
+    recordTotals(time: number, disks: DiskCounters | undefined, gpuBusy: Reading) {
+        this.gpuBusy = gpuBusy;
+        this.append('gpu', time, gpuBusy);
+        const previous = this.baseline;
+        // 打开面板或切换页面可能紧跟一次定时采样，过短的差分会放大读写速率。
+        if (previous && time - previous.time < 0.1)
+            return;
+        this.baseline = disks && {time, disks};
+        this.disk = null;
+        if (!disks || !previous)
+            return;
+        const ids = Object.keys(disks).filter(id => previous.disks[id]);
+        if (!ids.length)
+            return;
+        const elapsed = time - previous.time;
+        const speed = (key: 'read' | 'write') => ids.reduce((sum, id) =>
+            sum + Math.max(0, disks[id][key] - previous.disks[id][key]), 0) / elapsed;
+        this.disk = {read: speed('read'), write: speed('write')};
+        addPoint(this.diskHistory, time, this.disk);
+        this.append('disk', time, this.disk.write, this.disk.read);
     }
 
     devices(time: number, device: Device, processes: IOProcess[]) {
         this.device = device;
         this.processes = processes;
         this.append('fan', time, device.rpm);
-        this.append('gpu', time, device.gpu?.busy);
-        this.append('disk', time, device.disk?.write, device.disk?.read);
         if (this.key === 'memory')
             this.append('pressure', time, device.pressure);
         if (this.key === 'cpu') {
@@ -173,7 +190,7 @@ export class Details {
         this.rows = rows.map(({name, pid, up, down}) => ({name, pid, left: up, right: down}));
     }
 
-    view(seconds = 60, query = '', column = 0, ascending = false, page = 0) {
+    view(seconds = 60, query = '', column = 0, ascending = false, limit = PANEL.rows) {
         const key = this.key!;
         const {cpu, memory, network, rates} = this.usage;
         const d = this.device;
@@ -204,8 +221,8 @@ export class Details {
                     note = d.links ? '没有活动的物理网卡' : '正在读取连接信息…';
             }
         } else if (disk) {
-            primary = '写 ' + rate(d.disk?.write);
-            secondary = '读 ' + rate(d.disk?.read);
+            primary = '写 ' + rate(this.disk?.write);
+            secondary = '读 ' + rate(this.disk?.read);
             note = '可用空间   ' + formatBytes(d.free) + ' / ' + formatBytes(d.total);
         } else if (key === 'cpu') {
             primary = pct(cpu?.busy);
@@ -226,7 +243,7 @@ export class Details {
             }
             info.push(['文件缓存', formatBytes(d.cached)], ['已用交换空间', formatBytes(d.swap)]);
         } else if (key === 'gpu') {
-            const [usage, bytes, temp, watts] = formatGpu(d.gpu ?? {});
+            const [usage, bytes, temp, watts] = formatGpu({...d.gpu, busy: this.gpuBusy});
             primary = usage;
             info.push(['图形内存', bytes], ['温度', temp], ['功耗', watts]);
         } else {
@@ -240,12 +257,10 @@ export class Details {
             const unit = key === 'gpu' ? '%' : ' RPM';
             info.push(['最低', Math.min(...values) + unit], ['最高', Math.max(...values) + unit]);
         }
-        if (key === 'memory' || key === 'cpu') {
-            const sort = key === 'cpu' ? 'cpu' : 'rss';
-            if (this.processes.length)
-                info.push([sort === 'cpu' ? 'CPU 占用最高的进程' : '内存占用最高的进程', '']);
-            for (const row of topProcesses(this.processes, '', sort, 4))
-                info.push([row.name + '  ·  ' + row.pid, processDisplay(row, sort, 1).value]);
+        if (key === 'memory' && this.processes.length) {
+            info.push(['内存占用最高的进程', '']);
+            for (const row of topProcesses(this.processes, '', 'rss', 4))
+                info.push([row.name + '  ·  ' + row.pid, formatBytes(row.rss)]);
         }
         const field = column ? 'right' : 'left';
         const term = query.trim().toLowerCase();
@@ -256,15 +271,14 @@ export class Details {
                     return Number(x == null) - Number(y == null);
                 return (ascending ? x - y : y - x) || a.pid - b.pid;
             }) : [];
-        const pages = Math.max(1, Math.ceil(matches.length / 6));
-        page = Math.min(pages - 1, Math.max(0, page));
-        const rows = matches.slice(page * 6, page * 6 + 6).map(r =>
+        const rows = matches.slice(0, limit).map(r =>
             [r.name, r.pid ? String(r.pid) : '–', rate(r.left), rate(r.right)]);
         const columns = (net ? ['上传', '下载'] : ['写入', '读取']).map((name, i) =>
             name + (column === i ? ascending ? ' ↑' : ' ↓' : ''));
-        const status = this.message || (matches.length ? matches.length + ' 个进程' :
+        const count = matches.length > limit ? '前 ' + limit + ' / ' + matches.length : String(matches.length);
+        const status = this.message || (matches.length ? count + ' 个进程' :
             term ? '没有匹配的进程' : net ? '暂无进程流量' : '正在读取进程…');
         return {chart, pressure, primary, secondary, tint, other: other ?? COLORS.muted, info, note, table,
-            cores: key === 'cpu' ? this.cores.map(n => n ?? -1) : [], columns, rows, pages, page, status};
+            cores: key === 'cpu' ? this.cores.map(n => n ?? -1) : [], columns, rows, status};
     }
 }

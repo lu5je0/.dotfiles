@@ -1,5 +1,5 @@
 import type {Plot} from '../../shared/stats.ts';
-import type {Network, Ring} from '../../shared/types.ts';
+import type {DiskCounters, Network, Ring} from '../../shared/types.ts';
 import {memorySample} from '../../shared/stats.ts';
 
 export function cpuCounters(stat: string) {
@@ -7,6 +7,20 @@ export function cpuCounters(stat: string) {
     const [user, nice, system, idle, wait, irq, softirq, steal] =
         stat.slice(0, stat.indexOf('\n')).trim().split(/\s+/).slice(1, 9).map(Number);
     return {user: user + nice, system: system + irq + softirq + steal, idle: idle + wait};
+}
+
+export function diskCounters(text: string) {
+    const disks: DiskCounters = {};
+    for (const line of text.split('\n')) {
+        const fields = line.trim().split(/\s+/);
+        // 只取物理整盘，排除分区和设备映射层。内核以 512 字节扇区计数。
+        if (fields.length < 10 || !/^(?:nvme\d+n\d+|[sv]d[a-z]+|xvd[a-z]+|mmcblk\d+)$/.test(fields[2]))
+            continue;
+        const read = Number(fields[5]) * 512, write = Number(fields[9]) * 512;
+        if (Number.isFinite(read + write))
+            disks[fields[2]] = {read, write};
+    }
+    return disks;
 }
 
 export function cpuMHz(info: string) {

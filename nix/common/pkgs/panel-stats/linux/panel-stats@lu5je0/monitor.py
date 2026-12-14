@@ -81,24 +81,6 @@ def processes(before, elapsed):
     return counters, rows
 
 
-def disk_counters(text):
-    disks = {}
-    for line in text.splitlines():
-        parts = line.split()
-        # 只取整盘，排除分区、loop、zram 和设备映射层的重复统计。
-        if len(parts) >= 10 and re.fullmatch(r"(?:nvme\d+n\d+|[sv]d[a-z]+|xvd[a-z]+|mmcblk\d+)", parts[2]):
-            disks[parts[2]] = (int(parts[5]), int(parts[9]))
-    return disks
-
-
-def disk_rates(before, after, elapsed):
-    shared = before.keys() & after.keys()
-    if elapsed <= 0 or not shared:
-        return None
-    return {key: round(sum(max(0, after[d][i] - before[d][i]) for d in shared) * 512 / elapsed)
-            for i, key in enumerate(("read", "write"))}
-
-
 def number(path):
     try:
         return int(path.read_text())
@@ -133,8 +115,7 @@ def gpu_stats(path):
     power = number(path / "power1_average")
     if power is None:
         power = number(path / "power1_input")
-    return dict(busy=number(path / "device/gpu_busy_percent"),
-                vram=number(path / "device/mem_info_vram_used"),
+    return dict(vram=number(path / "device/mem_info_vram_used"),
                 temperature=number(path / "temp1_input"),
                 watts=power / 1_000_000 if power is not None else None)
 
@@ -214,13 +195,13 @@ def connections():
 
 def samples(enabled, requests):
     gpu, fan = devices(enabled)
-    previous, disks, last = {}, {}, 0
+    previous, last = {}, 0
     for request in requests:
         page = str(request).strip()
         now = time.monotonic()
         elapsed, last = now - last, now
         sample = {}
-        if "processes" in enabled or page in {"disk", "cpu", "memory"}:
+        if "processes" in enabled or page in {"disk", "memory"}:
             previous, sample["processes"] = processes(previous, elapsed)
         if page == "disk":
             for row in sample["processes"]:
@@ -232,9 +213,6 @@ def samples(enabled, requests):
         elif page == "connection":
             sample["links"] = connections()
         if "disk" in enabled:
-            current = disk_counters(Path("/proc/diskstats").read_text())
-            sample["disk"] = disk_rates(disks, current, elapsed)
-            disks = current
             fs = os.statvfs("/")
             sample["total"] = fs.f_blocks * fs.f_frsize
             sample["free"] = fs.f_bavail * fs.f_frsize

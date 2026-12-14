@@ -2,11 +2,11 @@ import {Details} from '../shared/details.ts';
 import type {Extra, IOProcess, Traffic} from '../shared/details.ts';
 import {
     addPoint, cardKeys, chartReader, COLORS, formatBytes, formatCpu, formatGpu, formatMemory, formatRate,
-    INTERVALS, memorySample, PANEL, preferences, processDisplay, RING_WIDTH, ringTargets,
+    memorySample, PANEL, preferences, processDisplay, RING_WIDTH, ringTargets,
     samplingPlan, sectionKeys, SECTIONS, topProcesses, updateUsage, WORKER_SECTIONS,
 } from '../shared/stats.ts';
 import type {
-    Card, Charts, CpuCounters, DiskRates, NetworkCounters, Reading, SavedPreferences, Section, Sort, Usage,
+    Card, Charts, CpuCounters, DiskCounters, NetworkCounters, Reading, SavedPreferences, Section, Sort, Usage,
 } from '../shared/types.ts';
 
 type RawUsage = {
@@ -14,11 +14,10 @@ type RawUsage = {
     memory?: {used: number; total: number};
     network?: Record<string, NetworkCounters>;
 };
-type Disks = Record<string, Record<string, number>>;
 type ProcessCounter = Omit<IOProcess, 'cpu'> & {seconds: number};
 type Devices = Extra & {
     traffic?: string;
-    disks?: Disks;
+    disks?: DiskCounters;
     processes?: ProcessCounter[];
     free?: number;
     gpu?: number;
@@ -33,17 +32,6 @@ type Devices = Extra & {
 };
 
 const percent = (value: Reading) => `${value ?? '–'}%`;
-
-function diskRates(before: Disks | undefined, after: Disks | undefined, seconds: number) {
-    if (!before || !after || !(seconds > 0))
-        return null;
-    const ids = Object.keys(after).filter(id => before[id]);
-    if (!ids.length)
-        return null;
-    const rate = (key: string) => ids.reduce((sum, id) =>
-        sum + Math.max(0, (after[id][key] - before[id][key]) || 0), 0) / seconds;
-    return {read: rate('Bytes (Read)'), write: rate('Bytes (Write)')};
-}
 
 function watts(before: Devices | null, after: Devices, key: 'cpuJoules' | 'gpuJoules') {
     if (before?.energyTime == null || after.energyTime == null)
@@ -72,16 +60,15 @@ export function networkProcesses(csv: string) {
 export function createModel(saved?: SavedPreferences) {
     const prefs = preferences(saved);
     const {visible} = prefs;
-    const history: Charts = {cpu: [], network: [], disk: [], fan: []};
+    const page = new Details();
+    const history: Charts = {cpu: [], network: [], disk: page.diskHistory, fan: []};
     const plot = chartReader();
     let sample: Usage = {time: 0};
     let devices: Devices | null = null;
-    let disk: DiskRates | null = null;
     let cpuPower: Reading = null, gpuPower: Reading = null, rpm: Reading = null;
     let processMap: Map<number, ProcessCounter> | null = null;
     let detailTime = 0;
     let rows: IOProcess[] = [];
-    const page = new Details();
     let previousNet = new Map<number, NetworkProcess>();
 
     function select(key?: Card, connection?: boolean) {
@@ -92,10 +79,10 @@ export function createModel(saved?: SavedPreferences) {
     function resetDetails() {
         page.reset();
         previousNet.clear();
-        devices = disk = processMap = null;
+        devices = processMap = null;
         detailTime = 0;
         rows = [];
-        history.disk.length = history.fan.length = 0;
+        history.fan.length = 0;
         cpuPower = gpuPower = rpm = null;
     }
 
@@ -103,7 +90,7 @@ export function createModel(saved?: SavedPreferences) {
         visible[key] = !visible[key];
         if (key !== 'processes')
             page.clearHistory(key);
-        if (key === 'cpu' || key === 'network' || key === 'disk' || key === 'fan')
+        if (key === 'cpu' || key === 'network' || key === 'fan')
             history[key].length = 0;
         if (key === 'network')
             sample.network = sample.rates = null;
@@ -111,27 +98,28 @@ export function createModel(saved?: SavedPreferences) {
             resetDetails();
     }
 
-    function usage(raw: RawUsage, time: number, panelDue: boolean, open: boolean) {
-        const plan = samplingPlan(visible, panelDue, open);
+    function usage(raw: RawUsage, time: number, tick: number, open: boolean) {
+        const plan = samplingPlan(visible, tick, open);
         sample = updateUsage(sample, history, visible, plan, {
             time, counters: raw.cpu,
             memory: raw.memory && memorySample(raw.memory.used, raw.memory.total),
             network: plan.network ? new Map(Object.entries(raw.network ?? {})) : null,
         });
-        page.recordUsage(sample, visible, plan);
+        page.recordUsage(sample, visible);
         const {cpu, memory} = sample;
         if (open)
-            page.update(history, formatCpu(cpu?.busy, devices?.cpuTemperature, cpuPower, devices?.cpuMHz)[1]);
-        if (panelDue)
-            return {cpu: cpu?.busy, memory: memory?.percent,
-                label: `CPU ${percent(cpu?.busy)}，内存 ${percent(memory?.percent)}`};
+            page.cpuText = formatCpu(cpu?.busy, devices?.cpuTemperature, cpuPower, devices?.cpuMHz)[1];
+        return {cpu: cpu?.busy, memory: memory?.percent,
+            label: `CPU ${percent(cpu?.busy)}，内存 ${percent(memory?.percent)}`};
+    }
+
+    function totals(sample: Pick<Devices, 'disks' | 'gpu'>, time: number) {
+        page.recordTotals(time, sample.disks, sample.gpu);
     }
 
     function details(sample: Devices, time: number) {
+        totals(sample, time);
         const elapsed = time - detailTime;
-        disk = diskRates(devices?.disks, sample.disks, elapsed);
-        if (disk)
-            addPoint(history.disk, time, disk);
         cpuPower = watts(devices, sample, 'cpuJoules');
         gpuPower = watts(devices, sample, 'gpuJoules');
         rpm = sample.fans?.length ? Math.max(...sample.fans) : null;
@@ -158,7 +146,7 @@ export function createModel(saved?: SavedPreferences) {
             page.traffic(traffic, sample.traffic == null ? '无法读取 nettop 数据' : '');
             previousNet = current;
         }
-        page.devices(time, {...sample, disk, rpm, gpu: {busy: sample.gpu, vram: sample.gpuMemory,
+        page.devices(time, {...sample, rpm, gpu: {vram: sample.gpuMemory,
             temperature: sample.gpuTemperature, watts: gpuPower}}, rows);
         devices = sample;
         detailTime = time;
@@ -173,9 +161,10 @@ export function createModel(saved?: SavedPreferences) {
 
     function cards(update?: 'usage' | 'details') {
         const {cpu, memory, network, rates} = sample;
+        const {disk, gpuBusy} = page;
         const [busy, cpuDetail] = formatCpu(cpu?.busy, devices?.cpuTemperature, cpuPower, devices?.cpuMHz);
         const [gpu, bytes, gpuTemp, gpuWatts] = formatGpu({
-            busy: devices?.gpu, vram: devices?.gpuMemory, temperature: devices?.gpuTemperature, watts: gpuPower,
+            busy: gpuBusy, vram: devices?.gpuMemory, temperature: devices?.gpuTemperature, watts: gpuPower,
         });
         const interfaces = new Set(Array.from(network || [], ([key, info]) => info.label || key));
         const data: Record<Card, [string, string, number?]> = {
@@ -183,7 +172,7 @@ export function createModel(saved?: SavedPreferences) {
             memory: [percent(memory?.percent), formatMemory(memory), memory?.percent],
             network: [[...interfaces].join(' · ') || '未连接', `↑ ${formatRate(rates?.up ?? 0)}`],
             disk: [disk ? formatRate(disk.read + disk.write) : '– MB/s', `可用 ${formatBytes(devices?.free)}`],
-            gpu: [gpu, `${bytes}  ·  ${gpuTemp}  ·  ${gpuWatts}`, devices?.gpu],
+            gpu: [gpu, `${bytes}  ·  ${gpuTemp}  ·  ${gpuWatts}`, gpuBusy ?? undefined],
             fan: [`${rpm ?? '–'} RPM`, rpm == null ? '未提供风扇读数' :
                 (devices?.fans?.length ?? 0) > 1 ? '多风扇最高转速' : '系统风扇'],
         };
@@ -199,12 +188,12 @@ export function createModel(saved?: SavedPreferences) {
         });
     }
 
-    return {prefs, toggle, usage, details, resetDetails, processes, cards, select,
-        view: (seconds: number, query: string, column: number, ascending: boolean, offset: number) =>
-            page.view(seconds, query, column, ascending, offset),
+    return {prefs, toggle, usage, totals, details, resetDetails, processes, cards, select,
+        view: (seconds: number, query: string, column: number, ascending: boolean, limit: number) =>
+            page.view(seconds, query, column, ascending, limit),
         panel: PANEL, colors: COLORS, count: () => rows.length,
-        sectionKeys, sections: SECTIONS, intervals: INTERVALS,
-        plan: (panelDue: boolean, open: boolean) => samplingPlan(visible, panelDue, open),
+        sectionKeys, sections: SECTIONS,
+        plan: (tick: number, open: boolean) => samplingPlan(visible, tick, open),
         targets: (cpu: Reading, memory: Reading) => ringTargets(cpu, memory, prefs.statusTheme),
         width: RING_WIDTH};
 }
