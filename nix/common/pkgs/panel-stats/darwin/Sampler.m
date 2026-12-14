@@ -36,8 +36,14 @@ static NSDictionary *memoryUsage(mach_port_t host) {
     uint64_t total = NSProcessInfo.processInfo.physicalMemory;
     if (!total || pages < vm.purgeable_count)
         return nil;
-    uint64_t used = MIN(total, (pages - vm.purgeable_count) * vm_kernel_page_size);
-    return @{@"used": @(used), @"total": @(total)};
+    // 总量和分项来自同一次 VM 读数，避免差分时混用不同时间的页数。
+    uint64_t page = vm_kernel_page_size;
+    uint64_t used = MIN(total, (pages - vm.purgeable_count) * page);
+    return @{@"used": @(used), @"total": @(total), @"breakdown": @{
+        @"wired": @(vm.wire_count * page),
+        @"compressed": @(vm.compressor_page_count * page),
+        @"cached": @(((uint64_t)vm.external_page_count + vm.purgeable_count) * page),
+    }};
 }
 
 static NSDictionary *networkLabels(void) {
@@ -207,17 +213,7 @@ static void readCores(NSMutableDictionary *result) {
     result[@"cores"] = cores;
 }
 
-static void readMemory(NSMutableDictionary *result) {
-    mach_port_t host = mach_host_self();
-    vm_statistics64_data_t vm;
-    mach_msg_type_number_t count = HOST_VM_INFO64_COUNT;
-    if (host_statistics64(host, HOST_VM_INFO64, (host_info64_t)&vm, &count) == KERN_SUCCESS) {
-        uint64_t page = vm_kernel_page_size;
-        result[@"wired"] = @(vm.wire_count * page);
-        result[@"compressed"] = @(vm.compressor_page_count * page);
-        result[@"cached"] = @(((uint64_t)vm.external_page_count + vm.purgeable_count) * page);
-    }
-    mach_port_deallocate(mach_task_self(), host);
+static void readSwapAndPressure(NSMutableDictionary *result) {
     struct xsw_usage swap;
     size_t size = sizeof(swap);
     if (!sysctlbyname("vm.swapusage", &swap, &size, NULL, 0))
@@ -375,7 +371,7 @@ NSMutableDictionary *ReadDetails(BOOL disk, BOOL gpu, BOOL processes, NSString *
     }
     if ([page isEqual:@"memory"]) {
         [result addEntriesFromDictionary:memoryHardware()];
-        readMemory(result);
+        readSwapAndPressure(result);
     }
     if ([page isEqual:@"connection"])
         result[@"links"] = readLinks();

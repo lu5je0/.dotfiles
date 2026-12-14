@@ -1129,6 +1129,9 @@ static void drawGraph(NSDictionary *chart, NSRect frame) {
     if (_showingSettings)
         return;
     if (_detailKey) {
+        // 内存页等压力、交换空间和进程返回后一起刷新，避免每秒绘制两次。
+        if (!details && [_detailKey isEqual:@"memory"])
+            return;
         [self renderDetail];
         if (details)
             [self renderProcesses];
