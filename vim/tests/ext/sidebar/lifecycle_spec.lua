@@ -302,6 +302,29 @@ run('Changes and Files act on the last directory in a compressed path', function
   r.assert_eq(vim.fn.getcwd(), dir)
 end)
 
+run('t opens a terminal in the selected Changes directory or file parent and ignores headings', function()
+  open('git_changes')
+  drain()
+  local changes = require('lu5je0.ext.sidebar.sources.git_changes')
+  changes.update_sections_from_stdout(state.git_changes, ' M src dir/demo.txt\0')
+  changes.render()
+  vim.api.nvim_set_current_win(state.win)
+  local calls = {}
+  local terminal = package.loaded['lu5je0.ext.terminal']
+  package.loaded['lu5je0.ext.terminal'] = {
+    send_to_terminal = function(cmd, opts)
+      calls[#calls + 1] = { cmd, opts.go_back }
+    end,
+  }
+  for line = 1, 3 do
+    vim.api.nvim_win_set_cursor(state.win, { line, 0 })
+    vim.cmd('normal t')
+  end
+  package.loaded['lu5je0.ext.terminal'] = terminal
+  local cd = 'cd ' .. vim.fn.shellescape(fixture .. '/src dir')
+  r.assert_eq(calls, { { cd, 0 }, { cd, 0 } })
+end)
+
 run('zC closes the Changes directory and descendants within its open section', function()
   open('git_changes')
   drain()

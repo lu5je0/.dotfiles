@@ -1,4 +1,6 @@
 local state = require('lu5je0.ext.sidebar.state')
+local config = require('lu5je0.ext.sidebar.config')
+local view = require('lu5je0.ext.sidebar.view')
 local clipboard = require('lu5je0.core.clipboard')
 local tree = require('lu5je0.ext.sidebar.sources.files.tree')
 local core_buffers = require('lu5je0.core.buffers')
@@ -404,6 +406,15 @@ function M.copy_relative_path()
   local rel = tree.rel_to_cwd(node.abs_path)
   clipboard.set(rel)
   print('Copied: ' .. rel)
+end
+
+function M.open_terminal()
+  local source = state[config.tabs[state.active_tab_idx].id]
+  local item = view.current_item(source.display_items)
+  local node = item and item.node
+  if not node or not node.abs_path then return end
+  local dir = node.type == 'directory' and node.abs_path or vim.fs.dirname(node.abs_path)
+  require('lu5je0.ext.terminal').send_to_terminal('cd ' .. vim.fn.shellescape(dir), { go_back = 0 })
 end
 
 function M.system_open()

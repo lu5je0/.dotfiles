@@ -617,12 +617,7 @@ function M.keymaps()
       if not item or not item.node then return end
       require('lu5je0.ext.sidebar.sources.files.fs-edit').open(item.node)
     end, desc = 'Tree edit' },
-    { 't', function()
-      local item = state.files.display_items[vim.api.nvim_win_get_cursor(state.win)[1]]
-      if not item or not item.node then return end
-      local dir = item.node.type == 'directory' and item.node.abs_path or vim.fs.dirname(item.node.abs_path)
-      require('lu5je0.ext.terminal').send_to_terminal('cd ' .. vim.fn.shellescape(dir), { go_back = 0 })
-    end, desc = 'Open terminal' },
+    { 't', file_ops.open_terminal, desc = 'Open terminal' },
   }
 end
 

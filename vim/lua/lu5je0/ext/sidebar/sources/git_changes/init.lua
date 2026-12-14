@@ -616,10 +616,12 @@ end
 function M.keymaps()
   local preview = require('lu5je0.ext.sidebar.actions.preview')
   local git_ops = require('lu5je0.ext.sidebar.actions.git_ops')
+  local file_ops = require('lu5je0.ext.sidebar.actions.file_ops')
   return {
     { 'l', M.open_node, desc = 'Open node' },
     { '<cr>', M.open_node, desc = 'Open node' },
     { 'h', M.close_node, desc = 'Close node' },
+    { 't', file_ops.open_terminal, desc = 'Open terminal' },
     { 'a', git_ops.stage_item, desc = 'Stage file or directory' },
     { 'A', git_ops.stage_section, desc = 'Stage section' },
     { 'u', git_ops.undo_last_action, desc = 'Undo' },
