@@ -5,4 +5,4 @@
 - `skills/gnome-extension-reload/`
   - 在 GNOME 51 当前会话通过 D-Bus 热更新本地扩展，保持用户设置的 unsafe-mode 状态。
 - `skills/verify-neovim-tmux/`
-  - 用户明确要求实测 Neovim TUI，或自动化测试无法覆盖关键终端交互时，用隔离 tmux 加载完整配置并捕获屏幕。
+  - 默认不启用。仅在用户明确要求 tmux 或 Neovim TUI 实测，或确认自动化测试无法验证必要的终端行为时使用。

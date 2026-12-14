@@ -28,6 +28,7 @@
 
 ## 测试
 
+- 默认不启用 `verify-neovim-tmux`。按键映射、光标定位、折叠和窗口切换优先用 headless spec 验证。仅在用户明确要求 tmux 或 TUI 实测，或确认自动化测试无法覆盖必要的终端行为时使用该技能。
 - 开发中优先跑受影响的 spec，例如 `cd vim && nvim --headless -u NONE -i NONE -n -l tests/ext/paste-image_spec.lua`。开发结束后再用 `cd vim && ./tests/run-tests.sh` 跑全量。默认四路并行，`NVIM_TEST_JOBS=1` 可串行排查。Cron 由 LuaJIT 在 UTC 时区运行。
 - 运行中的输出按 spec 分组。全量结束后在控制台列出各 spec 的状态、耗时和总计。有失败时返回非零退出码。
 - 测试放在 `tests/` 的对应模块目录。新增独立逻辑时补回归测试，改懒加载时验证首次触发。启动检查用 `cd vim && nvim --headless '+qa'`。
