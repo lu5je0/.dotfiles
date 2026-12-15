@@ -25,6 +25,11 @@
     "io.github.yucling.open-orpheus" = ../modules/desktop-icons/icons/netease-cloud-music.svg;
   };
 
+  # GNOME 快捷键按需启动截图。仅初始化配置，让 Mark Shot 保留用户的其他偏好。
+  systemd.user.tmpfiles.users.lu5je0.rules = [
+    ''f %h/.config/mark-shot/config.json 0600 - - - {"desktop":{"autostart":false,"tray_enabled":false,"shortcuts_enabled":false}}''
+  ];
+
   environment.systemPackages = with pkgs; [
     localPackages.kitty
     localPackages.mark-shot

@@ -675,7 +675,7 @@ export class Dashboard {
             add(row, icon(key));
             label(row, name, 'font-size: 13px;').x_expand = true;
             const knob = new St.Widget({style: 'width: 16px; height: 16px; border-radius: 8px; background-color: white;',
-                y_align: CENTER});
+                x_expand: true, y_align: CENTER});
             const track = add(row, new St.Bin({child: knob, y_align: CENTER}));
             const control = add(switches, new St.Button({accessible_name: name, child: row, can_focus: true,
                 x_expand: true}));

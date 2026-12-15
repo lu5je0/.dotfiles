@@ -156,7 +156,7 @@ hammerspoon/kwin/gnome 共用的统一配置（JSONC，支持 `//` 与 `/* */` �
 
 ## Mark Shot
 
-Mark Shot 由 NixOS desktop 配置默认安装，包定义在 `nix/nixos/pkgs/mark-shot/`。GNOME 截图快捷键直接调用系统配置中的 Mark Shot，Wayland 截图使用桌面门户和 PipeWire。
+Mark Shot 由 NixOS desktop 配置安装，包定义在 `nix/nixos/pkgs/mark-shot/`。首次初始化用户配置时关闭登录自启动、托盘和内置全局快捷键。GNOME 通过 `Super+Shift+S` 按需调用系统版 Mark Shot，Wayland 截图使用桌面门户和 PipeWire。
 贴图由 GNOME 扩展 `mark-shot-pin@jswysnemc` 置顶，扩展随包安装并加入默认启用列表。
 该扩展跳过截图覆盖窗口的 GNOME 窗口动画，并将其从任务栏窗口列表中隐藏，避免 Dash to Dock 临时插入图标。
 Dash to Dock 从全屏恢复显示时仅在主题变动后重建图标，避免图标容器宽度短暂变化。
