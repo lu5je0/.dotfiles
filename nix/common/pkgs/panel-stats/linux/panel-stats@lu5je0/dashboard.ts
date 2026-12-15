@@ -185,7 +185,7 @@ function plot(cr: Cairo.Context, width: number, height: number, {base, lines}: P
         cr.lineTo(width, y(base));
         cr.lineTo(start, y(base));
         if (large) {
-            const fill = new Cairo.LinearGradient(0, y(base), 0, y(index));
+            const fill = new Cairo.LinearGradient(0, y(base), 0, y(base === 1 ? 0 : index));
             const channels = rgb(tint);
             fill.addColorStopRGBA(0, ...channels, 0.055);
             fill.addColorStopRGBA(1, ...channels, 0.28);
@@ -423,7 +423,6 @@ class DetailPage {
     private periods: St.Button[];
 
     constructor(parent: St.BoxLayout, private model: Details, private status: St.Label, change: (connection: boolean) => void) {
-        this.column = model.key === 'network' ? 1 : 0;
         this.data = model.view();
         const surface = model.key === 'memory' ? COLORS.memoryCard : COLORS.cpuCard;
         const top = box(parent, 'padding: 12px; spacing: 8px; background-color: ' + surface + ';', true, 'stats-card');
@@ -930,9 +929,11 @@ export class Dashboard {
         const middle = pair();
         this.network = card(middle, 'network', plotter('network', history.network));
         this.network.value.style = 'font-size: 12px;';
-        this.up = detail(this.network.footer, '↑ –');
-        this.up.x_expand = true;
         this.down = detail(this.network.footer, '↓ –');
+        this.down.x_expand = true;
+        this.down.style = 'color: ' + COLORS.down + ';';
+        this.up = detail(this.network.footer, '↑ –');
+        this.up.style = 'color: ' + COLORS.network + ';';
         this.disk = card(middle, 'disk', plotter('disk', this.model.diskHistory));
         this.free = detail(this.disk.footer, '可用 –');
 

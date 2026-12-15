@@ -2,7 +2,7 @@ import {Details} from './details.ts';
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
 import {
-    chart, chartReader, cpuUsage, formatMemory, formatRate, memorySample, preferences, ringColor, ringFrame, ringTargets,
+    chart, chartReader, COLORS, cpuUsage, formatMemory, formatRate, memorySample, preferences, ringColor, ringFrame, ringTargets,
     samplingPlan, topProcesses, updateUsage, WORKER_SECTIONS,
 } from './stats.ts';
 
@@ -138,12 +138,14 @@ test('双环每秒读取内存，历史按真实时间淘汰，失败后重建�
     assert.deepEqual(history.cpu.map(point => point.time), [64]);
 });
 
-test('CPU 分项共用纵轴，上传下载独立缩放，磁盘按最近一分钟靠右绘制', () => {
+test('总览的 CPU 分项和上下行分别共用纵轴，磁盘按最近一分钟靠右绘制', () => {
     const cpu = chart('cpu', [{busy: 50, system: 25}, {busy: 100, system: 5}]);
     assert.deepEqual(cpu.lines[1].points[0], [0, 0.75]);
-    const network = chart('network', [{up: 0, down: 1024}, {up: 2048, down: 0}]);
-    assert.deepEqual(network.lines[0].points, [[0, 0.5], [1, 0]]);
-    assert.deepEqual(network.lines[1].points, [[0, 1], [1, 0.5]]);
+    const network = chart('network', [{up: 0, down: 1000}, {up: 2000, down: 0}]);
+    assert.equal(network.base, 1);
+    assert.deepEqual(network.lines.map(line => line.color), [COLORS.down, COLORS.network]);
+    assert.deepEqual(network.lines[0].points, [[0, 0.5], [1, 1]]);
+    assert.deepEqual(network.lines[1].points, [[0, 1], [1, 0]]);
     const disk = chart('disk', [{time: 2, read: 0, write: 0}, {time: 5, read: 10, write: 0}]);
     assert.equal(disk.lines[0].points[0][0], 0.95);
 });
@@ -206,25 +208,31 @@ test('详情百分比固定五档，风扇按窗口最高转速向上取整，�
     assert.deepEqual(info.at(-1), ['最高', '2200 RPM']);
 });
 
-test('网速独立取整，上下各两档，峰值移出后延迟缩小，切换窗口立即重算', () => {
+test('下载和上传共用五档刻度，任一方向可抬高上限，峰值移出后延迟缩小，切换窗口立即重算', () => {
     const model = new Details();
     model.select('network');
     const sample = (time, up, down) =>
         model.recordUsage({time, networkTime: time, rates: {up, down}}, {network: true});
     const ticks = (seconds = 60) => model.view(seconds).chart.ticks.map(t => t.text);
     sample(0, 4.15e6, 20.5e6);
-    sample(60, 2.5e6, 12.5e6);
-    const {chart, tint, other} = model.view();
-    assert.deepEqual(ticks(), ['5 MB/s', '2.5 MB/s', '0', '12.5 MB/s', '25 MB/s']);
-    assert.equal(chart.ticks[0].color, tint);
-    assert.equal(chart.ticks[4].color, other);
-    assert.deepEqual(chart.lines.map(line => line.points.at(-1)), [[1, 0.25], [1, 0.75]]);
-    sample(61, 1, 30e6);
-    assert.deepEqual(ticks(), ['5 MB/s', '2.5 MB/s', '0', '25 MB/s', '50 MB/s']);
+    sample(60, 6e6, 12e6);
+    const {chart, tint, other, primary, secondary} = model.view();
+    assert.equal(chart.base, 1);
+    assert.deepEqual([primary, secondary], ['↓ 12.0 MB/s', '↑ 6.0 MB/s']);
+    assert.deepEqual([tint, other], [COLORS.down, COLORS.network]);
+    assert.deepEqual(chart.lines.map(line => line.color), [tint, other]);
+    assert.deepEqual(ticks(), ['24 MB/s', '18 MB/s', '12 MB/s', '6 MB/s', '0 MB/s']);
+    assert.ok(chart.ticks.every(tick => tick.color === COLORS.muted));
+    assert.deepEqual(chart.lines.map(line => line.points.at(-1)), [[1, 0.5], [1, 0.75]]);
+    sample(61, 1, 0);
+    assert.equal(ticks()[0], '24 MB/s');
     sample(65, 1, 0);
-    assert.deepEqual(ticks(), ['2.5 MB/s', '1.25 MB/s', '0', '25 MB/s', '50 MB/s']);
-    assert.equal(ticks(300)[0], '5 MB/s');
-    assert.equal(ticks(60)[0], '2.5 MB/s');
+    assert.equal(ticks()[0], '12 MB/s');
+    assert.equal(ticks(300)[0], '24 MB/s');
+    assert.equal(ticks(60)[0], '12 MB/s');
+    sample(66, 30e6, 0);
+    assert.equal(ticks()[0], '32 MB/s');
+    assert.deepEqual(model.view().chart.lines.map(line => line.points.at(-1)), [[1, 1], [1, 0.0625]]);
 });
 
 test('磁盘上写下读，空闲方向仍有非零量程，两个方向可以使用不同单位', () => {
@@ -267,9 +275,10 @@ test('网络上下行排序互相独立，切页后清空流量行，连接页�
     assert.equal(model.view().table, false);
     model.select('network', false);
     model.traffic([{name: 'A', pid: 1, up: 20, down: 2}, {name: 'B', pid: 2, up: 10, down: 3}]);
-    assert.deepEqual(model.view(60, '', 1, false, 1).rows.map(row => row[0]), ['B']);
-    assert.equal(model.view(60, 'A', 1, false, 1).rows[0][0], 'A');
-    assert.equal(model.view(60, '', 0).rows[0][0], 'A');
+    assert.deepEqual(model.view().columns, ['下载 ↓', '上传']);
+    assert.deepEqual(model.view(60, '', 0, false, 1).rows, [['B', '2', '3 B/s', '10 B/s']]);
+    assert.equal(model.view(60, 'A', 0, false, 1).rows[0][0], 'A');
+    assert.equal(model.view(60, '', 1).rows[0][0], 'A');
     model.select('network', true);
     model.devices(1, {links: [{name: 'en0', wifi: true, speed: 1201}, {name: 'en1', wifi: false, speed: 2500}]}, []);
     assert.deepEqual(model.view().info.filter(([name]) => name === '协商速率').map(p => p[1]), ['1201 Mbps', '2.5 Gbps']);

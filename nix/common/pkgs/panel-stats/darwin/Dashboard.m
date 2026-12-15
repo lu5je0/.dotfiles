@@ -150,7 +150,8 @@ static NSTimeInterval transitionDuration;
         _detail = label(self, NSMakeRect(9, 53, width - 18, 17), 11, NO);
         _detail.allowsDefaultTighteningForTruncation = YES;
         _down = label(self, _detail.frame, 11, NO);
-        _down.alignment = NSTextAlignmentRight;
+        _down.alignment = NSTextAlignmentLeft;
+        _down.textColor = colors[@"down"];
     }
     return self;
 }
@@ -161,7 +162,10 @@ static NSTimeInterval transitionDuration;
         _icon.image = [NSImage imageNamed:key];
         NSString *surface = [key isEqual:@"cpu"] ? @"cpuCard" : [key isEqual:@"memory"] ? @"memoryCard" : @"card";
         self.layer.backgroundColor = colors[surface].CGColor;
-        if ([key isEqual:@"network"]) {
+        BOOL network = [key isEqual:@"network"];
+        _detail.alignment = network ? NSTextAlignmentRight : NSTextAlignmentLeft;
+        _detail.textColor = colors[network ? @"network" : @"muted"];
+        if (network) {
             _value.font = [NSFont systemFontOfSize:12.5 weight:NSFontWeightMedium];
             [_value setFrameOrigin:NSMakePoint(63, 9)];
         }
@@ -538,7 +542,7 @@ static void drawGraph(NSDictionary *chart, NSRect frame) {
                                                            endingColor:[color colorWithAlphaComponent:0.28]];
             [NSGraphicsContext saveGraphicsState];
             [path addClip];
-            CGFloat edge = i == 0 ? NSMinY(frame) : NSMaxY(frame);
+            CGFloat edge = i == 0 || base == frame.size.height ? NSMinY(frame) : NSMaxY(frame);
             [fill drawFromPoint:NSMakePoint(start, frame.origin.y + base) toPoint:NSMakePoint(start, edge) options:0];
             [NSGraphicsContext restoreGraphicsState];
             [color setFill];
@@ -929,7 +933,7 @@ static void drawGraph(NSDictionary *chart, NSRect frame) {
     _detailKey = sender.identifier;
     _connection = [_detailKey isEqual:@"network"];
     _ascending = NO;
-    _column = _connection ? 1 : 0;
+    _column = 0;
     _range = 60;
     [self changePage];
 }

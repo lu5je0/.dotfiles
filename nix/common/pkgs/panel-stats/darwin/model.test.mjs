@@ -56,6 +56,21 @@ test('切换网卡、关闭监控项和重新开启时不产生流量尖峰', ()
     assert.equal(card(model, 'network').chart.lines.length, 0);
 });
 
+test('网速卡片与详情使用相同的颜色、方向和量程，累计流量先下载后上传', () => {
+    const model = createModel();
+    model.usage({network: {en0: {rx: 0, tx: 0}}}, 1, 1, true);
+    model.usage({network: {en0: {rx: 4096, tx: 2048}}}, 2, 2, true);
+    const tile = card(model, 'network');
+    model.select('network');
+    model.details({links: [{name: 'en0', wifi: true}]}, 2);
+    const data = model.view();
+    assert.equal(tile.down, data.primary);
+    assert.equal(tile.detail, data.secondary);
+    assert.deepEqual(data.info.at(-1), ['网卡累计', '↓ 4 KiB    ↑ 2 KiB']);
+    assert.deepEqual(tile.chart.lines.map(line => line.color), [data.tint, data.other]);
+    assert.deepEqual(tile.chart.lines.map(line => line.points.at(-1)), data.chart.lines.map(line => line.points.at(-1)));
+});
+
 test('磁盘按设备和真实时间差计算，跨开合保留历史，关闭卡片才清空基线', () => {
     const model = createModel();
     const drive = bytes => ({read: bytes, write: 50});
@@ -193,7 +208,7 @@ test('nettop 同一 PID 多行合计，重进时不跨会话差分', () => {
     model.details({traffic: ',bytes_in,bytes_out,\nSafari.H.42,100,300,\n'}, 1);
     assert.equal(model.view().rows.length, 0);
     model.details({traffic: '12:13:45.1,Safari.H.42,200,310,\nSafari.H.42,100,50,\n'}, 3);
-    assert.deepEqual(model.view().rows, [['Safari.H', '42', '30 B/s', '100 B/s']]);
+    assert.deepEqual(model.view().rows, [['Safari.H', '42', '100 B/s', '30 B/s']]);
     model.select('network', true);
     model.select('network', false);
     model.details({traffic: 'Safari.H.42,900,900,'}, 5);

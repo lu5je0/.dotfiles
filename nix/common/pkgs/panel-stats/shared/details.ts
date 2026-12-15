@@ -1,4 +1,6 @@
-import {addPoint, COLORS, cpuUsage, formatBytes, formatGpu, formatMemory, formatRate, PANEL, rateUnit, topProcesses} from './stats.ts';
+import {
+    addPoint, COLORS, cpuUsage, formatBytes, formatGpu, formatMemory, formatRate, networkLimit, PANEL, rateUnit, topProcesses,
+} from './stats.ts';
 import type {Plot} from './stats.ts';
 import type {Card, Charts, CpuCounters, DiskCounters, DiskRates, Gpu, Process, Reading, Sort, Usage, Visibility} from './types.ts';
 
@@ -43,7 +45,8 @@ function rateLimit(peak: number) {
 
 function graph(series: Point[], seconds: number, kind: Card | 'pressure', color: string, second?: string, limits: Limits = {}) {
     const time = series.at(-1)?.time ?? null;
-    const base = second ? 0.5 : 1;
+    const split = kind === 'disk';
+    const base = split ? 0.5 : 1;
     const start = (time ?? 0) - seconds;
     const points: Point[] = [];
     for (let i = series.length - 1; i >= 0 && series[i].time >= start; i--) {
@@ -62,8 +65,8 @@ function graph(series: Point[], seconds: number, kind: Card | 'pressure', color:
             return 3.2;
         if (!second && kind !== 'fan')
             return 100;
-        const peak = Math.max(1, ...points.map(p => p[key]));
-        const high = second ? rateLimit(peak) : Math.ceil(peak / 400) * 400;
+        const peak = Math.max(1, ...points.map(p => kind === 'network' ? Math.max(p.a, p.b) : p[key]));
+        const high = kind === 'network' ? networkLimit(peak) : split ? rateLimit(peak) : Math.ceil(peak / 400) * 400;
         // 扩大量程立即生效。缩小时按采样时间保留五秒，切换时间范围直接重算。
         if (time == null)
             return high;
@@ -75,27 +78,30 @@ function graph(series: Point[], seconds: number, kind: Card | 'pressure', color:
     }
     const ticks: {text: string; color: string}[] = [];
     const lines: Plot['lines'] = [];
-    function trace(key: 'a' | 'b', tint: string) {
-        const high = limit(key);
-        if (second) {
-            const {scale, unit} = rateUnit(high);
-            const tick = (n: number) => ({text: n / scale + ' ' + unit, color: tint});
-            if (key === 'a')
-                ticks.push(tick(high), tick(high / 2), {text: '0', color: COLORS.muted});
-            else
-                ticks.push(tick(high / 2), tick(high));
-        } else if (kind !== 'pressure') {
-            for (let i = 4; i >= 0; i--)
-                ticks.push({text: high * i / 4 + (kind === 'fan' ? '' : '%'), color: COLORS.muted});
-        }
+    const high = limit('a');
+    const lower = split ? limit('b') : high;
+    function rateTick(max: number, fraction: number, tint: string) {
+        const {scale, unit} = rateUnit(max);
+        return {text: max * fraction / scale + ' ' + unit, color: tint};
+    }
+    if (split && second) {
+        ticks.push(rateTick(high, 1, color), rateTick(high, 0.5, color), {text: '0', color: COLORS.muted},
+            rateTick(lower, 0.5, second), rateTick(lower, 1, second));
+    } else if (kind !== 'pressure') {
+        for (let i = 4; i >= 0; i--)
+            ticks.push(kind === 'network' ? rateTick(high, i / 4, COLORS.muted) :
+                {text: high * i / 4 + (kind === 'fan' ? '' : '%'), color: COLORS.muted});
+    }
+    function trace(key: 'a' | 'b', tint: string, max: number) {
         if (points.length < 2)
             return;
+        const direction = split && key === 'b' ? 1 : -1;
         lines.push({color: tint, opacity: 0.16,
-            points: points.map(p => [(p.time - start) / seconds, base * (1 + (key === 'a' ? -1 : 1) * p[key] / high)])});
+            points: points.map(p => [(p.time - start) / seconds, base * (1 + direction * p[key] / max)])});
     }
-    trace('a', color);
+    trace('a', color, high);
     if (second)
-        trace('b', second);
+        trace('b', second, lower);
     return {base, time, lines, ticks, inset: second ? 62 : 38};
 }
 
@@ -180,7 +186,7 @@ export class Details {
         if (visible.memory)
             this.append('memory', sample.time, sample.memory?.percent);
         if (visible.network && sample.networkTime === sample.time && sample.rates)
-            this.append('network', sample.time, sample.rates.up, sample.rates.down);
+            this.append('network', sample.time, sample.rates.down, sample.rates.up);
     }
 
     recordTotals(time: number, disks: DiskCounters | undefined, gpuBusy: Reading) {
@@ -232,7 +238,7 @@ export class Details {
 
     traffic(rows: Traffic[], message = '') {
         this.message = message;
-        this.rows = rows.map(({name, pid, up, down}) => ({name, pid, left: up, right: down}));
+        this.rows = rows.map(({name, pid, up, down}) => ({name, pid, left: down, right: up}));
     }
 
     view(seconds = 60, query = '', column = 0, ascending = false, limit = PANEL.rows) {
@@ -242,16 +248,16 @@ export class Details {
         const net = key === 'network';
         const disk = key === 'disk';
         const table = disk || (net && !this.connection);
-        const tint = net ? COLORS.network : disk ? '#cab8ee' : COLORS[key];
-        const other = net ? COLORS.down : disk ? COLORS.cpu : undefined;
+        const tint = net ? COLORS.down : disk ? '#cab8ee' : COLORS[key];
+        const other = net ? COLORS.network : disk ? COLORS.cpu : undefined;
         const series = this.history.get(key) ?? [];
         const chart = graph(series, seconds, key, tint, other, this.limits);
         const info: Pair[] = [];
         let primary = '', secondary = '', note = '';
         let pressure: Plot | undefined;
         if (net) {
-            primary = '↑ ' + rate(rates?.up);
-            secondary = '↓ ' + rate(rates?.down);
+            primary = '↓ ' + rate(rates?.down);
+            secondary = '↑ ' + rate(rates?.up);
             if (this.connection) {
                 for (const link of d.links ?? []) {
                     const counters = network?.get(link.name);
@@ -260,7 +266,7 @@ export class Details {
                         ['协商速率', linkSpeed(link.speed)], ['本机 IP', link.address || '–'], ['网关', link.gateway || '–']);
                     if (link.wifi)
                         info.push(['信号强度', link.signal ? link.signal + ' dBm' : '–']);
-                    info.push(['网卡累计', '↑ ' + formatBytes(counters?.tx) + '    ↓ ' + formatBytes(counters?.rx)]);
+                    info.push(['网卡累计', '↓ ' + formatBytes(counters?.rx) + '    ↑ ' + formatBytes(counters?.tx)]);
                 }
                 if (!info.length)
                     note = d.links ? '没有活动的物理网卡' : '正在读取连接信息…';
@@ -324,7 +330,7 @@ export class Details {
             }) : [];
         const rows = matches.slice(0, limit).map(r =>
             [r.name, r.pid ? String(r.pid) : '–', rate(r.left), rate(r.right)]);
-        const columns = (net ? ['上传', '下载'] : ['写入', '读取']).map((name, i) =>
+        const columns = (net ? ['下载', '上传'] : ['写入', '读取']).map((name, i) =>
             name + (column === i ? ascending ? ' ↑' : ' ↓' : ''));
         const count = matches.length > limit ? '前 ' + limit + ' / ' + matches.length : String(matches.length);
         const status = this.message || (matches.length ? count + ' 个进程' :
