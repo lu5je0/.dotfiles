@@ -483,21 +483,27 @@ static NSView *groupBox(NSView *body, CGFloat y, CGFloat height) {
 - (CGFloat)rowsHeight { return NSHeight(self.bounds) - self.tableTop - 63; }
 - (NSInteger)rowCount { return MAX(1, (NSInteger)(self.rowsHeight / 25)); }
 
+static NSFont *detailFont(CGFloat size) {
+    return [NSFont monospacedDigitSystemFontOfSize:size weight:size >= 14 ? NSFontWeightMedium : NSFontWeightRegular];
+}
+
 static void drawText(NSString *text, CGFloat x, CGFloat y, CGFloat width, CGFloat size, NSColor *color, BOOL right) {
     NSMutableParagraphStyle *style = [NSMutableParagraphStyle new];
     style.alignment = right ? NSTextAlignmentRight : NSTextAlignmentLeft;
     style.lineBreakMode = NSLineBreakByTruncatingTail;
-    NSFont *font = [NSFont monospacedDigitSystemFontOfSize:size weight:size >= 14 ? NSFontWeightMedium : NSFontWeightRegular];
     [text drawInRect:NSMakeRect(x, y, width, size + 6) withAttributes:@{
-        NSFontAttributeName: font, NSForegroundColorAttributeName: color, NSParagraphStyleAttributeName: style}];
+        NSFontAttributeName: detailFont(size), NSForegroundColorAttributeName: color, NSParagraphStyleAttributeName: style}];
 }
+
+static const CGFloat tickSize = 10, tickGap = 8, chartPadding = 13;
 
 static void drawGraph(NSDictionary *chart, NSRect frame) {
     CGFloat base = [chart[@"base"] doubleValue] * frame.size.height;
     NSArray *ticks = chart[@"ticks"];
     for (NSUInteger i = 0; i < ticks.count; i++) {
         CGFloat y = frame.origin.y + frame.size.height * i / 4;
-        drawText(ticks[i][@"text"], 13, y - 6, frame.origin.x - 21, 10, hexColor(ticks[i][@"color"]), YES);
+        drawText(ticks[i][@"text"], chartPadding, y - 6, frame.origin.x - chartPadding - tickGap,
+                 tickSize, hexColor(ticks[i][@"color"]), YES);
         if (y == frame.origin.y + base)
             continue;
         NSBezierPath *grid = [NSBezierPath bezierPath];
@@ -511,9 +517,7 @@ static void drawGraph(NSDictionary *chart, NSRect frame) {
     NSColor *baseline = ticks.count ? [colors[@"text"] colorWithAlphaComponent:0.32] : colors[@"divider"];
     [baseline setFill];
     NSRectFill(NSMakeRect(frame.origin.x, frame.origin.y + base - (ticks.count ? 0.5 : 0), frame.size.width, 1));
-    NSArray *lines = chart[@"lines"];
-    for (NSUInteger i = 0; i < lines.count; i++) {
-        NSDictionary *line = lines[i];
+    for (NSDictionary *line in chart[@"lines"]) {
         NSBezierPath *path = [NSBezierPath bezierPath];
         path.lineWidth = 1.4;
         path.lineJoinStyle = NSLineJoinStyleRound;
@@ -542,8 +546,7 @@ static void drawGraph(NSDictionary *chart, NSRect frame) {
                                                            endingColor:[color colorWithAlphaComponent:0.28]];
             [NSGraphicsContext saveGraphicsState];
             [path addClip];
-            CGFloat edge = i == 0 || base == frame.size.height ? NSMinY(frame) : NSMaxY(frame);
-            [fill drawFromPoint:NSMakePoint(start, frame.origin.y + base) toPoint:NSMakePoint(start, edge) options:0];
+            [fill drawFromPoint:NSMakePoint(start, frame.origin.y + base) toPoint:NSMakePoint(start, NSMinY(frame)) options:0];
             [NSGraphicsContext restoreGraphicsState];
             [color setFill];
             [[NSBezierPath bezierPathWithOvalInRect:NSMakeRect(end.x - 2.2, end.y - 2.2, 4.4, 4.4)] fill];
@@ -566,11 +569,18 @@ static void drawGraph(NSDictionary *chart, NSRect frame) {
     drawText(_network ? @"全局网速" : @"实时趋势", 13, 14, 100, 13, text, NO);
     drawText(data[@"primary"], 13, 45, 158, 19, tint, NO);
     drawText(data[@"secondary"], 167, 50, width - 180, 13, other, YES);
-    CGFloat left = 13 + [data[@"chart"][@"inset"] doubleValue];
-    drawGraph(data[@"chart"], NSMakeRect(left, 79, width - left - 16, 72));
-    drawText(_range == 60 ? @"1 分钟前" : _range == 300 ? @"5 分钟前" : @"1 小时前", left, 158, 90, 10, muted, NO);
-    drawText(@"现在", width - 63, 158, 50, 10, muted, YES);
-    drawText(data[@"note"], 13, 176, width - 26, 11, muted, NO);
+    NSDictionary *attributes = @{NSFontAttributeName: detailFont(tickSize)};
+    CGFloat tickWidth = 0;
+    for (NSDictionary *tick in data[@"chart"][@"ticks"])
+        tickWidth = MAX(tickWidth, [tick[@"text"] sizeWithAttributes:attributes].width);
+    CGFloat left = chartPadding + ceil(tickWidth) + tickGap;
+    BOOL hasNote = [data[@"note"] length] > 0;
+    CGFloat axisY = hasNote ? 158 : 176;
+    drawGraph(data[@"chart"], NSMakeRect(left, 79, width - left - 16, axisY - 79 - 7));
+    drawText(_range == 60 ? @"1 分钟前" : _range == 300 ? @"5 分钟前" : @"1 小时前", left, axisY, 90, 10, muted, NO);
+    drawText(@"现在", width - 63, axisY, 50, 10, muted, YES);
+    if (hasNote)
+        drawText(data[@"note"], 13, 176, width - 26, 11, muted, NO);
     CGFloat y = self.tableTop;
     if ([data[@"table"] boolValue]) {
         drawText(@"进程", 3, y + 37, 115, 11, muted, NO);

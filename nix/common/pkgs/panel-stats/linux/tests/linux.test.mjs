@@ -123,9 +123,11 @@ test('磁盘按固定时间轴平移，横向偏移与采样间隔一致', () =>
     const read = chartReader();
     const data = [0, 2, 4].map(time => ({time, read: 3, write: 4}));
     read('disk', data);
-    data.push({time: 9, read: 4, write: 5});
+    data.push({time: 9, read: 4, write: 3});
     const motion = chartMotion(read('disk', data));
     assert.ok(Math.abs(motion.shift - 5 / 60) < 1e-6);
+    data.push({time: 10, read: 5, write: 3});
+    assert.equal(chartMotion(read('disk', data)), null);
 });
 
 test('NetHogs 同时读取 TCP 和 UDP，兼容带空格的名字和未归属流量', () => {

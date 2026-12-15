@@ -235,18 +235,28 @@ test('下载和上传共用五档刻度，任一方向可抬高上限，峰值�
     assert.deepEqual(model.view().chart.lines.map(line => line.points.at(-1)), [[1, 1], [1, 0.0625]]);
 });
 
-test('磁盘上写下读，空闲方向仍有非零量程，两个方向可以使用不同单位', () => {
+test('磁盘读写从底部零点共用量程，总览和详情都按较高速率绘制', () => {
     const model = new Details();
     model.select('disk');
     const tick = (time, write, read) => model.recordTotals(time, {disk: {write, read}}, null);
     tick(0, 0, 0);
     tick(1, 0, 0);
-    tick(2, 0, 900);
-    const {chart} = model.view();
-    assert.deepEqual(chart.ticks.map(t => t.text), ['1 B/s', '0.5 B/s', '0', '0.5 KB/s', '1 KB/s']);
-    assert.deepEqual(chart.lines.map(line => line.points.at(-1)), [[1, 0.5], [1, 0.95]]);
-    tick(3, 41e6, 89e6);
-    assert.deepEqual(model.view().chart.ticks.map(t => t.text), ['50 MB/s', '25 MB/s', '0', '50 MB/s', '100 MB/s']);
+    tick(2, 0, 800);
+    const {chart: idle} = model.view();
+    assert.equal(idle.base, 1);
+    assert.deepEqual(idle.ticks.map(t => t.text), ['800 B/s', '600 B/s', '400 B/s', '200 B/s', '0 B/s']);
+    assert.deepEqual(idle.lines.map(line => line.points.at(-1)), [[1, 1], [1, 0]]);
+    tick(3, 40e6, 80e6 + 800);
+    const {chart: detail, tint, other} = model.view();
+    assert.deepEqual(detail.ticks.map(t => t.text), ['80 MB/s', '60 MB/s', '40 MB/s', '20 MB/s', '0 MB/s']);
+    for (const graph of [detail, chart('disk', model.diskHistory)]) {
+        assert.deepEqual(graph.lines.map(line => line.color), [tint, other]);
+        assert.deepEqual(graph.lines.map(line => line.points.at(-1)), [[1, 0.5], [1, 0]]);
+    }
+    tick(4, 160e6, 110e6 + 800);
+    const {chart: writes} = model.view();
+    assert.equal(writes.ticks[0].text, '120 MB/s');
+    assert.deepEqual(writes.lines.map(line => line.points.at(-1)), [[1, 0], [1, 0.75]]);
 });
 
 test('磁盘按进程和启动时间差分，排序、搜索、行数限制、重进和计数器重置', () => {

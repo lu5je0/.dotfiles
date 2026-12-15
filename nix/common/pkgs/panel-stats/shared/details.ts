@@ -1,5 +1,5 @@
 import {
-    addPoint, COLORS, cpuUsage, formatBytes, formatGpu, formatMemory, formatRate, networkLimit, PANEL, rateUnit, topProcesses,
+    addPoint, COLORS, cpuUsage, formatBytes, formatGpu, formatMemory, formatRate, PANEL, rateLimit, rateUnit, topProcesses,
 } from './stats.ts';
 import type {Plot} from './stats.ts';
 import type {Card, Charts, CpuCounters, DiskCounters, DiskRates, Gpu, Process, Reading, Sort, Usage, Visibility} from './types.ts';
@@ -35,18 +35,11 @@ export function linkSpeed(speed?: number) {
     return speed >= 1000 && speed % 100 === 0 ? speed / 1000 + ' Gbps' : speed + ' Mbps';
 }
 
-type Limits = Partial<Record<'a' | 'b', {high: number; seconds: number; until: number}>>;
-
-function rateLimit(peak: number) {
-    const power = 10 ** Math.floor(Math.log10(peak));
-    const step = [1, 2, 2.5, 5].find(n => n * power >= peak) ?? 10;
-    return step * power;
-}
+type Limits = {current?: {high: number; seconds: number; until: number}};
 
 function graph(series: Point[], seconds: number, kind: Card | 'pressure', color: string, second?: string, limits: Limits = {}) {
     const time = series.at(-1)?.time ?? null;
-    const split = kind === 'disk';
-    const base = split ? 0.5 : 1;
+    const isRate = kind === 'network' || kind === 'disk';
     const start = (time ?? 0) - seconds;
     const points: Point[] = [];
     for (let i = series.length - 1; i >= 0 && series[i].time >= start; i--) {
@@ -60,49 +53,43 @@ function graph(series: Point[], seconds: number, kind: Card | 'pressure', color:
         points.push(sample);
     }
     points.reverse();
-    function limit(key: 'a' | 'b') {
+    function limit() {
         if (kind === 'pressure')
             return 3.2;
-        if (!second && kind !== 'fan')
+        if (!isRate && kind !== 'fan')
             return 100;
-        const peak = Math.max(1, ...points.map(p => kind === 'network' ? Math.max(p.a, p.b) : p[key]));
-        const high = kind === 'network' ? networkLimit(peak) : split ? rateLimit(peak) : Math.ceil(peak / 400) * 400;
+        const peak = Math.max(1, ...points.map(p => Math.max(p.a, p.b)));
+        const high = isRate ? rateLimit(peak) : Math.ceil(peak / 400) * 400;
         // 扩大量程立即生效。缩小时按采样时间保留五秒，切换时间范围直接重算。
         if (time == null)
             return high;
-        const old = limits[key];
+        const old = limits.current;
         if (old && old.seconds === seconds && high < old.high && time < old.until)
             return old.high;
-        limits[key] = {high, seconds, until: time + 5};
+        limits.current = {high, seconds, until: time + 5};
         return high;
     }
     const ticks: {text: string; color: string}[] = [];
     const lines: Plot['lines'] = [];
-    const high = limit('a');
-    const lower = split ? limit('b') : high;
-    function rateTick(max: number, fraction: number, tint: string) {
-        const {scale, unit} = rateUnit(max);
-        return {text: max * fraction / scale + ' ' + unit, color: tint};
+    const high = limit();
+    if (kind !== 'pressure') {
+        const {scale, unit} = rateUnit(high);
+        for (let i = 4; i >= 0; i--) {
+            const value = high * i / 4;
+            const text = isRate ? value / scale + ' ' + unit : value + (kind === 'fan' ? '' : '%');
+            ticks.push({text, color: COLORS.muted});
+        }
     }
-    if (split && second) {
-        ticks.push(rateTick(high, 1, color), rateTick(high, 0.5, color), {text: '0', color: COLORS.muted},
-            rateTick(lower, 0.5, second), rateTick(lower, 1, second));
-    } else if (kind !== 'pressure') {
-        for (let i = 4; i >= 0; i--)
-            ticks.push(kind === 'network' ? rateTick(high, i / 4, COLORS.muted) :
-                {text: high * i / 4 + (kind === 'fan' ? '' : '%'), color: COLORS.muted});
-    }
-    function trace(key: 'a' | 'b', tint: string, max: number) {
+    function trace(key: 'a' | 'b', tint: string) {
         if (points.length < 2)
             return;
-        const direction = split && key === 'b' ? 1 : -1;
         lines.push({color: tint, opacity: 0.16,
-            points: points.map(p => [(p.time - start) / seconds, base * (1 + direction * p[key] / max)])});
+            points: points.map(p => [(p.time - start) / seconds, 1 - p[key] / high])});
     }
-    trace('a', color, high);
+    trace('a', color);
     if (second)
-        trace('b', second, lower);
-    return {base, time, lines, ticks, inset: second ? 62 : 38};
+        trace('b', second);
+    return {base: 1, time, lines, ticks};
 }
 
 export class Details {
@@ -248,7 +235,7 @@ export class Details {
         const net = key === 'network';
         const disk = key === 'disk';
         const table = disk || (net && !this.connection);
-        const tint = net ? COLORS.down : disk ? '#cab8ee' : COLORS[key];
+        const tint = net ? COLORS.down : COLORS[key];
         const other = net ? COLORS.network : disk ? COLORS.cpu : undefined;
         const series = this.history.get(key) ?? [];
         const chart = graph(series, seconds, key, tint, other, this.limits);

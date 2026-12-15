@@ -166,7 +166,7 @@ function plot(cr: Cairo.Context, width: number, height: number, {base, lines}: P
     color(cr, COLORS.text, large ? 0.32 : 0.12);
     cr.rectangle(0, y(base) - (large ? 0.5 : 0), width, 1);
     cr.fill();
-    for (const [index, {color: tint, opacity, points, from}] of lines.entries()) {
+    for (const {color: tint, opacity, points, from} of lines) {
         const at = (i: number, axis: number) => {
             // 一次画入旧曲线和右端新增点。横向平移时由 Clutter 裁掉两端越界的部分。
             if (shift && from && i < points.length - 1)
@@ -185,7 +185,7 @@ function plot(cr: Cairo.Context, width: number, height: number, {base, lines}: P
         cr.lineTo(width, y(base));
         cr.lineTo(start, y(base));
         if (large) {
-            const fill = new Cairo.LinearGradient(0, y(base), 0, y(base === 1 ? 0 : index));
+            const fill = new Cairo.LinearGradient(0, y(base), 0, y(0));
             const channels = rgb(tint);
             fill.addColorStopRGBA(0, ...channels, 0.055);
             fill.addColorStopRGBA(1, ...channels, 0.28);
@@ -202,16 +202,17 @@ function plot(cr: Cairo.Context, width: number, height: number, {base, lines}: P
     }
 }
 
+const TICK_HEIGHT = 18;
+
 function detailPlot(cr: Cairo.Context, width: number, height: number, chart: ReturnType<Details['view']>['chart']) {
     const scale = St.ThemeContext.get_for_stage(global.stage).scale_factor;
     cr.scale(scale, scale);
-    const w = width / scale - chart.inset - 3;
-    const h = height / scale - 14;
-    cr.translate(chart.inset, 7);
-    cr.setFontSize(10);
+    const w = width / scale - 3;
+    const h = height / scale - TICK_HEIGHT;
+    cr.translate(0, TICK_HEIGHT / 2);
     cr.setLineWidth(0.7);
     cr.setDash([2.6, 3.4], 0);
-    chart.ticks.forEach((tick, i) => {
+    chart.ticks.forEach((_, i) => {
         const y = h * i / 4;
         if (i / 4 !== chart.base) {
             color(cr, COLORS.text, i % 2 ? 0.15 : 0.2);
@@ -219,9 +220,6 @@ function detailPlot(cr: Cairo.Context, width: number, height: number, chart: Ret
             cr.lineTo(w, y);
             cr.stroke();
         }
-        color(cr, tick.color);
-        cr.moveTo(-8 - cr.textExtents(tick.text).xAdvance, y + 3.5);
-        cr.showText(tick.text);
     });
     cr.setDash([], 0);
     plot(cr, w, h, chart, 1, 0, true);
@@ -408,6 +406,7 @@ class DetailPage {
     private search: St.Entry;
     private primary: St.Label;
     private secondary: St.Label;
+    private ticks: St.Label[];
     private axis: St.Label;
     private note: St.Label;
     private chart: St.DrawingArea;
@@ -436,9 +435,18 @@ class DetailPage {
         this.primary = label(values, '', BOLD + 'font-size: 18px;');
         this.primary.x_expand = true;
         this.secondary = label(values, '');
-        const trend = box(top, '', true);
-        this.chart = drawing(trend, 86, (cr, w, h) => detailPlot(cr, w, h, this.data.chart));
-        const axis = box(trend, `padding-left: ${this.data.chart.inset}px;`);
+        const graph = box(top, 'spacing: 8px;');
+        const tickColumn = box(graph, '', true);
+        this.ticks = this.data.chart.ticks.map(tick => {
+            const value = new St.Label({text: tick.text, x_align: END, y_align: CENTER,
+                style: `font-size: 10px; color: ${tick.color};`});
+            add(tickColumn, new St.Bin({child: value, style: `height: ${TICK_HEIGHT}px;`}));
+            return value;
+        });
+        const trend = box(graph, '', true);
+        trend.x_expand = true;
+        this.chart = drawing(trend, this.ticks.length * TICK_HEIGHT, (cr, w, h) => detailPlot(cr, w, h, this.data.chart));
+        const axis = box(trend);
         this.axis = detail(axis, '');
         this.axis.x_expand = true;
         detail(axis, '现在');
@@ -524,6 +532,7 @@ class DetailPage {
         this.primary.style = BOLD + 'font-size: 18px; color: ' + data.tint + ';';
         this.secondary.text = data.secondary;
         this.secondary.style = 'font-size: 13px; color: ' + data.other + ';';
+        this.ticks.forEach((label, i) => label.text = data.chart.ticks[i].text);
         this.axis.text = (this.range === 3600 ? '1 小时' : this.range / 60 + ' 分钟') + '前';
         this.note.visible = !!data.note;
         this.note.text = data.note;

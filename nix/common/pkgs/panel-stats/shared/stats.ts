@@ -85,8 +85,8 @@ export function rateUnit(bytes: number) {
     return {scale: 1, unit: 'B/s'};
 }
 
-// 网速共用四个等宽区间，按每格的速率向上取整。
-export function networkLimit(peak: number) {
+// 网络和磁盘速率各用四个等宽区间，按每格的速率向上取整。
+export function rateLimit(peak: number) {
     const step = Math.max(1, peak / 4);
     const power = 10 ** Math.floor(Math.log10(step));
     const rounded = [1, 1.5, 2, 2.5, 3, 4, 5, 6, 8].find(n => n * power >= step) ?? 10;
@@ -198,7 +198,7 @@ export const PANEL = {
 export const COLORS = {
     background: '#282b30', card: '#32353a', cpuCard: '#313b49', memoryCard: '#303c3c',
     cpu: '#91bffa', memory: '#84d0b7', network: '#8cb9ff', down: '#7fd9b6',
-    disk: '#b1c1d5', gpu: '#9eb7d8', fan: '#91c4bd', processes: '#99c3ee',
+    disk: '#cab8ee', gpu: '#9eb7d8', fan: '#91c4bd', processes: '#99c3ee',
     text: '#f1f3f5', muted: '#b7bdc6',
     pid: '#9da5b1', link: '#99c3ee', warning: '#ff9d92',
     switchOn: '#4486c8', switchOff: '#61646c',
@@ -238,12 +238,13 @@ export function chart<K extends keyof Charts>(kind: K, samples: Charts[K]) {
         trace('busy', COLORS.cpu, max, 0.11);
         trace('system', '#8296b4', max, 0.11);
     } else if (kind === 'network') {
-        const max = networkLimit(Math.max(...data.map(s => Math.max(s.down, s.up))));
+        const max = rateLimit(Math.max(...data.map(s => Math.max(s.down, s.up))));
         trace('down', COLORS.down, max, 0.17);
         trace('up', COLORS.network, max, 0.14);
     } else if (kind === 'disk') {
-        trace('write', COLORS.disk, peak('write', 65536), 0.11);
-        trace('read', '#849cae', peak('read', 65536), 0.11);
+        const max = rateLimit(Math.max(...data.map(s => Math.max(s.write, s.read))));
+        trace('write', COLORS.disk, max, 0.17);
+        trace('read', COLORS.cpu, max, 0.14);
     } else if (kind === 'fan') {
         trace('rpm', COLORS.fan, peak('rpm', 1400), 0.09);
     }
