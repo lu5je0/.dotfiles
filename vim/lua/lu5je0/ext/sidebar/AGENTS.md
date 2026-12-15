@@ -83,6 +83,7 @@ Git 操作由 `ext/git/common/git-ops.lua` 管理日志、撤销和重做，`ind
 - 跨 tab 的资源（fs_event、timer、preview 等）放进 per-tab state，不要写成模块级 singleton；页面持有的资源由自己的 `leave` / `dispose` 释放。Symbols 请求取消函数、请求 generation 与光标跟随 timer 均属于 `state.symbols`，保持 30ms 防抖。
 - per-tab schema 单一来源：所有 per-tab 字段必须在 `state.lua` 的 `new_tab_state()` 中显式声明，便于一处看清完整 shape；页面私有资源在 source 的 `dispose(ctx)` 中释放；`state.cleanup_closed_tabs` 只调用 `lifecycle.dispose`，不依赖具体 source 的实现。
 - 初始化路径统一走 `init.init_sidebar`，不在各入口函数重复。
+- Files、Changes 和 History 声明 `requires_cwd`。工作目录被删除时，`state.valid_cwd` 同时检查当前目录和 tab 保存的目录，防止误用上一 tab 的路径。`lifecycle.missing_directory` 释放监听和查询，依赖目录的页面仅显示 `Directory not found`，不自动切换目录。切回有效目录或在目录有效后按 `r` 恢复。
 - 关闭 Sidebar 前按 source 保存完整窗口视图（含鼠标滚动后的 `topline`），重新打开时在 source 渲染后恢复；对已打开窗口执行 focus 不回放旧视图，定位入口仍以定位目标为准。
 - 所有 sidebar autocmd 都进 `sidebar` augroup（`autocmds.lua` 集中注册），在 `setup` 时 `clear = true` 以防重复。
 - Buffers source 通过 `OptionSet`（`pattern = 'modified'`）刷新修改标记。

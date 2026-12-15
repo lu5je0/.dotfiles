@@ -7,6 +7,7 @@ local M = {}
 local function reveal_change(ts, filepath, render)
   if not filepath or filepath == '' then return false end
   local root = parser.git_root()
+  if not root then return false end
   local relative = vim.fs.relpath(root, filepath)
   if not relative then return false end
   for _, file in ipairs(ts.sections.changes) do

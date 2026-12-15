@@ -338,9 +338,11 @@ local function setup_selection()
 end
 
 function M.render()
+  local cwd = state.valid_cwd()
+  if not cwd then return lifecycle.missing_directory(state.tab()) end
   local h = state.history
   setup_selection()
-  h.repo_root = h.repo_root or vim.fs.root(vim.fn.getcwd(), '.git')
+  h.repo_root = h.repo_root or vim.fs.root(cwd, '.git')
   if h.repo_root and not h.loaded and not h.loading then
     load()
   else
@@ -377,8 +379,13 @@ end
 
 function M.open(opts)
   opts = opts or {}
+  local cwd = state.valid_cwd()
+  if not cwd then
+    require('lu5je0.ext.sidebar').open_tab(tabs.index_of('history'), { no_toggle = true })
+    return
+  end
   local path = vim.fn.expand('%:p')
-  local root = vim.fs.root(path ~= '' and path or vim.fn.getcwd(), '.git')
+  local root = vim.fs.root(path ~= '' and path or cwd, '.git')
   if not root then
     vim.notify('Not in a git repository', vim.log.levels.WARN)
     return
@@ -408,7 +415,7 @@ function M.dispose(ctx)
 end
 
 function M.on_directory_changed(ts, cwd)
-  local root = vim.fs.root(cwd, '.git')
+  local root = cwd and vim.fs.root(cwd, '.git')
   local h = ts.history
   if h.repo_root == root then
     return
@@ -416,6 +423,7 @@ function M.on_directory_changed(ts, cwd)
   filter_prompt.close(h)
   model.cancel(h)
   h.repo_root, h.loaded, h.error = root, false, nil
+  h.pending_jump_sha, h.pending_jump_file = nil, nil
   h.author_filter = nil
   h.commits, h.selected_commits = {}, {}
   h.graph_rows = nil

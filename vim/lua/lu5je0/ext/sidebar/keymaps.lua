@@ -150,7 +150,21 @@ function M.apply_for_tab(idx)
   for _, entry in ipairs(entries) do
     local km = entry.handlers[idx]
     if km then
-      buf_set(entry.mode, entry.lhs, km[2], { desc = km.desc })
+      local handler = km[2]
+      if config.tabs[idx].requires_cwd then
+        handler = function()
+          if state.cwd_missing then
+            if km[1] == 'r' then require('lu5je0.ext.sidebar.watcher').refresh() end
+            return
+          end
+          if not state.valid_cwd() then
+            require('lu5je0.ext.sidebar.lifecycle').missing_directory(state.tab())
+            return
+          end
+          km[2]()
+        end
+      end
+      buf_set(entry.mode, entry.lhs, handler, { desc = km.desc })
     end
   end
 end

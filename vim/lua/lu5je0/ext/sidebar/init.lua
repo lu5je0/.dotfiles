@@ -80,7 +80,8 @@ function M.locate_in_tab(idx)
     source_win = vim.api.nvim_get_current_win(),
   }
   local source = lifecycle.source(idx)
-  if source.prepare_locate and source.prepare_locate(target) == false then return end
+  if source.prepare_locate and (not config.tabs[idx].requires_cwd or state.valid_cwd())
+    and source.prepare_locate(target) == false then return end
   if not state:is_open() then window.open() end
   tabs.set_active_tab(idx)
   init_sidebar(false)
@@ -91,11 +92,16 @@ end
 
 function M._on_dir_changed(args)
   if args.match == 'window' then return end
+  local new_cwd = state.valid_cwd()
+  if not new_cwd then
+    lifecycle.missing_directory(state.tab())
+    return
+  end
   state.pwd_stack_push()
 
-  local new_cwd = vim.fn.getcwd()
   local old_cwd = state.files.root and state.files.root.abs_path or state.git_status.cwd
-  if old_cwd == new_cwd then return end
+  if not state.cwd_missing and old_cwd == new_cwd then return end
+  state.cwd_missing = false
 
   local tabpage = vim.api.nvim_get_current_tabpage()
   lifecycle.leave(state.tab())
@@ -109,33 +115,7 @@ function M._on_dir_changed(args)
   if state.files.root then
     require('lu5je0.ext.sidebar.sources.files.tree').rescan_node(state.files.root)
   end
-  state.files.git_status_map = {}
-  state.files.git_root = nil
-  state.files.reveal_path = nil
-  pcall(function()
-    require('lu5je0.ext.sidebar.actions.diff_preview').invalidate_short_head_cache()
-  end)
-  local parser = require('lu5je0.ext.sidebar.sources.git_changes.parser')
-  local old_git_root = state.git_changes._last_git_root
-  parser.invalidate_root_cache()
-  local new_git_root = parser.git_root()
-  state.git_changes._last_git_root = new_git_root
-  for _, tab in ipairs(config.tabs) do
-    local source = package.loaded['lu5je0.ext.sidebar.sources.' .. tab.id]
-    if source and source.on_directory_changed then source.on_directory_changed(state.tab(), new_cwd) end
-  end
-
-  if old_git_root ~= new_git_root then
-    state.git_changes.sections = {}
-    state.git_changes._stash_entries = nil
-    state.git_changes.stash_folds.expand_dirs = nil
-    state.git_changes._expanded = nil
-    state.git_changes._dir_states = nil
-    if state:is_open() and state.active_tab_idx == tabs.index_of('git_changes') then
-      local git_changes = require('lu5je0.ext.sidebar.sources.git_changes')
-      git_changes.render()
-    end
-  end
+  lifecycle.directory_changed(state.tab(), new_cwd)
 
   if state:is_open() then
     lifecycle.enter(state.tab())

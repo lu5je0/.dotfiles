@@ -16,11 +16,11 @@ M.preview = {
 M.diff_max_bytes = 1024 * 1024
 
 M.tabs = {
-  { id = 'files', label = '󰙅 Files' },
-  { id = 'git_changes', label = '󰊢 Changes' },
+  { id = 'files', requires_cwd = true, label = '󰙅 Files' },
+  { id = 'git_changes', requires_cwd = true, label = '󰊢 Changes' },
   { id = 'symbols', label = '󰊕 Symbols' },
   { id = 'buffers', transient = true, label = '󰈙 Buffers' },
-  { id = 'history', transient = true, resume_on_toggle = true, label = '󰊢 History', width = 50 },
+  { id = 'history', requires_cwd = true, transient = true, resume_on_toggle = true, label = '󰊢 History', width = 50 },
   { id = 'undo', transient = true, resume_on_toggle = true, label = ' Undo' },
 }
 

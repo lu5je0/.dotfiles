@@ -83,6 +83,7 @@ end
 -- ── public render ───────────────────────────────────────
 
 function M.render(opts)
+  if not state.valid_cwd() then return lifecycle.missing_directory(state.tab()) end
   source_base.render(spec, opts or {})
 end
 
@@ -533,7 +534,7 @@ local function resolve_child(node, name)
 end
 
 function M.find_file(filepath)
-  if not filepath or filepath == '' then return end
+  if not filepath or filepath == '' or not state.valid_cwd() then return end
   M.cancel_expand()
 
   local inside

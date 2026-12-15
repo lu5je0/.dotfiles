@@ -45,6 +45,7 @@ end
 
 local function stash_count_from_reflog()
   local root = parser.git_root()
+  if not root then return 0 end
   local path = root .. '/.git/logs/refs/stash'
   local ok, lines = pcall(vim.fn.readfile, path)
   if ok then return #lines end
@@ -171,6 +172,7 @@ end
 -- ── render ──────────────────────────────────────────────
 
 function M.render()
+  if not state.valid_cwd() then return lifecycle.missing_directory(state.tab()) end
   local ts = state.git_changes
   if not ts.sections.staged and not ts.sections.unstaged and not ts.sections.untracked and not ts.sections.changes then
     -- First-time entry: paint loading marker AND kick off a refresh.
@@ -520,6 +522,7 @@ function M.enter(ctx)
   ts.git_changes.refresh_timer = timer
   timer:start(REFRESH_INTERVAL_MS, REFRESH_INTERVAL_MS, vim.schedule_wrap(function()
     if ts.git_changes.refresh_timer ~= timer or not lifecycle.is_current(ctx) then return end
+    if not state.valid_cwd() then return lifecycle.missing_directory(ts) end
     require('lu5je0.ext.sidebar.actions.diff_preview').check_worktree()
     if ts.git_status.running or ts.git_status.timer then return end
 

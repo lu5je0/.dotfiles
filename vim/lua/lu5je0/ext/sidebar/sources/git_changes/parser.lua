@@ -1,10 +1,12 @@
 -- Git status output → section trees (Changes / Staged / Unstaged / Untracked).
+local state = require('lu5je0.ext.sidebar.state')
 local M = {}
 
 local _git_root_cache = {}
 
 function M.git_root()
-  local cwd = vim.fn.getcwd()
+  local cwd = state.valid_cwd()
+  if not cwd then return end
   local cached = _git_root_cache[cwd]
   if cached then
     -- A nearer repository can appear while cwd stays unchanged. Validate
@@ -83,6 +85,7 @@ end
 function M.files_to_tree_nodes(files, expanded_dirs, section_key, root, expand_dirs)
   expanded_dirs = expanded_dirs or {}
   local cwd = root or M.git_root()
+  if not cwd then return {} end
   local root_dirs, root_files = {}, {}
 
   local function get_or_create_dir(dirs_table, name, abs_prefix)

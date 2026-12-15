@@ -28,6 +28,128 @@ local function has_path(section, path)
   end)
 end
 
+r.run('a deleted cwd leaves directory pages empty until cd restores the sidebar', function()
+  local dir = fixture .. '-deleted'
+  local original = vim.fn.getcwd()
+  vim.fn.mkdir(dir)
+  vim.cmd.tabnew()
+  vim.cmd.cd(dir)
+  assert(vim.uv.fs_rmdir(dir))
+  sidebar.setup()
+  local function missing()
+    r.assert_eq(vim.api.nvim_buf_get_lines(state.buf, 0, -1, false), { '  Directory not found' })
+    r.assert_eq(state._index_watcher, nil)
+    r.assert_eq(state.files.fs_watchers, {})
+    r.assert_eq(state.git_changes.refresh_timer, nil)
+    r.assert_eq(state.git_status.running, nil)
+    r.assert_eq(state.git_status.timer, nil)
+    r.assert_eq(vim.uv.cwd(), nil)
+  end
+  local ok, err = pcall(function()
+    vim.cmd([[normal \gs]])
+    missing()
+    vim.cmd([[normal \fe]])
+    missing()
+    require('lu5je0.ext.sidebar.sources.history').open()
+    missing()
+    vim.api.nvim_exec_autocmds('FocusGained', {})
+    vim.cmd('normal r')
+    missing()
+    sidebar.open_tab(tabs.index_of('buffers'))
+    assert(#state.buffers.display_items > 0)
+    sidebar.open_tab(tabs.index_of('symbols'))
+    assert(vim.api.nvim_buf_get_lines(state.buf, 0, 1, false)[1] ~= '  Directory not found')
+    sidebar.open_tab(tabs.index_of('undo'))
+    assert(#state.undo.display_items > 0)
+    sidebar.open_tab(tabs.index_of('files'))
+    missing()
+  end)
+  vim.cmd.cd(original)
+  if ok then
+    r.assert_eq(state.files.root.abs_path, original)
+    assert(state.files.fs_watchers[original])
+  end
+  vim.cmd.tabclose()
+  assert(ok, err)
+end)
+
+r.run('refresh recovers when cwd changes without DirChanged', function()
+  local dir = fixture .. '-refresh'
+  vim.fn.mkdir(dir)
+  vim.cmd.tabnew()
+  for _, event in ipairs({ 'r', 'FocusGained' }) do
+    local child = dir .. '/' .. event
+    vim.fn.mkdir(child)
+    vim.cmd.tcd(child)
+    sidebar.open_tab(tabs.index_of('files'), { no_toggle = true })
+    assert(vim.uv.fs_rmdir(child))
+    vim.cmd('normal r')
+    assert(state.cwd_missing)
+    vim.cmd('noautocmd tcd ' .. vim.fn.fnameescape(dir))
+    if event == 'r' then
+      vim.cmd('normal r')
+    else
+      vim.api.nvim_exec_autocmds(event, {})
+    end
+    assert(not state.cwd_missing)
+    r.assert_eq(state.files.root.abs_path, dir)
+    assert(state.files.fs_watchers[dir])
+  end
+  vim.cmd.tabclose()
+  vim.fn.delete(dir, 'rf')
+end)
+
+r.run('losing an open tab directory releases watches and recovers on tcd', function()
+  local repo = fixture .. '-tab'
+  local dir = repo .. '/sub'
+  vim.fn.mkdir(dir, 'p')
+  run({ 'git', 'init', '-q' }, repo)
+  vim.fn.writefile({ 'first' }, repo .. '/a.txt')
+  vim.cmd.tabnew()
+  vim.cmd.tcd(dir)
+  sidebar.open_tab(tabs.index_of('files'), { no_toggle = true })
+  wait_for(function() return has_path('untracked', 'a.txt') end, 'initial status missing')
+  local ts = state.tab()
+  local index, watch = assert(ts._index_watcher), assert(ts.files.fs_watchers[dir])
+  sidebar.open_tab(tabs.index_of('git_changes'))
+  local timer = assert(ts.git_changes.refresh_timer)
+  local complete, killed, results = nil, false, {}
+  vim.system = function(argv, opts, callback)
+    if argv[1] ~= 'git' or not vim.tbl_contains(argv, '--porcelain=v1') then return system(argv, opts, callback) end
+    complete = callback
+    return { kill = function() killed = true end }
+  end
+  git_changes.refresh(function(success) results[#results + 1] = success end)
+  local started = vim.wait(1000, function() return complete ~= nil end)
+  vim.system = system
+  assert(started, 'Git refresh did not start')
+  assert(vim.uv.fs_rmdir(dir))
+  vim.api.nvim_exec_autocmds('FocusGained', {})
+  assert(killed, 'Git refresh was not cancelled')
+  r.assert_eq(results, { false })
+  assert(index:is_closing() and watch:is_closing() and timer:is_closing())
+  r.assert_eq(ts.files.git_status_map, {})
+  r.assert_eq(ts.git_changes.display_items, {})
+  r.assert_eq(ts.files.root, nil)
+  r.assert_eq(vim.api.nvim_buf_get_lines(ts.buf, 0, -1, false), { '  Directory not found' })
+  vim.api.nvim_set_current_tabpage(original_tab)
+  assert(not state.cwd_missing)
+  vim.api.nvim_set_current_tabpage(ts.tabpage)
+  r.assert_eq(vim.api.nvim_buf_get_lines(ts.buf, 0, -1, false), { '  Directory not found' })
+  r.assert_eq(ts.git_changes.refresh_timer, nil)
+  vim.cmd.tcd(repo)
+  wait_for(function() return has_path('untracked', 'a.txt') end, 'Git did not recover')
+  assert(ts._index_watcher and ts.git_changes.refresh_timer)
+  complete({ code = 0, stdout = '?? stale.txt\0' })
+  local drained = false
+  vim.schedule(function() drained = true end)
+  wait_for(function() return drained end, 'late callback did not run')
+  assert(not has_path('untracked', 'stale.txt'))
+  r.assert_eq(results, { false })
+  vim.cmd.tabclose()
+  vim.fn.delete(repo, 'rf')
+end)
+
 r.run('gs locates the editor file after initial and stale Git status loads', function()
   local repo = fixture .. '-locate'
   vim.fn.mkdir(repo, 'p')

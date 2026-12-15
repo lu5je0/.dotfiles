@@ -19,9 +19,23 @@ M.pwd_forward_stack = Stack:create()
 M._is_jumping = false
 M._last_pushed_cwd = nil
 
+-- After unlink, getcwd() can be empty or still point to the previous tab.
+-- A deleted :tcd path is retained by getcwd(-1, tabnr).
+function M.valid_cwd(tabpage)
+  local current = vim.api.nvim_get_current_tabpage()
+  local dir = vim.fn.getcwd(-1, vim.api.nvim_tabpage_get_number(tabpage or current))
+  if dir == '' or vim.fn.isdirectory(dir) ~= 1 then return end
+  if tabpage and tabpage ~= current then return dir end
+  local cwd = vim.fn.getcwd()
+  if cwd == '' then return end
+  if tabpage or cwd == dir then return dir end
+  if vim.fn.isdirectory(cwd) == 1 then return cwd end
+end
+
 function M.pwd_stack_push()
   if M._is_jumping then return end
-  local cwd = vim.fn.getcwd()
+  local cwd = M.valid_cwd()
+  if not cwd then return end
   if M._last_pushed_cwd ~= cwd then
     M.pwd_stack:push(cwd)
     M._last_pushed_cwd = cwd
@@ -29,9 +43,7 @@ function M.pwd_stack_push()
 end
 
 function M.init_pwd_stack()
-  local cwd = vim.fn.getcwd()
-  M.pwd_stack:push(cwd)
-  M._last_pushed_cwd = cwd
+  M.pwd_stack_push()
 end
 
 -- ── per-tabpage state ──────────────────────────────────
@@ -41,6 +53,7 @@ local _tabs = {}
 local function new_tab_state(tabpage)
   return {
     tabpage = tabpage,
+    cwd_missing = false,
     source_generation = 0,
     source_context = nil,
     disposed = false,

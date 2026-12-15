@@ -35,10 +35,51 @@ function M.is_current(ctx)
     and vim.api.nvim_win_is_valid(ts.win)
 end
 
+function M.directory_changed(ts, cwd)
+  ts.files.git_root, ts.files.git_status_map, ts.files.reveal_path = nil, {}, nil
+  require('lu5je0.ext.sidebar.actions.diff_preview').invalidate_short_head_cache()
+  local parser = require('lu5je0.ext.sidebar.sources.git_changes.parser')
+  parser.invalidate_root_cache()
+  local root = cwd and parser.git_root()
+  local changes = ts.git_changes
+  if not cwd or changes._last_git_root ~= root then
+    changes._last_git_root = root
+    changes.sections, changes._stash_entries = {}, nil
+    changes.stash_folds.expand_dirs = nil
+    changes._expanded, changes._dir_states = nil, nil
+  end
+  for idx in ipairs(config.tabs) do
+    local source = M.source(idx, true)
+    if source and source.on_directory_changed then source.on_directory_changed(ts, cwd) end
+  end
+end
+
+-- Directory removal does not fire DirChanged. Retire the old visit and
+-- its work before showing the placeholder, leaving unrelated sources live.
+function M.missing_directory(ts)
+  local tab = config.tabs[ts.active_tab_idx]
+  if not ts.cwd_missing then
+    ts.cwd_missing = true
+    if tab.requires_cwd then M.leave(ts) end
+    require('lu5je0.ext.sidebar.watcher').release(ts)
+    ts.files.root = nil
+    M.directory_changed(ts, nil)
+    require('lu5je0.ext.sidebar.git_status').invalidate(ts)
+  end
+  if tab.requires_cwd and ts.tabpage == vim.api.nvim_get_current_tabpage() and state:is_open() then
+    ts[tab.id].display_items = {}
+    require('lu5je0.ext.sidebar.view').flush({ '  Directory not found' }, {}, {})
+  end
+end
+
 -- Ensure the source is ready; focus/open_tab can re-enter the same visit.
 -- Hooks must tolerate repeated calls with the same ctx until leave.
 function M.enter(ts, opts)
   ts = ts or state.tab()
+  if config.tabs[ts.active_tab_idx].requires_cwd and not state.valid_cwd() then
+    M.missing_directory(ts)
+    return
+  end
   local ctx = ts.source_context
   if not ctx then
     ctx = M.capture(ts)
@@ -54,6 +95,7 @@ function M.enter(ts, opts)
 end
 
 function M.locate(ts, target)
+  if ts.cwd_missing and config.tabs[ts.active_tab_idx].requires_cwd then return end
   local source = M.source(ts.active_tab_idx)
   if source.locate then
     source.locate(M.capture(ts), target)

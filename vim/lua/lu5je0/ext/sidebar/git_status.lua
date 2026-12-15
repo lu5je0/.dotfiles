@@ -13,15 +13,14 @@ local function close_timer(timer)
   pcall(function() timer:close() end)
 end
 
-local function tab_cwd(tabpage)
-  local tabnr = vim.api.nvim_tabpage_get_number(tabpage)
-  return vim.fn.getcwd(-1, tabnr)
-end
-
 function M.refresh_for(tabpage, callback)
   if not vim.api.nvim_tabpage_is_valid(tabpage) then return end
 
   local tab_state = state.tab_for(tabpage)
+  if tab_state.cwd_missing then
+    if callback then callback(false, false) end
+    return
+  end
   local refresh = tab_state.git_status
   if callback then refresh.callbacks[#refresh.callbacks + 1] = callback end
 
@@ -41,7 +40,11 @@ function M.refresh_for(tabpage, callback)
     refresh.timer = nil
     if not vim.api.nvim_tabpage_is_valid(tabpage) then return end
 
-    local cwd = tab_cwd(tabpage)
+    local cwd = state.valid_cwd(tabpage)
+    if not cwd then
+      require('lu5je0.ext.sidebar.lifecycle').missing_directory(tab_state)
+      return
+    end
     local root = vim.fs.root(cwd, '.git')
     local request = {}
     refresh.running = request
@@ -56,7 +59,7 @@ function M.refresh_for(tabpage, callback)
           return
         end
         if refresh.generation ~= generation then return end
-        if tab_cwd(tabpage) ~= cwd then
+        if state.valid_cwd(tabpage) ~= cwd then
           M.refresh_for(tabpage)
           return
         end
@@ -80,17 +83,27 @@ function M.refresh_for(tabpage, callback)
       complete({ code = 0, stdout = '' })
       return
     end
-    vim.system(
+    -- The directory can disappear between the root lookup and spawning Git.
+    local ok, job = pcall(vim.system,
       { 'git', '--no-optional-locks', 'status', '--porcelain=v1', '-z', '--untracked-files=all', '--ignored=matching' },
       { text = true, cwd = cwd },
       complete
     )
+    if not ok then
+      refresh.running = nil
+      if not state.valid_cwd(tabpage) then
+        require('lu5je0.ext.sidebar.lifecycle').missing_directory(tab_state)
+        return
+      end
+      error(job)
+    end
+    request.job = job
   end))
 end
 
 function M.render_active(tabpage)
   if vim.api.nvim_get_current_tabpage() ~= tabpage then return end
-  if not state:is_open() then return end
+  if not state:is_open() or state.cwd_missing then return end
 
   if state.active_tab_idx == tabs.index_of('files') then
     require('lu5je0.ext.sidebar.sources.files').render()
@@ -107,6 +120,16 @@ function M.release(tab_state)
   refresh.generation = refresh.generation + 1
   refresh.pending = false
   refresh.callbacks = {}
+end
+
+function M.invalidate(ts)
+  local refresh = ts.git_status
+  local callbacks = refresh.callbacks
+  M.release(ts)
+  local job = refresh.running and refresh.running.job
+  if job then pcall(job.kill, job) end
+  refresh.running, refresh.stdout, refresh.cwd = nil, nil, nil
+  for _, cb in ipairs(callbacks) do cb(false, true) end
 end
 
 return M

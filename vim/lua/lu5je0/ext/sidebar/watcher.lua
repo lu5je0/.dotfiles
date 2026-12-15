@@ -17,7 +17,18 @@ end
 function M.refresh(tabpage, force_render)
   tabpage = tabpage or vim.api.nvim_get_current_tabpage()
   if not vim.api.nvim_tabpage_is_valid(tabpage) then return end
-  if not is_open(state.tab_for(tabpage)) then return end
+  local ts = state.tab_for(tabpage)
+  if not is_open(ts) then return end
+  if not state.valid_cwd(tabpage) then
+    require('lu5je0.ext.sidebar.lifecycle').missing_directory(ts)
+    return
+  end
+  if ts.cwd_missing then
+    if tabpage == vim.api.nvim_get_current_tabpage() then
+      require('lu5je0.ext.sidebar')._on_dir_changed({ match = 'tabpage' })
+    end
+    return
+  end
   require('lu5je0.ext.sidebar.sources.files').refresh_for(tabpage, force_render)
 end
 
@@ -99,8 +110,7 @@ local function git_dir(cwd)
   return vim.fs.normalize(target)
 end
 
-local function sync_index(tabpage, ts)
-  local cwd = vim.fn.getcwd(-1, vim.api.nvim_tabpage_get_number(tabpage))
+local function sync_index(tabpage, ts, cwd)
   local path = git_dir(cwd)
   if ts._index_path == path and ts._index_watcher then return end
   close_handle(ts._index_watcher)
@@ -125,8 +135,13 @@ function M.start(tabpage)
   tabpage = tabpage or vim.api.nvim_get_current_tabpage()
   local ts = state.tab_for(tabpage)
   if not is_open(ts) then return end
+  local cwd = state.valid_cwd(tabpage)
+  if not cwd then
+    require('lu5je0.ext.sidebar.lifecycle').missing_directory(ts)
+    return
+  end
   M.sync_files(tabpage)
-  sync_index(tabpage, ts)
+  sync_index(tabpage, ts, cwd)
 end
 
 function M.stop(tabpage)
