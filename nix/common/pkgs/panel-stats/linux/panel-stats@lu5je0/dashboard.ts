@@ -108,9 +108,13 @@ function drawing(parent: Clutter.Actor, height: number, paint: Paint) {
     return area;
 }
 
-function color(cr: Cairo.Context, hex: string, opacity = 1) {
+function rgb(hex: string): [number, number, number] {
     const n = Number.parseInt(hex.slice(1), 16);
-    cr.setSourceRGBA((n >> 16) / 255, ((n >> 8) & 255) / 255, (n & 255) / 255, opacity);
+    return [(n >> 16) / 255, ((n >> 8) & 255) / 255, (n & 255) / 255];
+}
+
+function color(cr: Cairo.Context, hex: string, opacity = 1) {
+    cr.setSourceRGBA(...rgb(hex), opacity);
 }
 
 export function canAnimate(actor: Clutter.Actor) {
@@ -157,12 +161,12 @@ function transition(actor: Clutter.Actor, frame: (t: number) => void) {
     };
 }
 
-function plot(cr: Cairo.Context, width: number, height: number, {base, lines}: Plot, t: number, shift: number, axis: string) {
-    const y = (value: number) => 1 + value * (height - 2);
-    color(cr, axis, 0.12);
-    cr.rectangle(0, y(base), width, 1);
+function plot(cr: Cairo.Context, width: number, height: number, {base, lines}: Plot, t: number, shift: number, large = false) {
+    const y = (value: number) => large ? value * height : 1 + value * (height - 2);
+    color(cr, COLORS.text, large ? 0.32 : 0.12);
+    cr.rectangle(0, y(base) - (large ? 0.5 : 0), width, 1);
     cr.fill();
-    for (const {color: tint, opacity, points, from} of lines) {
+    for (const [index, {color: tint, opacity, points, from}] of lines.entries()) {
         const at = (i: number, axis: number) => {
             // 一次画入旧曲线和右端新增点。横向平移时由 Clutter 裁掉两端越界的部分。
             if (shift && from && i < points.length - 1)
@@ -175,14 +179,52 @@ function plot(cr: Cairo.Context, width: number, height: number, {base, lines}: P
         for (let i = 1; i < points.length; i++)
             cr.lineTo(width * at(i, 0), y(at(i, 1)));
         cr.setLineJoin(Cairo.LineJoin.ROUND);
-        cr.setLineWidth(1.05);
+        cr.setLineWidth(large ? 1.4 : 1.05);
         color(cr, tint);
         cr.strokePreserve();
         cr.lineTo(width, y(base));
         cr.lineTo(start, y(base));
-        color(cr, tint, opacity);
+        if (large) {
+            const fill = new Cairo.LinearGradient(0, y(base), 0, y(index));
+            const channels = rgb(tint);
+            fill.addColorStopRGBA(0, ...channels, 0.055);
+            fill.addColorStopRGBA(1, ...channels, 0.28);
+            cr.setSource(fill);
+        } else {
+            color(cr, tint, opacity);
+        }
         cr.fill();
+        if (large) {
+            color(cr, tint);
+            cr.arc(width, y(points.at(-1)![1]), 2.2, 0, Math.PI * 2);
+            cr.fill();
+        }
     }
+}
+
+function detailPlot(cr: Cairo.Context, width: number, height: number, chart: ReturnType<Details['view']>['chart']) {
+    const scale = St.ThemeContext.get_for_stage(global.stage).scale_factor;
+    cr.scale(scale, scale);
+    const w = width / scale - chart.inset - 3;
+    const h = height / scale - 14;
+    cr.translate(chart.inset, 7);
+    cr.setFontSize(10);
+    cr.setLineWidth(0.7);
+    cr.setDash([2.6, 3.4], 0);
+    chart.ticks.forEach((tick, i) => {
+        const y = h * i / 4;
+        if (i / 4 !== chart.base) {
+            color(cr, COLORS.text, i % 2 ? 0.15 : 0.2);
+            cr.moveTo(0, y);
+            cr.lineTo(w, y);
+            cr.stroke();
+        }
+        color(cr, tick.color);
+        cr.moveTo(-8 - cr.textExtents(tick.text).xAdvance, y + 3.5);
+        cr.showText(tick.text);
+    });
+    cr.setDash([], 0);
+    plot(cr, w, h, chart, 1, 0, true);
 }
 
 function meter(cr: Cairo.Context, width: number, height: number, percent: number, tint: string) {
@@ -224,7 +266,7 @@ function card(parent: Clutter.Actor, key: Card, read: () => Plot | number) {
         if (typeof target === 'number')
             meter(cr, w, h, percent(), COLORS[key]);
         else
-            plot(cr, w, h, target, progress, shift, COLORS.text);
+            plot(cr, w, h, target, progress, shift);
     });
     if (typeof target === 'number')
         viewport.style = 'margin: 6px 0 7px;';
@@ -395,8 +437,9 @@ class DetailPage {
         this.primary = label(values, '', BOLD + 'font-size: 18px;');
         this.primary.x_expand = true;
         this.secondary = label(values, '');
-        this.chart = drawing(top, 72, (cr, w, h) => plot(cr, w, h, this.data.chart, 1, 0, COLORS.text));
-        const axis = box(top);
+        const trend = box(top, '', true);
+        this.chart = drawing(trend, 86, (cr, w, h) => detailPlot(cr, w, h, this.data.chart));
+        const axis = box(trend, `padding-left: ${this.data.chart.inset}px;`);
         this.axis = detail(axis, '');
         this.axis.x_expand = true;
         detail(axis, '现在');

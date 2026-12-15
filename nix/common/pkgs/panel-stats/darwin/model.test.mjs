@@ -257,6 +257,8 @@ test('内存压力使用系统等级，独立于占用率，并绘制单独曲�
     const data = model.view();
     assert.equal(data.primary, '90%');
     assert.deepEqual(data.info[0], ['内存压力', '严重']);
+    assert.equal(data.chart.ticks.length, 5);
+    assert.deepEqual(data.pressure.ticks, []);
     assert.equal(data.pressure.lines[0].points.length, 3);
 });
 

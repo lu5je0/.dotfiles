@@ -78,14 +78,17 @@ export function networkRates(before: Network | null | undefined, after: Network,
     return {up, down};
 }
 
+export function rateUnit(bytes: number) {
+    if (bytes >= 1e9) return {scale: 1e9, unit: 'GB/s'};
+    if (bytes >= 1e6) return {scale: 1e6, unit: 'MB/s'};
+    if (bytes >= 1e3) return {scale: 1e3, unit: 'KB/s'};
+    return {scale: 1, unit: 'B/s'};
+}
+
 export function formatRate(bytes: number) {
-    const units = ['B/s', 'KB/s', 'MB/s', 'GB/s'];
-    let unit = 0;
-    while (bytes >= 1000 && unit < units.length - 1) {
-        bytes /= 1000;
-        unit++;
-    }
-    return `${bytes.toFixed(unit && bytes < 100 ? 1 : 0)} ${units[unit]}`;
+    const {scale, unit} = rateUnit(bytes);
+    const value = bytes / scale;
+    return `${value.toFixed(scale > 1 && value < 100 ? 1 : 0)} ${unit}`;
 }
 
 export function formatBytes(bytes: Reading) {

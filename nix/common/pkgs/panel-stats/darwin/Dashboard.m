@@ -490,9 +490,26 @@ static void drawText(NSString *text, CGFloat x, CGFloat y, CGFloat width, CGFloa
 
 static void drawGraph(NSDictionary *chart, NSRect frame) {
     CGFloat base = [chart[@"base"] doubleValue] * frame.size.height;
-    [colors[@"divider"] setFill];
-    NSRectFill(NSMakeRect(frame.origin.x, frame.origin.y + base, frame.size.width, 1));
-    for (NSDictionary *line in chart[@"lines"]) {
+    NSArray *ticks = chart[@"ticks"];
+    for (NSUInteger i = 0; i < ticks.count; i++) {
+        CGFloat y = frame.origin.y + frame.size.height * i / 4;
+        drawText(ticks[i][@"text"], 13, y - 6, frame.origin.x - 21, 10, hexColor(ticks[i][@"color"]), YES);
+        if (y == frame.origin.y + base)
+            continue;
+        NSBezierPath *grid = [NSBezierPath bezierPath];
+        [grid moveToPoint:NSMakePoint(frame.origin.x, y)];
+        [grid lineToPoint:NSMakePoint(NSMaxX(frame), y)];
+        [grid setLineDash:(CGFloat[]){2.6, 3.4} count:2 phase:0];
+        grid.lineWidth = 0.7;
+        [[colors[@"text"] colorWithAlphaComponent:i % 2 ? 0.15 : 0.2] setStroke];
+        [grid stroke];
+    }
+    NSColor *baseline = ticks.count ? [colors[@"text"] colorWithAlphaComponent:0.32] : colors[@"divider"];
+    [baseline setFill];
+    NSRectFill(NSMakeRect(frame.origin.x, frame.origin.y + base - (ticks.count ? 0.5 : 0), frame.size.width, 1));
+    NSArray *lines = chart[@"lines"];
+    for (NSUInteger i = 0; i < lines.count; i++) {
+        NSDictionary *line = lines[i];
         NSBezierPath *path = [NSBezierPath bezierPath];
         path.lineWidth = 1.4;
         path.lineJoinStyle = NSLineJoinStyleRound;
@@ -510,13 +527,26 @@ static void drawGraph(NSDictionary *chart, NSRect frame) {
         if ([path isEmpty])
             continue;
         NSColor *color = hexColor(line[@"color"]);
+        NSPoint end = path.currentPoint;
         [color setStroke];
         [path stroke];
         [path lineToPoint:NSMakePoint(NSMaxX(frame), frame.origin.y + base)];
         [path lineToPoint:NSMakePoint(start, frame.origin.y + base)];
         [path closePath];
-        [[color colorWithAlphaComponent:0.16] setFill];
-        [path fill];
+        if (ticks.count) {
+            NSGradient *fill = [[NSGradient alloc] initWithStartingColor:[color colorWithAlphaComponent:0.055]
+                                                           endingColor:[color colorWithAlphaComponent:0.28]];
+            [NSGraphicsContext saveGraphicsState];
+            [path addClip];
+            CGFloat edge = i == 0 ? NSMinY(frame) : NSMaxY(frame);
+            [fill drawFromPoint:NSMakePoint(start, frame.origin.y + base) toPoint:NSMakePoint(start, edge) options:0];
+            [NSGraphicsContext restoreGraphicsState];
+            [color setFill];
+            [[NSBezierPath bezierPathWithOvalInRect:NSMakeRect(end.x - 2.2, end.y - 2.2, 4.4, 4.4)] fill];
+        } else {
+            [[color colorWithAlphaComponent:0.16] setFill];
+            [path fill];
+        }
     }
 }
 
@@ -532,9 +562,10 @@ static void drawGraph(NSDictionary *chart, NSRect frame) {
     drawText(_network ? @"全局网速" : @"实时趋势", 13, 14, 100, 13, text, NO);
     drawText(data[@"primary"], 13, 45, 158, 19, tint, NO);
     drawText(data[@"secondary"], 167, 50, width - 180, 13, other, YES);
-    drawGraph(data[@"chart"], NSMakeRect(13, 80, width - 26, 70));
-    drawText(_range == 60 ? @"1 分钟前" : _range == 300 ? @"5 分钟前" : @"1 小时前", 13, 156, 90, 10, muted, NO);
-    drawText(@"现在", width - 63, 156, 50, 10, muted, YES);
+    CGFloat left = 13 + [data[@"chart"][@"inset"] doubleValue];
+    drawGraph(data[@"chart"], NSMakeRect(left, 79, width - left - 16, 72));
+    drawText(_range == 60 ? @"1 分钟前" : _range == 300 ? @"5 分钟前" : @"1 小时前", left, 158, 90, 10, muted, NO);
+    drawText(@"现在", width - 63, 158, 50, 10, muted, YES);
     drawText(data[@"note"], 13, 176, width - 26, 11, muted, NO);
     CGFloat y = self.tableTop;
     if ([data[@"table"] boolValue]) {

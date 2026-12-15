@@ -191,6 +191,56 @@ test('收起时总量每五秒采集，展开后每秒采集，速率和图表�
     assert.equal(model.view().chart.lines[0].points.length, 13);
 });
 
+test('详情百分比固定五档，风扇按窗口最高转速向上取整，刻度与曲线共用量程', () => {
+    const model = new Details();
+    for (const key of ['cpu', 'memory', 'gpu']) {
+        model.select(key);
+        assert.deepEqual(model.view().chart.ticks.map(t => t.text), ['100%', '75%', '50%', '25%', '0%']);
+    }
+    model.select('fan');
+    model.devices(1, {rpm: 2200}, []);
+    model.devices(2, {rpm: 1800}, []);
+    const {chart, info} = model.view();
+    assert.deepEqual(chart.ticks.map(t => t.text), ['2400', '1800', '1200', '600', '0']);
+    assert.deepEqual(chart.lines[0].points.at(-1), [1, 0.25]);
+    assert.deepEqual(info.at(-1), ['最高', '2200 RPM']);
+});
+
+test('网速独立取整，上下各两档，峰值移出后延迟缩小，切换窗口立即重算', () => {
+    const model = new Details();
+    model.select('network');
+    const sample = (time, up, down) =>
+        model.recordUsage({time, networkTime: time, rates: {up, down}}, {network: true});
+    const ticks = (seconds = 60) => model.view(seconds).chart.ticks.map(t => t.text);
+    sample(0, 4.15e6, 20.5e6);
+    sample(60, 2.5e6, 12.5e6);
+    const {chart, tint, other} = model.view();
+    assert.deepEqual(ticks(), ['5 MB/s', '2.5 MB/s', '0', '12.5 MB/s', '25 MB/s']);
+    assert.equal(chart.ticks[0].color, tint);
+    assert.equal(chart.ticks[4].color, other);
+    assert.deepEqual(chart.lines.map(line => line.points.at(-1)), [[1, 0.25], [1, 0.75]]);
+    sample(61, 1, 30e6);
+    assert.deepEqual(ticks(), ['5 MB/s', '2.5 MB/s', '0', '25 MB/s', '50 MB/s']);
+    sample(65, 1, 0);
+    assert.deepEqual(ticks(), ['2.5 MB/s', '1.25 MB/s', '0', '25 MB/s', '50 MB/s']);
+    assert.equal(ticks(300)[0], '5 MB/s');
+    assert.equal(ticks(60)[0], '2.5 MB/s');
+});
+
+test('磁盘上写下读，空闲方向仍有非零量程，两个方向可以使用不同单位', () => {
+    const model = new Details();
+    model.select('disk');
+    const tick = (time, write, read) => model.recordTotals(time, {disk: {write, read}}, null);
+    tick(0, 0, 0);
+    tick(1, 0, 0);
+    tick(2, 0, 900);
+    const {chart} = model.view();
+    assert.deepEqual(chart.ticks.map(t => t.text), ['1 B/s', '0.5 B/s', '0', '0.5 KB/s', '1 KB/s']);
+    assert.deepEqual(chart.lines.map(line => line.points.at(-1)), [[1, 0.5], [1, 0.95]]);
+    tick(3, 41e6, 89e6);
+    assert.deepEqual(model.view().chart.ticks.map(t => t.text), ['50 MB/s', '25 MB/s', '0', '50 MB/s', '100 MB/s']);
+});
+
 test('磁盘按进程和启动时间差分，排序、搜索、行数限制、重进和计数器重置', () => {
     const model = new Details();
     model.select('disk');

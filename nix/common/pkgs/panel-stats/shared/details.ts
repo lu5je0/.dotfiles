@@ -1,4 +1,4 @@
-import {addPoint, COLORS, cpuUsage, formatBytes, formatGpu, formatMemory, formatRate, PANEL, topProcesses} from './stats.ts';
+import {addPoint, COLORS, cpuUsage, formatBytes, formatGpu, formatMemory, formatRate, PANEL, rateUnit, topProcesses} from './stats.ts';
 import type {Plot} from './stats.ts';
 import type {Card, Charts, CpuCounters, DiskCounters, DiskRates, Gpu, Process, Reading, Sort, Usage, Visibility} from './types.ts';
 
@@ -33,13 +33,18 @@ export function linkSpeed(speed?: number) {
     return speed >= 1000 && speed % 100 === 0 ? speed / 1000 + ' Gbps' : speed + ' Mbps';
 }
 
-function graph(series: Point[], seconds: number, color: string, second?: string, fixed = 0): Plot {
+type Limits = Partial<Record<'a' | 'b', {high: number; seconds: number; until: number}>>;
+
+function rateLimit(peak: number) {
+    const power = 10 ** Math.floor(Math.log10(peak));
+    const step = [1, 2, 2.5, 5].find(n => n * power >= peak) ?? 10;
+    return step * power;
+}
+
+function graph(series: Point[], seconds: number, kind: Card | 'pressure', color: string, second?: string, limits: Limits = {}) {
     const time = series.at(-1)?.time ?? null;
     const base = second ? 0.5 : 1;
-    const result: Plot = {base, time, lines: []};
-    if (time == null)
-        return result;
-    const start = time - seconds;
+    const start = (time ?? 0) - seconds;
     const points: Point[] = [];
     for (let i = series.length - 1; i >= 0 && series[i].time >= start; i--) {
         const prev = points.at(-1);
@@ -51,22 +56,52 @@ function graph(series: Point[], seconds: number, color: string, second?: string,
         }
         points.push(sample);
     }
-    if (points.length < 2)
-        return result;
     points.reverse();
+    function limit(key: 'a' | 'b') {
+        if (kind === 'pressure')
+            return 3.2;
+        if (!second && kind !== 'fan')
+            return 100;
+        const peak = Math.max(1, ...points.map(p => p[key]));
+        const high = second ? rateLimit(peak) : Math.ceil(peak / 400) * 400;
+        // 扩大量程立即生效。缩小时按采样时间保留五秒，切换时间范围直接重算。
+        if (time == null)
+            return high;
+        const old = limits[key];
+        if (old && old.seconds === seconds && high < old.high && time < old.until)
+            return old.high;
+        limits[key] = {high, seconds, until: time + 5};
+        return high;
+    }
+    const ticks: {text: string; color: string}[] = [];
+    const lines: Plot['lines'] = [];
     function trace(key: 'a' | 'b', tint: string) {
-        const high = fixed || Math.max(1, ...points.map(p => p[key]));
-        result.lines.push({color: tint, opacity: 0.16,
+        const high = limit(key);
+        if (second) {
+            const {scale, unit} = rateUnit(high);
+            const tick = (n: number) => ({text: n / scale + ' ' + unit, color: tint});
+            if (key === 'a')
+                ticks.push(tick(high), tick(high / 2), {text: '0', color: COLORS.muted});
+            else
+                ticks.push(tick(high / 2), tick(high));
+        } else if (kind !== 'pressure') {
+            for (let i = 4; i >= 0; i--)
+                ticks.push({text: high * i / 4 + (kind === 'fan' ? '' : '%'), color: COLORS.muted});
+        }
+        if (points.length < 2)
+            return;
+        lines.push({color: tint, opacity: 0.16,
             points: points.map(p => [(p.time - start) / seconds, base * (1 + (key === 'a' ? -1 : 1) * p[key] / high)])});
     }
     trace('a', color);
     if (second)
         trace('b', second);
-    return result;
+    return {base, time, lines, ticks, inset: second ? 62 : 38};
 }
 
 export class Details {
     private history = new Map<Card | 'pressure', Point[]>();
+    private limits: Limits = {};
     private usage: Usage = {time: 0};
     private device: Device = {};
     cpuText = '';
@@ -92,6 +127,8 @@ export class Details {
 
     clearHistory(key: Card) {
         this.history.delete(key);
+        if (key === this.key)
+            this.limits = {};
         if (key === 'disk') {
             this.baseline = undefined;
             this.disk = null;
@@ -102,6 +139,8 @@ export class Details {
     }
 
     select(key?: Card, connection = key === 'network') {
+        if (key !== this.key)
+            this.limits = {};
         this.key = key;
         this.connection = connection;
         this.rows = [];
@@ -206,7 +245,7 @@ export class Details {
         const tint = net ? COLORS.network : disk ? '#cab8ee' : COLORS[key];
         const other = net ? COLORS.down : disk ? COLORS.cpu : undefined;
         const series = this.history.get(key) ?? [];
-        const chart = graph(series, seconds, tint, other, ['cpu', 'memory', 'gpu'].includes(key) ? 100 : 0);
+        const chart = graph(series, seconds, key, tint, other, this.limits);
         const info: Pair[] = [];
         let primary = '', secondary = '', note = '';
         let pressure: Plot | undefined;
@@ -254,7 +293,7 @@ export class Details {
                     ['应用内存', formatBytes(Math.max(0, memory.used - wired - compressed))],
                     ['联动内存', formatBytes(wired)], ['已压缩', formatBytes(compressed)]);
                 if (level)
-                    pressure = graph(this.history.get('pressure') ?? [], seconds, pressureColors[level - 1], undefined, 3.2);
+                    pressure = graph(this.history.get('pressure') ?? [], seconds, 'pressure', pressureColors[level - 1]);
             } else {
                 info.push(['可用内存', formatBytes(memory && memory.total - memory.used)]);
             }
