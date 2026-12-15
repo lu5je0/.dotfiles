@@ -66,6 +66,9 @@ export function createModel(saved?: SavedPreferences) {
     let sample: Usage = {time: 0};
     let devices: Devices | null = null;
     let cpuPower: Reading = null, gpuPower: Reading = null, rpm: Reading = null;
+    // 收起后只保留用于显示的频率，重新采样时仍从新的计数器基线开始。
+    let lastCpuMHz: Reading = null;
+    let missedFrequencySamples = 0;
     let processMap: Map<number, ProcessCounter> | null = null;
     let detailTime = 0;
     let rows: IOProcess[] = [];
@@ -78,6 +81,8 @@ export function createModel(saved?: SavedPreferences) {
 
     function resetDetails() {
         page.reset();
+        if (lastCpuMHz != null)
+            page.cpuText = formatCpu(undefined, undefined, undefined, lastCpuMHz)[1];
         previousNet.clear();
         devices = processMap = null;
         detailTime = 0;
@@ -88,6 +93,10 @@ export function createModel(saved?: SavedPreferences) {
 
     function toggle(key: Section) {
         visible[key] = !visible[key];
+        if (key === 'cpu' && !visible.cpu) {
+            lastCpuMHz = null;
+            page.cpuText = '';
+        }
         if (key !== 'processes')
             page.clearHistory(key);
         if (key === 'cpu' || key === 'network' || key === 'fan')
@@ -119,6 +128,12 @@ export function createModel(saved?: SavedPreferences) {
     function details(sample: Devices, time: number) {
         totals(sample, time);
         const elapsed = time - detailTime;
+        if (visible.cpu && sample.cpuMHz != null && sample.cpuMHz > 0 && Number.isFinite(sample.cpuMHz)) {
+            lastCpuMHz = sample.cpuMHz;
+            missedFrequencySamples = 0;
+        } else if (lastCpuMHz != null && ++missedFrequencySamples >= 3) {
+            lastCpuMHz = null;
+        }
         cpuPower = watts(devices, sample, 'cpuJoules');
         gpuPower = watts(devices, sample, 'gpuJoules');
         rpm = sample.fans?.length ? Math.max(...sample.fans) : null;
@@ -145,7 +160,7 @@ export function createModel(saved?: SavedPreferences) {
             page.traffic(traffic, sample.traffic == null ? '无法读取 nettop 数据' : '');
             previousNet = current;
         }
-        page.cpuText = formatCpu(undefined, sample.cpuTemperature, cpuPower, sample.cpuMHz)[1];
+        page.cpuText = formatCpu(undefined, sample.cpuTemperature, cpuPower, lastCpuMHz)[1];
         page.devices(time, {...sample, rpm, gpu: {vram: sample.gpuMemory,
             temperature: sample.gpuTemperature, watts: gpuPower}}, rows);
         devices = sample;
@@ -162,7 +177,7 @@ export function createModel(saved?: SavedPreferences) {
     function cards(update?: 'usage' | 'details') {
         const {cpu, memory, network, rates} = sample;
         const {disk, gpuBusy} = page;
-        const [busy, cpuDetail] = formatCpu(cpu?.busy, devices?.cpuTemperature, cpuPower, devices?.cpuMHz);
+        const [busy, cpuDetail] = formatCpu(cpu?.busy, devices?.cpuTemperature, cpuPower, lastCpuMHz);
         const [gpu, bytes, gpuTemp, gpuWatts] = formatGpu({
             busy: gpuBusy, vram: devices?.gpuMemory, temperature: devices?.gpuTemperature, watts: gpuPower,
         });
@@ -189,8 +204,8 @@ export function createModel(saved?: SavedPreferences) {
     }
 
     return {prefs, toggle, usage, totals, details, resetDetails, processes, cards, select,
-        view: (seconds: number, query: string, column: number, ascending: boolean, limit: number) =>
-            page.view(seconds, query, column, ascending, limit),
+        view: (seconds: number, query: string, column: number, limit: number) =>
+            page.view(seconds, query, column, limit),
         panel: PANEL, colors: COLORS, count: () => rows.length,
         sectionKeys, sections: SECTIONS,
         plan: (tick: number, open: boolean) => samplingPlan(visible, tick, open),

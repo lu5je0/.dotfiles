@@ -228,7 +228,7 @@ export class Details {
         this.rows = rows.map(({name, pid, up, down}) => ({name, pid, left: down, right: up}));
     }
 
-    view(seconds = 60, query = '', column = 0, ascending = false, limit = PANEL.rows) {
+    view(seconds = 60, query = '', column = 0, limit = PANEL.rows) {
         const key = this.key!;
         const {cpu, memory, network, rates} = this.usage;
         const d = this.device;
@@ -313,12 +313,12 @@ export class Details {
                 const x = a[field], y = b[field];
                 if (x == null || y == null)
                     return Number(x == null) - Number(y == null);
-                return (ascending ? x - y : y - x) || a.pid - b.pid;
+                return y - x || a.pid - b.pid;
             }) : [];
         const rows = matches.slice(0, limit).map(r =>
             [r.name, r.pid ? String(r.pid) : '–', rate(r.left), rate(r.right)]);
         const columns = (net ? ['下载', '上传'] : ['写入', '读取']).map((name, i) =>
-            name + (column === i ? ascending ? ' ↑' : ' ↓' : ''));
+            name + (column === i ? ' ↓' : ''));
         const count = matches.length > limit ? '前 ' + limit + ' / ' + matches.length : String(matches.length);
         const status = this.message || (matches.length ? count + ' 个进程' :
             term ? '没有匹配的进程' : net ? '暂无进程流量' : '正在读取进程…');

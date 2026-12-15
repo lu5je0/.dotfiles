@@ -144,10 +144,43 @@ test('CPU 和 GPU 各自按能量差和采样时间计算功率，收起后重�
     assert.equal(card(model, 'cpu').detail, '42 °C · 1.87 GHz · 1.5 W');
     assert.equal(card(model, 'gpu').detail, '1.0 GiB  ·  39 °C  ·  0.4 W');
     model.details({energyTime: 5, cpuJoules: 1}, 5);
-    assert.equal(card(model, 'cpu').detail, '– °C · – GHz · – W');
+    assert.equal(card(model, 'cpu').detail, '– °C · 1.87 GHz · – W');
     assert.equal(card(model, 'gpu').detail, '– GiB  ·  – °C  ·  – W');
     model.resetDetails();
     model.details({energyTime: 10, cpuJoules: 21}, 10);
+    assert.equal(card(model, 'cpu').detail, '– °C · 1.87 GHz · – W');
+});
+
+test('重新打开时总览与详情沿用上次频率，首个有效读数立即替换缓存', () => {
+    const model = createModel();
+    model.details({cpuMHz: 2160, cpuTemperature: 41000}, 1);
+    model.resetDetails();
+    model.select('cpu');
+    const check = expected => {
+        assert.equal(card(model, 'cpu').detail, expected);
+        assert.equal(model.view().note, expected);
+    };
+    check('– °C · 2.16 GHz · – W');
+    model.details({cpuTemperature: 45000}, 60);
+    check('45 °C · 2.16 GHz · – W');
+    model.details({cpuMHz: 3010, cpuTemperature: 46000}, 61);
+    check('46 °C · 3.01 GHz · – W');
+    model.details({}, 62);
+    check('– °C · 3.01 GHz · – W');
+});
+
+test('无效频率不能覆盖缓存，连续缺失三次或关闭 CPU 监控时清空', () => {
+    const model = createModel();
+    model.details({cpuMHz: 2350}, 1);
+    model.details({cpuMHz: 0}, 2);
+    model.details({cpuMHz: NaN}, 3);
+    assert.equal(card(model, 'cpu').detail, '– °C · 2.35 GHz · – W');
+    model.details({cpuMHz: Infinity}, 4);
+    assert.equal(card(model, 'cpu').detail, '– °C · – GHz · – W');
+    model.details({cpuMHz: 2480}, 5);
+    assert.equal(card(model, 'cpu').detail, '– °C · 2.48 GHz · – W');
+    model.toggle('cpu');
+    model.toggle('cpu');
     assert.equal(card(model, 'cpu').detail, '– °C · – GHz · – W');
 });
 

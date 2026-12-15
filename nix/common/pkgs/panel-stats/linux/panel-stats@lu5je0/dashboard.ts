@@ -402,7 +402,6 @@ class ProcessRow {
 class DetailPage {
     private range = 60;
     private column = 0;
-    private ascending = false;
     private search: St.Entry;
     private primary: St.Label;
     private secondary: St.Label;
@@ -476,7 +475,8 @@ class DetailPage {
         detail(headings, 'PID').style = 'width: 35px;';
         this.sort = [0, 1].map(i => {
             const control = button(headings, '排序', () => {
-                this.ascending = this.column === i && !this.ascending;
+                if (this.column === i)
+                    return;
                 this.column = i;
                 this.refresh();
             }, undefined, true);
@@ -525,7 +525,7 @@ class DetailPage {
     }
 
     refresh() {
-        const data = this.data = this.model.view(this.range, this.search.text, this.column, this.ascending, this.cells.length);
+        const data = this.data = this.model.view(this.range, this.search.text, this.column, this.cells.length);
         this.periods.forEach((control, i) => control.checked = ranges[i] === this.range);
         this.tabs.forEach((tab, i) => tab.checked = this.model.connection === (i === 0));
         this.primary.text = data.primary;

@@ -643,7 +643,7 @@ static void drawGraph(NSDictionary *chart, NSRect frame) {
 
 @implementation Dashboard {
     NSString *_detailKey;
-    BOOL _connection, _ascending;
+    BOOL _connection;
     NSInteger _column, _range;
     DetailCanvas *_canvas;
     NSMutableArray<PanelButton *> *_periods;
@@ -942,7 +942,6 @@ static void drawGraph(NSDictionary *chart, NSRect frame) {
 - (void)openCard:(NSButton *)sender {
     _detailKey = sender.identifier;
     _connection = [_detailKey isEqual:@"network"];
-    _ascending = NO;
     _column = 0;
     _range = 60;
     [self changePage];
@@ -978,7 +977,8 @@ static void drawGraph(NSDictionary *chart, NSRect frame) {
 }
 
 - (void)sortDetail:(NSButton *)sender {
-    _ascending = _column == sender.tag && !_ascending;
+    if (_column == sender.tag)
+        return;
     _column = sender.tag;
     [self renderDetail];
 }
@@ -1027,6 +1027,7 @@ static void drawGraph(NSDictionary *chart, NSRect frame) {
         _left = button(_canvas, NSMakeRect(176, y + 32, 80, 24), @"", self, @selector(sortDetail:));
         _right = button(_canvas, NSMakeRect(263, y + 32, 80, 24), @"", self, @selector(sortDetail:));
         _left.plain = _right.plain = YES;
+        _left.tag = 0;
         _right.tag = 1;
     }
     button(_footer, NSMakeRect(_width - 85, 18, 97, 24), @"活动监视器 ↗", self, @selector(activityMonitor)).plain = YES;
@@ -1036,7 +1037,7 @@ static void drawGraph(NSDictionary *chart, NSRect frame) {
 
 - (void)renderDetail {
     NSDictionary *data = [_model invokeMethod:@"view" withArguments:@[
-        @(_range), _detailSearch.stringValue ?: @"", @(_column), @(_ascending), @(_canvas.rowCount)]].toDictionary;
+        @(_range), _detailSearch.stringValue ?: @"", @(_column), @(_canvas.rowCount)]].toDictionary;
     if (!data)
         return;
     _canvas.range = _range;

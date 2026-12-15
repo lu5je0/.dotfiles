@@ -265,13 +265,18 @@ test('磁盘按进程和启动时间差分，排序、搜索、行数限制、�
     const row = (pid, write, start = 1) => ({pid, name: 'app ' + pid, start, write, read: 200 - pid, cpu: 0, rss: 1});
     model.devices(10, {}, Array.from({length: 9}, (_, i) => row(i + 1, 10)));
     assert.equal(model.view().rows[0][2], '–');
-    const rows = Array.from({length: 7}, (_, i) => row(i + 1, 10 + 2 * i));
+    const rows = Array.from({length: 7}, (_, i) => ({...row(i + 1, 10 + 2 * i), read: 213 - 3 * i}));
     model.devices(12, {}, [...rows, row(8, 0), row(9, 200, 2)]);
-    assert.equal(model.view(60, '', 0, false, 8).rows.length, 8);
+    assert.equal(model.view(60, '', 0, 8).rows.length, 8);
     assert.equal(model.view().rows[0][2], '6 B/s');
-    assert.equal(model.view(60, '', 0, true).rows[0][2], '0 B/s');
-    assert.deepEqual(model.view(60, '', 0, false, 9).rows.slice(-3).map(r => r[2]), ['0 B/s', '–', '–']);
-    assert.equal(model.view(60, 'APP 9', 0, false, 1).rows[0][0], 'app 9');
+    assert.deepEqual(model.view().columns, ['写入 ↓', '读取']);
+    for (const column of [1, 1, 0, 0]) {
+        const view = model.view(60, '', column, 2);
+        assert.deepEqual(view.columns, column ? ['写入', '读取 ↓'] : ['写入 ↓', '读取']);
+        assert.deepEqual(view.rows.map(r => r[1]), column ? ['1', '2'] : ['7', '6']);
+    }
+    assert.deepEqual(model.view(60, '', 0, 9).rows.slice(-3).map(r => r[2]), ['0 B/s', '–', '–']);
+    assert.equal(model.view(60, 'APP 9', 0, 1).rows[0][0], 'app 9');
     model.select();
     model.select('disk');
     model.devices(14, {}, [row(1, 110)]);
@@ -286,9 +291,13 @@ test('网络上下行排序互相独立，切页后清空流量行，连接页�
     model.select('network', false);
     model.traffic([{name: 'A', pid: 1, up: 20, down: 2}, {name: 'B', pid: 2, up: 10, down: 3}]);
     assert.deepEqual(model.view().columns, ['下载 ↓', '上传']);
-    assert.deepEqual(model.view(60, '', 0, false, 1).rows, [['B', '2', '3 B/s', '10 B/s']]);
-    assert.equal(model.view(60, 'A', 0, false, 1).rows[0][0], 'A');
-    assert.equal(model.view(60, '', 1).rows[0][0], 'A');
+    assert.deepEqual(model.view(60, '', 0, 1).rows, [['B', '2', '3 B/s', '10 B/s']]);
+    assert.equal(model.view(60, 'A', 0, 1).rows[0][0], 'A');
+    for (const column of [1, 1, 0, 0]) {
+        const view = model.view(60, '', column);
+        assert.deepEqual(view.columns, column ? ['下载', '上传 ↓'] : ['下载 ↓', '上传']);
+        assert.deepEqual(view.rows.map(r => r[0]), column ? ['A', 'B'] : ['B', 'A']);
+    }
     model.select('network', true);
     model.devices(1, {links: [{name: 'en0', wifi: true, speed: 1201}, {name: 'en1', wifi: false, speed: 2500}]}, []);
     assert.deepEqual(model.view().info.filter(([name]) => name === '协商速率').map(p => p[1]), ['1201 Mbps', '2.5 Gbps']);
