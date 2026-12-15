@@ -66,7 +66,7 @@ local function place(win, png, original_edge)
 end
 
 local preview_formats = {
-  png = true, jpg = true, jpeg = true, ico = true, gif = true, bmp = true, webp = true,
+  png = true, jpg = true, jpeg = true, svg = true, ico = true, gif = true, bmp = true, webp = true,
   tiff = true, heic = true, avif = true, icns = true, pdf = true, mp4 = true, mov = true,
   avi = true, mkv = true, webm = true,
 }
@@ -137,7 +137,7 @@ local function convert(path, size, stat, done)
     -- A multi-frame file or document needs a single PNG for the terminal.
     local ext = extension(path)
     local input = path
-    if ext ~= 'png' and ext ~= 'jpg' and ext ~= 'jpeg' then input = path .. '[0]' end
+    if ext ~= 'png' and ext ~= 'jpg' and ext ~= 'jpeg' and ext ~= 'svg' then input = path .. '[0]' end
     cmd = { 'magick', input, '-auto-orient', '-thumbnail', size, '-strip',
       '-depth', '8', '-define', 'png:compression-level=3', 'png:-' }
   elseif extension(path) == 'png' and stat and stat.size <= max_original_bytes then

@@ -107,7 +107,8 @@ end
 
 function M.is_git_item(item, cwd)
   if not item or not item.node or (item.type ~= 'file' and item.type ~= 'dir') then return false end
-  return M.status_for_node(item.node, cwd) ~= nil
+  local status = M.status_for_node(item.node, cwd)
+  return status ~= nil and status.xy ~= '!!'
 end
 
 return M

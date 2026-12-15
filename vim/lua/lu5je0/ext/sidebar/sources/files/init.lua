@@ -610,6 +610,8 @@ function M.keymaps()
     { 'gx', file_ops.system_open, desc = 'System open' },
     { ']g', M.next_git_file, desc = 'Next git change' },
     { '[g', M.prev_git_file, desc = 'Prev git change' },
+    { ']c', M.next_git_file, desc = 'Next git change (same as ]g)' },
+    { '[c', M.prev_git_file, desc = 'Prev git change (same as [g)' },
     { 'f', open_filter, desc = 'Filter' },
     { 'F', function() apply_filter(state.files, '') end, desc = 'Clear filter' },
     { 'o', function()

@@ -513,6 +513,27 @@ run('closing the Files filter prompt or leaving Files cleans up its resources', 
   r.assert_truthy(not vim.api.nvim_buf_is_valid(buf))
 end)
 
+run('Files [c and ]c navigate git changes and skip ignored files', function()
+  for _, name in ipairs({ 'a.txt', 'b.txt', 'c.txt' }) do
+    vim.fn.writefile({}, fixture .. '/' .. name)
+  end
+  open('files')
+  local files = require('lu5je0.ext.sidebar.sources.files')
+  state.files.git_status_map = files._build_git_status_map('M  a.txt\0!! b.txt\0 M c.txt\0')
+  files.find_file(fixture .. '/a.txt')
+  local function jump(keys)
+    vim.api.nvim_feedkeys(keys, 'xt', false)
+    return state.files.display_items[vim.api.nvim_win_get_cursor(state.win)[1]].node.name
+  end
+  r.assert_eq(jump(']c'), 'c.txt')
+  r.assert_eq(jump('[c'), 'a.txt')
+  r.assert_eq(jump(']g'), 'c.txt')
+  r.assert_eq(jump('[g'), 'a.txt')
+  open('buffers')
+  r.assert_eq(vim.fn.maparg(']c', 'n'), '')
+  r.assert_eq(vim.fn.maparg('[c', 'n'), '')
+end)
+
 run('Space in Files strips CRLF from the preview and preserves literal carriage returns', function()
   local path = fixture .. '/crlf.txt'
   vim.fn.writefile({ 'first\r', 'literal\rreturn\r', 'last\r' }, path, 'b')
@@ -577,6 +598,24 @@ run('follow preview reuses neighboring images and cancels obsolete conversions',
   first.callback({ code = 0, stdout = png })
   drain()
   r.assert_eq(require('lu5je0.core.ui').current_popup, nil)
+end)
+
+run('Space previews SVG as an image without a frame selector', function()
+  local name = 'icon.svg'
+  local path = fixture .. '/' .. name
+  vim.fn.writefile({ '<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16"/>' }, path)
+  open('files')
+  require('lu5je0.ext.sidebar.sources.files').find_file(path)
+  local executable = vim.fn.executable
+  vim.fn.executable = function(cmd)
+    return cmd == 'magick' and 1 or executable(cmd)
+  end
+  vim.api.nvim_feedkeys(' ', 'xt', false)
+  vim.fn.executable = executable
+  local job = assert(image_jobs[name], 'expected conversion of the original SVG path')[1]
+  r.assert_eq(job.args[1], 'magick')
+  r.assert_eq(job.args[2], path)
+  r.assert_eq(job.args[#job.args], 'png:-')
 end)
 
 run('Space reuses a converted image after closing and invalidates replaced files', function()
