@@ -18,34 +18,41 @@ export function cpuUsage(before?: CpuCounters | null, after?: CpuCounters | null
     return {busy, user: busy - kernel, system: kernel};
 }
 
-export function ringColor(percent: number, baseColor: string) {
-    if (percent >= 90)
-        return '#ff534e';
-    if (percent >= 75)
-        return '#ff983d';
-    if (percent >= 60)
-        return '#ffda55';
-    return baseColor;
+const ringStops = [
+    {load: 0, dark: [60, 222, 134], white: [0, 157, 105]},
+    {load: 30, dark: [98, 227, 104], white: [37, 185, 83]},
+    {load: 60, dark: [255, 218, 85]},
+    {load: 75, dark: [255, 152, 61]},
+    {load: 90, dark: [255, 83, 78]},
+];
+
+function ringColor(percent: number, theme: Theme) {
+    let from = ringStops[0];
+    for (let i = 1; i < ringStops.length; i++) {
+        const to = ringStops[i];
+        if (percent <= to.load) {
+            const t = (percent - from.load) / (to.load - from.load);
+            const end = to[theme] ?? to.dark;
+            return (from[theme] ?? from.dark).map((c, j) => Math.round(c + (end[j] - c) * t));
+        }
+        from = to;
+    }
+    return from.dark.slice();
 }
 
 export const RING_WIDTH = 2.2;
 const RING_RADIUS = {cpu: 6.85, memory: 3.55};
 
 export function ringTargets(cpu: Reading, memory: Reading, statusTheme: Theme = 'dark'): Ring[] {
-    function target(radius: number, percent: number, baseColor: string) {
+    function target(radius: number, value: Reading) {
+        const percent = Math.max(0, Math.min(100, value ?? 0));
         // 先算出端点再做插值，满载时也能平滑闭合圆头之间的缺口。
         const turn = 2 * Math.PI;
         const sweep = percent === 100 ? turn : (turn - RING_WIDTH / radius) * percent / 100;
-        const rgb = Number.parseInt(ringColor(percent, baseColor).slice(1), 16);
-        return {radius, sweep, color: [rgb >> 16, (rgb >> 8) & 255, rgb & 255]};
+        return {radius, sweep, color: ringColor(percent, statusTheme)};
     }
 
-    const light = statusTheme === 'white';
-    const green = '#00ad76';
-    return [
-        target(RING_RADIUS.cpu, cpu ?? 0, light ? green : '#63caff'),
-        target(RING_RADIUS.memory, memory ?? 0, light ? green : '#65edbb'),
-    ];
+    return [target(RING_RADIUS.cpu, cpu), target(RING_RADIUS.memory, memory)];
 }
 
 export function ringFrame(from: Ring[], to: Ring[], progress: number) {

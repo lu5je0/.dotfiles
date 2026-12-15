@@ -92,12 +92,13 @@ test('GPU 卡片固定显存、温度和功率的位置，保留零读数', () =
     assert.equal(formatBytes(250 * 1024 ** 2), '250 MiB');
 });
 
-test('双环小幅变化减少重绘，变色、圆头淡入和大幅变化保留完整动画', () => {
+test('双环小幅变色减少重绘，圆头淡入和大幅变化保留完整动画', () => {
     const base = ringTargets(10, 20);
     assert.equal(ringSteps(base, ringTargets(11, 20), 1), 2);
     assert.equal(ringSteps(base, ringTargets(11, 20), 2), 4);
     assert.equal(ringSteps(base, ringTargets(10, 50), 1), 8);
-    assert.equal(ringSteps(ringTargets(10, 59), ringTargets(10, 60), 1), 8);
+    assert.equal(ringSteps(ringTargets(10, 59), ringTargets(10, 60), 1), 2);
+    assert.equal(ringSteps(ringTargets(10, 75), ringTargets(10, 82), 1), 8);
     assert.equal(ringSteps(ringTargets(0, 10), ringTargets(1, 10), 1), 8);
 });
 

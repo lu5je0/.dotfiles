@@ -2,7 +2,7 @@ import {Details} from './details.ts';
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
 import {
-    chart, chartReader, COLORS, cpuUsage, formatMemory, formatRate, memorySample, preferences, ringColor, ringFrame, ringTargets,
+    chart, chartReader, COLORS, cpuUsage, formatMemory, formatRate, memorySample, preferences, ringFrame, ringTargets,
     samplingPlan, topProcesses, updateUsage, WORKER_SECTIONS,
 } from './stats.ts';
 
@@ -12,25 +12,36 @@ test('CPU 分项取整后之和与总使用率一致', () => {
     assert.equal(usage.user + usage.system, usage.busy);
 });
 
-test('双环保留各自的基础色，并在 60%、75%、90% 切换颜色', () => {
-    for (const base of ['#63caff', '#65edbb']) {
-        const percent = [0, 59, 60, 74, 75, 89, 90, 100];
-        assert.deepEqual(percent.map(value => ringColor(value, base)), [
-            base, base, '#ffda55', '#ffda55', '#ff983d', '#ff983d', '#ff534e', '#ff534e',
-        ]);
-    }
+test('双环按各自负载从绿渐变到黄、橙、红，90% 起保持红色', () => {
+    const loads = [0, 30, 45, 60, 75, 90, 100];
+    const colors = [
+        [60, 222, 134], [98, 227, 104], [177, 223, 95], [255, 218, 85],
+        [255, 152, 61], [255, 83, 78], [255, 83, 78],
+    ];
+    const rings = loads.map((load, i) => ringTargets(load, loads.at(-1 - i)));
+    assert.deepEqual(rings.map(pair => pair[0].color), colors);
+    assert.deepEqual(rings.map(pair => pair[1].color), colors.toReversed());
 });
 
-test('仅浅底在低负载时双环同为绿色，弧长和警示色保持一致', () => {
-    const dark = ringTargets(35, 57, 'dark');
-    assert.deepEqual(dark.map(ring => ring.color), [[99, 202, 255], [101, 237, 187]]);
-    assert.deepEqual(ringTargets(35, 57, 'white'), [
-        {...dark[0], color: [0, 173, 118]},
-        {...dark[1], color: [0, 173, 118]},
+test('浅底使用更深的绿色，弧长和警示色保持一致', () => {
+    const dark = ringTargets(0, 30);
+    assert.deepEqual(ringTargets(0, 30, 'white'), [
+        {...dark[0], color: [0, 157, 105]},
+        {...dark[1], color: [37, 185, 83]},
     ]);
-    assert.deepEqual(ringTargets(59, 60, 'white').map(ring => ring.color), [[0, 173, 118], [255, 218, 85]]);
-    for (const load of [60, 75, 90])
+    for (const load of [60, 70, 75, 90, 100])
         assert.deepEqual(ringTargets(load, load, 'white'), ringTargets(load, load, 'dark'));
+});
+
+test('两种主题的双环在颜色节点前后都平滑过渡', () => {
+    for (const theme of ['dark', 'white']) {
+        for (let load = 1; load <= 90; load++) {
+            const before = ringTargets(load - 1, load - 1, theme)[0].color;
+            const after = ringTargets(load, load, theme)[0].color;
+            assert.notDeepEqual(before, after);
+            assert.ok(after.every((c, i) => Math.abs(c - before[i]) <= 8));
+        }
+    }
 });
 
 test('外环升高、内环降低时弧长与颜色都按相同进度缓出', () => {
@@ -41,14 +52,13 @@ test('外环升高、内环降低时弧长与颜色都按相同进度缓出', ()
     for (const [i, ring] of halfway.entries()) {
         const expected = start[i].sweep * 0.25 + end[i].sweep * 0.75;
         assert.ok(Math.abs(ring.sweep - expected) < 1e-10);
+        assert.deepEqual(ring.color, start[i].color.map((v, j) => v * 0.25 + end[i].color[j] * 0.75));
     }
-    assert.deepEqual(halfway[0].color, [216, 164.5, 109.5]);
-    assert.deepEqual(halfway[1].color, [139.5, 198.5, 159.75]);
     assert.deepEqual(ringFrame(start, end, 1), end);
     assert.deepEqual(ringFrame(start, end, 1.2), end);
 });
 
-test('单环跨阈值过渡不影响另一环，中途反向从已显示的帧开始', () => {
+test('单环经过颜色节点不影响另一环，中途反向从已显示的帧开始', () => {
     const start = ringTargets(59, 42);
     const end = ringTargets(60, 42);
     const mid = ringFrame(start, end, 0.25);

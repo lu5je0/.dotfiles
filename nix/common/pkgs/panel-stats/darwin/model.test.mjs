@@ -211,19 +211,17 @@ test('启动缺少 CPU 差值时，下一次有效读数能从空环过渡到目
     assert.deepEqual(from[1], to[1]);
 });
 
-test('每个百分点都对应不同的双环目标弧长，警戒阈值切换颜色', () => {
+test('双环目标弧长逐点变化，90% 前颜色随负载变化', () => {
     const model = createModel();
     for (let i = 0; i < 100; i++) {
         const before = model.targets(i, 100 - i);
         const after = model.targets(i + 1, 99 - i);
         assert.ok(after[0].sweep > before[0].sweep);
         assert.ok(after[1].sweep < before[1].sweep);
-    }
-    for (const threshold of [60, 75, 90]) {
-        const before = model.targets(threshold - 1, threshold - 1);
-        const after = model.targets(threshold, threshold);
-        for (const i of [0, 1])
-            assert.notDeepEqual(before[i].color, after[i].color);
+        if (i < 90)
+            assert.notDeepEqual(before[0].color, after[0].color);
+        if (100 - i <= 90)
+            assert.notDeepEqual(before[1].color, after[1].color);
     }
 });
 
