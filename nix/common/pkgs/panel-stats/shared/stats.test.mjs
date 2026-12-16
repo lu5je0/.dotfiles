@@ -160,6 +160,36 @@ test('总览的 CPU 分项和上下行分别共用纵轴，磁盘按最近一分
     assert.equal(disk.lines[0].points[0][0], 0.95);
 });
 
+test('磁盘总览从五秒切到一秒采样时，读写曲线连续滑过一分钟左边界', () => {
+    const model = new Details();
+    const read = chartReader();
+    const tick = time => {
+        const write = Math.max(0, time - 5) * 400;
+        const read = Math.min(time, 5) * 400;
+        model.recordTotals(time, {disk: {write, read}}, null);
+    };
+    for (let time = 0; time <= 65; time += 5)
+        tick(time);
+    let previous = read('disk', model.diskHistory);
+    for (const time of [66, 67.5, 68, 69, 70, 71]) {
+        tick(time);
+        const next = read('disk', model.diskHistory);
+        const t = Math.min(1, (time - 65) / 5);
+        for (const [i, line] of next.lines.entries()) {
+            assert.equal(line.points[0][0], 0);
+            assert.ok(Math.abs(line.points[0][1] - (i ? t : 1 - t)) < 1e-9);
+            assert.deepEqual(line.from[0], previous.lines[i].points[0]);
+            assert.equal(line.points.length, line.from.length);
+            assert.equal(line.points.at(-1)[0], 1);
+        }
+        previous = next;
+    }
+    tick(140);
+    assert.deepEqual(read('disk', model.diskHistory).lines, []);
+    tick(141);
+    assert.equal(read('disk', model.diskHistory).lines[0].points[0][0], 1 - 1 / 60);
+});
+
 test('折线按采样时间滑动，旧点退出，新点从右端延伸，同一批数据只过渡一次', () => {
     const read = chartReader();
     const data = [1, 2, 3, 4].map(time => ({time, rpm: time * 350}));

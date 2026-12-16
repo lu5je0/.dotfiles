@@ -94,14 +94,22 @@ export function chartMotion(plot: Plot) {
     const step = 1 - first.points[end][0];
     if (step <= 0 || step > 0.2 || first.from[end][0] !== 1 || first.from[end - 1][0] === 1)
         return null;
-    const growing = first.from[0][0] === 0 && first.points[1][0] > 0 && first.points[0][0] === 0;
+    // 裁剪后首点也会停在左边界，用下一个点区分压缩和平移。
+    const growing = first.points[1][0] > 0 && Math.abs(first.points[1][0] - first.from[1][0] * (1 - step)) < 1e-6;
     for (const {points, from} of plot.lines) {
         if (!from)
             return null;
         for (let i = 0; i <= end; i++) {
             const x = growing ? from[i][0] * (1 - step) : from[i][0] - step;
-            if (x < 0 && points[i][0] === points[i + 1][0])
+            if (x < 0 && points[i][0] === 0) {
+                const next = points[i + 1][0];
+                if (next > 0) {
+                    const y = from[i][1] + (from[i + 1][1] - from[i][1]) * (-x / (next - x));
+                    if (Math.abs(points[i][1] - y) > 1e-6)
+                        return null;
+                }
                 continue;
+            }
             if (Math.abs(points[i][0] - x) > 1e-6 || points[i][1] !== from[i][1])
                 return null;
         }

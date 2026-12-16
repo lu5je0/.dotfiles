@@ -131,6 +131,20 @@ test('磁盘按固定时间轴平移，横向偏移与采样间隔一致', () =>
     assert.equal(chartMotion(read('disk', data)), null);
 });
 
+test('磁盘左侧线段裁剪后仍可平移，量程变化时重新绘制', () => {
+    const model = new Details();
+    const read = chartReader();
+    const tick = time => {
+        model.recordTotals(time, {disk: {read: Math.min(time, 5) * 400, write: time * 200}}, null);
+        return chartMotion(read('disk', model.diskHistory));
+    };
+    for (let time = 0; time <= 65; time += 5)
+        tick(time);
+    // 左端读速从 400 降到 320，量程改变。下一帧仍在同一量程内。
+    assert.equal(tick(66), null);
+    assert.ok(Math.abs(tick(66.5).shift - 0.5 / 60) < 1e-6);
+});
+
 test('NetHogs 同时读取 TCP 和 UDP，兼容带空格的名字和未归属流量', () => {
     assert.deepEqual(trafficLine('/usr/bin/My App/123/1000\t1.5\t2'), {name: 'My App', pid: 123, up: 1536, down: 2048});
     assert.equal(trafficLine('unknown UDP/0/0 0 1').name, '未归属');

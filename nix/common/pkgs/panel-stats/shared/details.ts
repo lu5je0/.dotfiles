@@ -194,7 +194,7 @@ export class Details {
         const speed = (key: 'read' | 'write') => ids.reduce((sum, id) =>
             sum + Math.max(0, disks[id][key] - previous.disks[id][key]), 0) / elapsed;
         this.disk = {read: speed('read'), write: speed('write')};
-        addPoint(this.diskHistory, time, this.disk);
+        addPoint(this.diskHistory, time, this.disk, true);
         this.append('disk', time, this.disk.write, this.disk.read);
     }
 

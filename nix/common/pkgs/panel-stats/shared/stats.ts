@@ -172,10 +172,17 @@ export function formatMemory(memory?: Memory | null) {
     return memory ? `${gib(memory.used)} / ${gib(memory.total)} GiB` : '– / – GiB';
 }
 
-export function addPoint<T>(history: Timed<T>[], time: number, point: T) {
+const chartSeconds = 60;
+
+export function addPoint<T>(history: Timed<T>[], time: number, point: T, keepEdge = false) {
     history.push({time, ...point});
-    while (time - history[0].time > 60)
+    const start = time - chartSeconds;
+    while (history[0].time < start) {
+        // 固定时间轴需要左边界外的一个点来裁剪线段。整窗没有旧数据时重新起画。
+        if (keepEdge && history.length > 2 && history[1].time > start)
+            break;
         history.shift();
+    }
 }
 
 export function updateUsage(previous: Usage | undefined, history: History, visible: Visibility,
@@ -225,12 +232,20 @@ export function chart<K extends keyof Charts>(kind: K, samples: Charts[K]) {
     if (samples.length < 2)
         return {base, lines};
 
-    const data: Record<string, number>[] = samples;
+    let data: Record<string, number>[] = samples;
     const last = data[data.length - 1];
+    const start = last.time - chartSeconds;
+    if (kind === 'disk' && data[0].time < start) {
+        // 在计算量程前裁剪读写曲线，窗外的峰值不参与缩放。
+        const [a, b] = data;
+        const t = (start - a.time) / (b.time - a.time);
+        data = [{time: start, read: a.read + (b.read - a.read) * t,
+            write: a.write + (b.write - a.write) * t}, ...data.slice(1)];
+    }
     const span = last.time - data[0].time;
     const x = (i: number) => {
         if (kind === 'disk')
-            return 1 - (last.time - data[i].time) / 60;
+            return (data[i].time - start) / chartSeconds;
         if (kind === 'network' && span > 0)
             return (data[i].time - data[0].time) / span;
         return i / (data.length - 1);
