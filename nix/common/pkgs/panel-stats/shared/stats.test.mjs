@@ -1,4 +1,4 @@
-import {Details} from './details.ts';
+import {Details, ranges} from './details.ts';
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
 import {
@@ -248,6 +248,44 @@ test('详情百分比固定五档，风扇按窗口最高转速向上取整，�
     assert.deepEqual(info.at(-1), ['最高', '2200 RPM']);
 });
 
+test('网络详情在各时间窗口左端按原始采样时间裁剪上下行，合并峰值后仍贴边', () => {
+    for (const seconds of ranges) {
+        const model = new Details();
+        model.select('network');
+        const sample = time => {
+            const down = time === 0 ? 400 : 0;
+            model.recordUsage({time, networkTime: time, rates: {down, up: 400 - down}}, {network: true});
+        };
+        for (let time = 0; time < seconds; time += 5)
+            sample(time);
+        for (const offset of [0, 1, 2.5, 5, 6]) {
+            sample(seconds + offset);
+            const t = Math.min(1, offset / 5);
+            const {lines} = model.view(seconds).chart;
+            assert.equal(lines.length, 2);
+            for (const [i, {points}] of lines.entries()) {
+                assert.equal(points[0][0], 0);
+                assert.ok(Math.abs(points[0][1] - (i ? 1 - t : t)) < 1e-9);
+                assert.ok(points[1][0] > 0);
+                assert.equal(points.at(-1)[0], 1);
+            }
+        }
+    }
+});
+
+test('网络详情刚开始采样或中断超过整个窗口时不向左补线', () => {
+    const model = new Details();
+    model.select('network');
+    for (const time of [0, 1, 80, 81]) {
+        model.recordUsage({time, networkTime: time, rates: {down: 2, up: 1}}, {network: true});
+        const {lines} = model.view().chart;
+        if (time === 0 || time === 80)
+            assert.deepEqual(lines, []);
+        else
+            assert.deepEqual(lines.map(line => line.points[0][0]), [59 / 60, 59 / 60]);
+    }
+});
+
 test('下载和上传共用五档刻度，任一方向可抬高上限，峰值移出后延迟缩小，切换窗口立即重算', () => {
     const model = new Details();
     model.select('network');
@@ -268,6 +306,7 @@ test('下载和上传共用五档刻度，任一方向可抬高上限，峰值�
     assert.equal(ticks()[0], '24 MB/s');
     sample(65, 1, 0);
     assert.equal(ticks()[0], '12 MB/s');
+    assert.deepEqual(model.view().chart.lines[0].points[0], [0, 0]);
     assert.equal(ticks(300)[0], '24 MB/s');
     assert.equal(ticks(60)[0], '12 MB/s');
     sample(66, 30e6, 0);
@@ -340,9 +379,42 @@ test('网络上下行排序互相独立，切页后清空流量行，连接页�
     }
     model.select('network', true);
     model.devices(1, {links: [{name: 'en0', wifi: true, speed: 1201}, {name: 'en1', wifi: false, speed: 2500}]}, []);
-    assert.deepEqual(model.view().info.filter(([name]) => name === '协商速率').map(p => p[1]), ['1201 Mbps', '2.5 Gbps']);
+    const {info, infoDividers} = model.view();
+    assert.deepEqual(info.slice(0, 3), [['Wi-Fi', 'en0'], ['网络名称', '–'], ['协商速率', '1201 Mbps']]);
+    assert.deepEqual(info.slice(infoDividers[0], infoDividers[0] + 2), [['以太网', 'en1'], ['协商速率', '2.5 Gbps']]);
     model.select('network', false);
     assert.deepEqual(model.view().rows, []);
+});
+
+test('有协商速率的网口优先，同组保持采样顺序，速率变化时重新分组', () => {
+    const model = new Details();
+    model.select('network');
+    const links = [
+        {name: 'en3', wifi: false}, {name: 'en4', wifi: false, speed: 0},
+        {name: 'en0', wifi: true, speed: 866}, {name: 'en1', wifi: false, speed: 2500},
+        {name: 'en2', wifi: false, speed: -1},
+    ];
+    function order() {
+        const {info, infoDividers} = model.view();
+        return [0, ...infoDividers].map(i => info[i][1]);
+    }
+    model.devices(1, {links}, []);
+    assert.deepEqual(order(), ['en0', 'en1', 'en3', 'en4', 'en2']);
+    model.devices(2, {links: links.map(link => ({...link, speed: link.name === 'en4' ? 100 : 0}))}, []);
+    assert.deepEqual(order(), ['en4', 'en3', 'en0', 'en1', 'en2']);
+});
+
+test('连接信息只在相邻网口之间分隔，网口增减和无线信号行会更新分隔位置', () => {
+    const model = new Details();
+    model.select('network');
+    const a = {name: 'en3', wifi: false}, b = {name: 'en4', wifi: false}, wifi = {name: 'en0', wifi: true};
+    for (const links of [[a, b], [wifi, a, b], [b], []]) {
+        model.devices(1, {links}, []);
+        const {info, infoDividers} = model.view();
+        assert.deepEqual(infoDividers.map(i => info[i][1]), links.slice(1).map(link => link.name));
+        for (const i of infoDividers)
+            assert.equal(info[i - 1][0], '网卡累计');
+    }
 });
 
 test('内存曲线跨面板会话保留，只记实际采样点并淘汰一小时前的历史', () => {

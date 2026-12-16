@@ -1,6 +1,7 @@
 #import "Dashboard.h"
 #import "Login.h"
 #import "Sampler.h"
+#import <CoreLocation/CoreLocation.h>
 #import <QuartzCore/QuartzCore.h>
 
 static NSColor *rgb(unsigned hex) {
@@ -542,6 +543,7 @@ static NSView *groupBox(NSView *body, CGFloat y, CGFloat height) {
 
 @interface DetailCanvas : FlippedView
 @property (nonatomic, copy) NSDictionary *data;
+@property (nonatomic, strong) PanelButton *wifiAccess;
 @property (nonatomic) NSInteger range;
 @property (nonatomic) BOOL network;
 @property (nonatomic, readonly) CGFloat tableTop;
@@ -566,6 +568,17 @@ static void drawText(NSString *text, CGFloat x, CGFloat y, CGFloat width, CGFloa
 }
 
 static const CGFloat tickSize = 10, tickGap = 8, chartPadding = 13;
+static const CGFloat infoDividerHeight = 6 + 1 + 6;
+
+- (CGFloat)infoRowTop:(NSUInteger)index {
+    CGFloat top = self.tableTop + 10 + (([_data[@"cores"] count] + 3) / 4) * 32 + index * 24;
+    for (NSNumber *divider in _data[@"infoDividers"]) {
+        if (divider.unsignedIntegerValue > index)
+            break;
+        top += infoDividerHeight;
+    }
+    return top;
+}
 
 static void drawGraph(NSDictionary *chart, NSRect frame) {
     CGFloat base = [chart[@"base"] doubleValue] * frame.size.height;
@@ -701,17 +714,26 @@ static void drawGraph(NSDictionary *chart, NSRect frame) {
         }
         return;
     }
-    for (NSArray *pair in data[@"info"]) {
+    for (NSUInteger i = 0; i < info.count; i++) {
+        y = [self infoRowTop:i];
+        if ([data[@"infoDividers"] containsObject:@(i)]) {
+            // 文字从行顶起画，分隔线对齐相邻两行文字的中点。
+            [[NSColor.whiteColor colorWithAlphaComponent:0.2] setFill];
+            NSRectFill(NSMakeRect(12, y - infoDividerHeight - 4 + 6, width - 24, 1));
+        }
+        NSArray *pair = info[i];
         BOOL wide = [pair[0] isEqual:@"网卡累计"];
         drawText(pair[0], 12, y, wide ? 82 : 182, 12, [pair[1] length] ? muted : colors[@"link"], NO);
+        if (_wifiAccess && !_wifiAccess.hidden && _wifiAccess.tag == i)
+            continue;
         drawText(pair[1], wide ? 94 : 195, y, width - (wide ? 106 : 207), 12,
                  [pair[0] isEqual:@"协商速率"] ? colors[@"link"] : text, YES);
-        y += 24;
     }
 }
 @end
 
 @implementation Dashboard {
+    CLLocationManager *_wifiLocation;
     NSString *_detailKey;
     BOOL _connection;
     NSInteger _column, _range;
@@ -1105,6 +1127,46 @@ static void drawGraph(NSDictionary *chart, NSRect frame) {
     return 516;
 }
 
+- (void)requestWifiAccess {
+    if (_wifiLocation.authorizationStatus == kCLAuthorizationStatusNotDetermined) {
+        // 菜单栏使用非激活面板，系统授权弹窗需要应用在前台。
+        if (@available(macOS 14.0, *))
+            [NSApp activate];
+        else
+            [NSApp activateIgnoringOtherApps:YES];
+        [_wifiLocation requestWhenInUseAuthorization];
+    } else if (_wifiLocation.authorizationStatus == kCLAuthorizationStatusDenied) {
+        [NSWorkspace.sharedWorkspace openURL:[NSURL URLWithString:@"x-apple.systempreferences:com.apple.preference.security?Privacy_LocationServices"]];
+    }
+}
+
+- (void)updateWifiAccess {
+    NSInteger row = [_canvas.data[@"missingSsidRow"] integerValue];
+    if (row < 0) {
+        _canvas.wifiAccess.hidden = YES;
+        return;
+    }
+    if (!_wifiLocation)
+        _wifiLocation = [CLLocationManager new];
+    CLAuthorizationStatus status = _wifiLocation.authorizationStatus;
+    if (status == kCLAuthorizationStatusAuthorized) {
+        _canvas.wifiAccess.hidden = YES;
+        return;
+    }
+    if (!_canvas.wifiAccess) {
+        _canvas.wifiAccess = button(_canvas, NSZeroRect, @"", self, @selector(requestWifiAccess));
+        _canvas.wifiAccess.plain = YES;
+    }
+    PanelButton *access = _canvas.wifiAccess;
+    access.hidden = NO;
+    access.tag = row;
+    access.enabled = status != kCLAuthorizationStatusRestricted;
+    access.contentTintColor = colors[access.enabled ? @"link" : @"muted"];
+    access.title = status == kCLAuthorizationStatusNotDetermined ? @"授权定位以显示名称" :
+        status == kCLAuthorizationStatusDenied ? @"打开定位设置 ↗" : @"定位权限受限";
+    access.frame = NSMakeRect(_width - 128, [_canvas infoRowTop:row] - 3, 122, 22);
+}
+
 - (void)renderDetail {
     NSDictionary *data = [_model invokeMethod:@"view" withArguments:@[
         @(_range), _detailSearch.stringValue ?: @"", @(_column), @(_canvas.rowCount)]].toDictionary;
@@ -1112,6 +1174,8 @@ static void drawGraph(NSDictionary *chart, NSRect frame) {
         return;
     _canvas.range = _range;
     _canvas.data = data;
+    if (_connection)
+        [self updateWifiAccess];
     _canvas.needsDisplay = YES;
     if (_rows.count) {
         _cpuName.stringValue = data[@"cpuName"];
@@ -1126,7 +1190,8 @@ static void drawGraph(NSDictionary *chart, NSRect frame) {
         _status.stringValue = _canvas.network ? [@"TCP + UDP    " stringByAppendingString:data[@"status"]] : data[@"status"];
     } else {
         _status.stringValue = @"实时监控";
-        height = MAX(height, (_connection ? 248 : 210) + 20 + [data[@"info"] count] * 24 +
+        height = MAX(height, _canvas.tableTop + 20 + [data[@"info"] count] * 24 +
+            [data[@"infoDividers"] count] * infoDividerHeight +
             (([data[@"cores"] count] + 3) / 4) * 32 + ([data[@"pressure"] isKindOfClass:NSDictionary.class] ? 36 : 0));
     }
     [_canvas setFrameSize:NSMakeSize(_width, height)];

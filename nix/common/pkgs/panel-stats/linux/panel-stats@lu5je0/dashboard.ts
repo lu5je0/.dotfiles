@@ -413,7 +413,7 @@ class DetailPage {
     private fields: St.BoxLayout;
     private coreGrid: St.BoxLayout;
     private cores: [St.Label, St.DrawingArea][] = [];
-    private info: [St.Label, St.Label][] = [];
+    private info: [St.BoxLayout, St.Label, St.Label][] = [];
     private table: St.BoxLayout;
     private sort: St.Button[];
     private cells: St.Label[][] = [];
@@ -572,10 +572,11 @@ class DetailPage {
             const row = box(this.fields, 'height: 25px; spacing: 6px;');
             const name = label(row, '', 'font-size: 12px;');
             name.x_expand = true;
-            this.info.push([name, detail(row, '')]);
+            this.info.push([row, name, detail(row, '')]);
         }
-        this.info.forEach(([name, value], i) => {
-            name.get_parent()!.visible = i < fields.length;
+        this.info.forEach(([row, name, value], i) => {
+            row.visible = i < fields.length;
+            row.style_class = data.infoDividers.includes(i) ? 'stats-link-start' : '';
             [name.text, value.text] = fields[i] ?? ['', ''];
             name.style = 'font-size: 12px;' + (value.text ? '' : BOLD + 'color: ' + COLORS.link + ';');
             value.style = 'color: ' + (name.text === '协商速率' ? COLORS.link : COLORS.text) + ';';

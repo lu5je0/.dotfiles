@@ -174,9 +174,9 @@ export function formatMemory(memory?: Memory | null) {
 
 const chartSeconds = 60;
 
-export function addPoint<T>(history: Timed<T>[], time: number, point: T, keepEdge = false) {
+export function addPoint<T>(history: Timed<T>[], time: number, point: T, keepEdge = false, seconds = chartSeconds) {
     history.push({time, ...point});
-    const start = time - chartSeconds;
+    const start = time - seconds;
     while (history[0].time < start) {
         // 固定时间轴需要左边界外的一个点来裁剪线段。整窗没有旧数据时重新起画。
         if (keepEdge && history.length > 2 && history[1].time > start)

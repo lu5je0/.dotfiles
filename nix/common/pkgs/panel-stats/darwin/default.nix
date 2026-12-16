@@ -3,6 +3,7 @@
   esbuild,
   typescript,
   libicns,
+  rcodesign,
   resvg,
   src,
   makeWrapper,
@@ -19,6 +20,7 @@ stdenv.mkDerivation {
     typescript
     libicns
     makeWrapper
+    rcodesign
     resvg
   ];
 
@@ -35,7 +37,7 @@ stdenv.mkDerivation {
     tsc -p darwin
     esbuild darwin/model.ts --bundle --format=iife --global-name=PanelStats \
       --platform=neutral --target=es2022 --outfile=darwin/panel-stats.js
-    $CC -O2 -Wall -fobjc-arc -weak-lIOReport -framework AppKit -framework CoreWLAN -framework QuartzCore -framework SystemConfiguration -framework IOKit -framework JavaScriptCore \
+    $CC -O2 -Wall -fobjc-arc -weak-lIOReport -framework AppKit -framework CoreWLAN -framework CoreLocation -framework QuartzCore -framework SystemConfiguration -framework IOKit -framework JavaScriptCore \
       darwin/main.m darwin/Login.m darwin/Dashboard.m darwin/Sampler.m darwin/Sensors.m -o panel-stats
     runHook postBuild
   '';
@@ -59,6 +61,11 @@ stdenv.mkDerivation {
     cp panel-stats "$app/MacOS/"
     makeWrapper "$app/MacOS/panel-stats" "$out/bin/panel-stats"
     runHook postInstall
+  '';
+
+  # 在可执行文件完成修整后，将定位用途说明和应用标识一起签入应用包。
+  postFixup = ''
+    rcodesign sign "$out/Applications/Panel Stats.app"
   '';
 
   meta = {

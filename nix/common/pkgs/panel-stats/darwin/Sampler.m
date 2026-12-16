@@ -322,10 +322,6 @@ static NSArray *readLinks(void) {
                 double speed = [[text substringWithRange:[media rangeAtIndex:1]] doubleValue];
                 link[@"speed"] = @(speed * ([media rangeAtIndex:2].length ? 1000 : 1));
             }
-            if ([text containsString:@"full-duplex"])
-                link[@"duplex"] = @"全双工";
-            else if ([text containsString:@"half-duplex"])
-                link[@"duplex"] = @"半双工";
         }
         [links addObject:link];
     }

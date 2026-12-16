@@ -245,11 +245,6 @@ def connections():
             link.update(wireless(output("/run/current-system/sw/bin/iw", "dev", name, "link")))
         else:
             link["speed"] = number(path / "speed")
-            try:
-                mode = (path / "duplex").read_text().strip()
-                link["duplex"] = {"full": "全双工", "half": "半双工"}.get(mode)
-            except OSError:
-                pass
         links.append(link)
     return links
 

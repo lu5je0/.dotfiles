@@ -7,7 +7,7 @@ import type {Card, Charts, CpuCounters, DiskCounters, DiskRates, Gpu, Process, R
 export type Traffic = {name: string; pid: number; up: number; down: number};
 export type Link = {
     name: string; wifi: boolean; ssid?: string; address?: string; gateway?: string;
-    speed?: number; signal?: number; duplex?: string;
+    speed?: number; signal?: number;
 };
 export type Extra = {
     cores?: CpuCounters[];
@@ -29,8 +29,12 @@ const pct = (n: Reading) => n == null ? '–' : n + '%';
 const rate = (n: Reading) => n == null ? '–' : formatRate(n);
 const pressureColors = [COLORS.memory, '#ffda55', COLORS.warning];
 
+function hasLinkSpeed(speed?: number): speed is number {
+    return speed != null && Number.isFinite(speed) && speed > 0;
+}
+
 export function linkSpeed(speed?: number) {
-    if (!speed || speed <= 0)
+    if (!hasLinkSpeed(speed))
         return '–';
     return speed >= 1000 && speed % 100 === 0 ? speed / 1000 + ' Gbps' : speed + ' Mbps';
 }
@@ -42,9 +46,10 @@ function graph(series: Point[], seconds: number, kind: Card | 'pressure', color:
     const isRate = kind === 'network' || kind === 'disk';
     const start = (time ?? 0) - seconds;
     const points: Point[] = [];
-    for (let i = series.length - 1; i >= 0 && series[i].time >= start; i--) {
+    let first = series.length;
+    while (first > 0 && series[first - 1].time >= start) {
         const prev = points.at(-1);
-        const sample = series[i];
+        const sample = series[--first];
         // 同一像素保留峰值，避免长窗口漏掉短时压力和流量尖峰。
         if (prev && prev.time - sample.time < seconds / 360) {
             points[points.length - 1] = {time: prev.time, a: Math.max(prev.a, sample.a), b: Math.max(prev.b, sample.b)};
@@ -72,6 +77,17 @@ function graph(series: Point[], seconds: number, kind: Card | 'pressure', color:
     const ticks: {text: string; color: string}[] = [];
     const lines: Plot['lines'] = [];
     const high = limit();
+    // 用合并前的相邻采样裁剪左端，窗外峰值不参与量程计算。
+    if (kind === 'network' && points.length >= 2 && points[0].time > start) {
+        const left = series[first - 1], right = series[first];
+        if (right.time === start) {
+            points.unshift(right);
+        } else if (left && right.time - left.time <= seconds) {
+            const t = (start - left.time) / (right.time - left.time);
+            const edge = (key: 'a' | 'b') => Math.min(high, left[key] + (right[key] - left[key]) * t);
+            points.unshift({time: start, a: edge('a'), b: edge('b')});
+        }
+    }
     if (kind !== 'pressure') {
         const {scale, unit} = rateUnit(high);
         for (let i = 4; i >= 0; i--) {
@@ -160,9 +176,7 @@ export class Details {
         const series = this.history.get(key) ?? [];
         if (time <= (series.at(-1)?.time ?? -Infinity))
             return;
-        series.push({time, a, b});
-        while (time - series[0].time > 3600)
-            series.shift();
+        addPoint(series, time, {a, b}, key === 'network', 3600);
         this.history.set(key, series);
     }
 
@@ -240,17 +254,27 @@ export class Details {
         const series = this.history.get(key) ?? [];
         const chart = graph(series, seconds, key, tint, other, this.limits);
         const info: Pair[] = [];
+        const infoDividers: number[] = [];
+        let missingSsidRow = -1;
         let primary = '', secondary = '', note = '';
         let pressure: Plot | undefined;
         if (net) {
             primary = '↓ ' + rate(rates?.down);
             secondary = '↑ ' + rate(rates?.up);
             if (this.connection) {
-                for (const link of d.links ?? []) {
+                const links = (d.links ?? []).slice().sort((a, b) =>
+                    Number(hasLinkSpeed(b.speed)) - Number(hasLinkSpeed(a.speed)));
+                for (const link of links) {
+                    if (info.length)
+                        infoDividers.push(info.length);
                     const counters = network?.get(link.name);
-                    info.push([link.wifi ? 'Wi-Fi' : '以太网', link.name],
-                        [link.wifi ? '网络名称' : '双工模式', (link.wifi ? link.ssid : link.duplex) || '–'],
-                        ['协商速率', linkSpeed(link.speed)], ['本机 IP', link.address || '–'], ['网关', link.gateway || '–']);
+                    info.push([link.wifi ? 'Wi-Fi' : '以太网', link.name]);
+                    if (link.wifi) {
+                        if (!link.ssid && missingSsidRow < 0 && (hasLinkSpeed(link.speed) || link.signal))
+                            missingSsidRow = info.length;
+                        info.push(['网络名称', link.ssid || '–']);
+                    }
+                    info.push(['协商速率', linkSpeed(link.speed)], ['本机 IP', link.address || '–'], ['网关', link.gateway || '–']);
                     if (link.wifi)
                         info.push(['信号强度', link.signal ? link.signal + ' dBm' : '–']);
                     info.push(['网卡累计', '↓ ' + formatBytes(counters?.rx) + '    ↑ ' + formatBytes(counters?.tx)]);
@@ -322,7 +346,7 @@ export class Details {
         const count = matches.length > limit ? '前 ' + limit + ' / ' + matches.length : String(matches.length);
         const status = this.message || (matches.length ? count + ' 个进程' :
             term ? '没有匹配的进程' : net ? '暂无进程流量' : '正在读取进程…');
-        return {chart, pressure, primary, secondary, tint, other: other ?? COLORS.muted, info, note, table,
+        return {chart, pressure, primary, secondary, tint, other: other ?? COLORS.muted, info, infoDividers, missingSsidRow, note, table,
             cpuName: key === 'cpu' ? d.cpuName ?? '' : '',
             cores: key === 'cpu' ? this.cores.map(n => n ?? -1) : [], columns, rows, status};
     }

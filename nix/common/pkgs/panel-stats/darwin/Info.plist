@@ -8,6 +8,10 @@
     <key>CFBundleName</key><string>Panel Stats</string>
     <key>CFBundlePackageType</key><string>APPL</string>
     <key>CFBundleVersion</key><string>2</string>
+    <key>NSLocationUsageDescription</key>
+    <string>仅用于在网络详情中显示当前 Wi-Fi 名称，不读取或保存地理位置。</string>
+    <key>NSLocationWhenInUseUsageDescription</key>
+    <string>仅用于在网络详情中显示当前 Wi-Fi 名称，不读取或保存地理位置。</string>
     <key>LSUIElement</key><true/>
     <key>LSMultipleInstancesProhibited</key><true/>
 </dict>

@@ -56,6 +56,26 @@ test('切换网卡、关闭监控项和重新开启时不产生流量尖峰', ()
     assert.equal(card(model, 'network').chart.lines.length, 0);
 });
 
+test('仅在已连接的 Wi-Fi 缺少名称时标记授权入口，重新采样后显示实际名称', () => {
+    const model = createModel();
+    model.select('network');
+    const ethernet = {name: 'en3', wifi: false, speed: 1000};
+    const wifi = {name: 'en0', wifi: true};
+    model.details({links: [ethernet, wifi]}, 1);
+    assert.equal(model.view().missingSsidRow, -1);
+    model.details({links: [ethernet, {...wifi, speed: 1200}]}, 2);
+    const {info, missingSsidRow, infoDividers} = model.view();
+    assert.equal(missingSsidRow, infoDividers[0] + 1);
+    assert.deepEqual(info[missingSsidRow], ['网络名称', '–']);
+    model.details({links: [ethernet, {...wifi, speed: 1200, ssid: '工作室 Wi-Fi'}]}, 3);
+    assert.equal(model.view().missingSsidRow, -1);
+    assert.deepEqual(model.view().info[missingSsidRow], ['网络名称', '工作室 Wi-Fi']);
+    model.details({links: [{...wifi, signal: -52}]}, 4);
+    assert.equal(model.view().missingSsidRow, 1);
+    model.select('network', false);
+    assert.equal(model.view().missingSsidRow, -1);
+});
+
 test('网速卡片与详情使用相同的颜色、方向和量程，累计流量先下载后上传', () => {
     const model = createModel();
     model.usage({network: {en0: {rx: 0, tx: 0}}}, 1, 1, true);
