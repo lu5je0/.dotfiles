@@ -1,8 +1,8 @@
 #import <AppKit/AppKit.h>
 #import <JavaScriptCore/JavaScriptCore.h>
 
-@interface RingView : NSView
-- (instancetype)initWithButton:(NSStatusBarButton *)button rings:(NSArray *)rings width:(CGFloat)width;
+@interface RingIcon : NSObject
+- (instancetype)initWithButton:(NSStatusBarButton *)button width:(CGFloat)width;
 - (void)showRings:(NSArray *)rings theme:(NSString *)theme animated:(BOOL)animated;
 @end
 

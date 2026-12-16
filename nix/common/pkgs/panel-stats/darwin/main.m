@@ -53,7 +53,7 @@ static NSPoint menuAnchor(NSStatusBarButton *button) {
     NSString *_statusTheme, *_samplingPage;
     JSValue *_model;
     NSDictionary *_last;
-    RingView *_rings;
+    RingIcon *_rings;
     PanelSensors *_sensors;
     BOOL _reading, _closing;
     NSUInteger _transition, _generation, _tick;
@@ -84,7 +84,7 @@ static NSPoint menuAnchor(NSStatusBarButton *button) {
     _item = [NSStatusBar.systemStatusBar statusItemWithLength:NSSquareStatusItemLength];
     _item.button.target = self;
     _item.button.action = @selector(toggle);
-    _rings = [[RingView alloc] initWithButton:_item.button rings:[self ringTargets] width:[_model[@"width"] toDouble]];
+    _rings = [[RingIcon alloc] initWithButton:_item.button width:[_model[@"width"] toDouble]];
 
     __weak PanelStats *weakSelf = self;
     _dashboard = [[Dashboard alloc] initWithModel:_model onChange:^(BOOL save) {
@@ -220,7 +220,8 @@ static NSPoint menuAnchor(NSStatusBarButton *button) {
 - (void)updateRings:(NSDictionary *)values {
     if ([_last isEqual:values])
         return;
-    BOOL animate = _last && (_item.button.window.occlusionState & NSWindowOcclusionStateVisible);
+    BOOL animate = _last && (_item.button.window.occlusionState & NSWindowOcclusionStateVisible) &&
+        !NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion;
     _last = values;
     [_item.button setAccessibilityLabel:values[@"label"]];
     _item.button.toolTip = values[@"label"];
