@@ -1,13 +1,5 @@
--- 这个 patch 的目的：
--- 1) 未命名 buffer（[No Name]）的 bufname 为空。某些 LSP 仍会返回它的诊断，
---    但 Neovim 处理诊断时走的是 URI -> fname -> bufadd/bufexists 这条链路，
---    空名字无法映射回原 buffer，导致诊断丢失。
--- 2) 给未命名 buffer 生成稳定的虚拟 URI：
---      file:///tmp/nvim-untitled-buffer/untitled-<bufnr>
---    再通过 bufadd/bufexists 把这个虚拟路径反查回原未命名 buffer。
--- 3) 注意：Neovim 里 bufnr=0 表示“当前 buffer”，不是字面值 0。
---    如果按 0 处理，LSP 请求（如 outline 的 documentSymbol）会发错 URI
---    （untitled-0），从而出现无结果。
+-- Neovim 0.13 的 LSP 通过 vim.uri.from_buf 生成文档 URI，未命名 buffer 默认共用 file://。
+-- 用实际 buffer 编号构造独立 URI，再由 bufadd/bufexists 将诊断映射回原 buffer。
 
 if vim.g._fix_untitled_file_diagnostic_applied then
   return
@@ -27,7 +19,7 @@ local function is_untitled_buf(bufnr)
 end
 
 local function untitled_uri(bufnr)
-  return vim.uri_from_fname(untitled_prefix .. bufnr)
+  return vim.uri.from_fname(untitled_prefix .. bufnr)
 end
 
 local function parse_untitled_bufnr(fname)
@@ -41,14 +33,16 @@ local function parse_untitled_bufnr(fname)
   return nil
 end
 
-local old_uri_from_bufnr = vim.uri_from_bufnr
-vim.uri_from_bufnr = function(bufnr)
+local old_from_buf = vim.uri.from_buf
+vim.uri.from_buf = function(bufnr)
   bufnr = normalize_bufnr(bufnr)
   if is_untitled_buf(bufnr) then
     return untitled_uri(bufnr)
   end
-  return old_uri_from_bufnr(bufnr)
+  return old_from_buf(bufnr)
 end
+-- 旧接口可能在补丁加载前已缓存原函数。
+vim.uri_from_bufnr = vim.uri.from_buf
 
 local old_bufadd = vim.fn.bufadd
 vim.fn.bufadd = function(fname)
