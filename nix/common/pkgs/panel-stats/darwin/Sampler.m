@@ -1,5 +1,6 @@
 #import "Sampler.h"
 #import <IOKit/IOKitLib.h>
+#import <IOKit/IOKitKeys.h>
 #import <libproc.h>
 #import <CoreWLAN/CoreWLAN.h>
 #import <sys/resource.h>
@@ -193,6 +194,43 @@ static NSString *cpuName(void) {
     return name;
 }
 
+// 只按明确的逻辑 CPU 编号匹配类型，不能从枚举顺序推断性能核和能效核。
+static NSArray *coreTypes(void) {
+    static NSArray *types;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        io_registry_entry_t cpus = IORegistryEntryFromPath(kIOMainPortDefault, "IODeviceTree:/cpus");
+        if (!cpus)
+            return;
+        io_iterator_t children = 0;
+        kern_return_t status = IORegistryEntryGetChildIterator(cpus, kIODeviceTreePlane, &children);
+        IOObjectRelease(cpus);
+        if (status != KERN_SUCCESS)
+            return;
+        NSMutableDictionary *byID = [NSMutableDictionary dictionary];
+        io_registry_entry_t child;
+        while ((child = IOIteratorNext(children))) {
+            NSNumber *index = CFBridgingRelease(IORegistryEntryCreateCFProperty(child, CFSTR("logical-cpu-id"), NULL, 0));
+            NSData *type = CFBridgingRelease(IORegistryEntryCreateCFProperty(child, CFSTR("cluster-type"), NULL, 0));
+            IOObjectRelease(child);
+            if ([index isKindOfClass:NSNumber.class] && [type isKindOfClass:NSData.class] && type.length) {
+                char kind = *(const char *)type.bytes;
+                if (kind == 'P' || kind == 'E')
+                    byID[index] = kind == 'P' ? @"P" : @"E";
+            }
+        }
+        IOObjectRelease(children);
+        NSMutableArray *ordered = [NSMutableArray array];
+        for (NSUInteger i = 0; i < byID.count; ++i) {
+            if (!byID[@(i)])
+                return;
+            [ordered addObject:byID[@(i)]];
+        }
+        types = ordered;
+    });
+    return types;
+}
+
 static void readCores(NSMutableDictionary *result) {
     mach_port_t host = mach_host_self();
     natural_t count = 0;
@@ -211,6 +249,9 @@ static void readCores(NSMutableDictionary *result) {
     }
     vm_deallocate(mach_task_self(), (vm_address_t)buffer, length * sizeof(integer_t));
     result[@"cores"] = cores;
+    NSArray *types = coreTypes();
+    if (types.count == count)
+        result[@"coreTypes"] = types;
 }
 
 static void readSwapAndPressure(NSMutableDictionary *result) {
@@ -352,7 +393,7 @@ NSMutableDictionary *ReadTotals(BOOL disk, BOOL gpu) {
     return result;
 }
 
-NSMutableDictionary *ReadDetails(BOOL disk, BOOL gpu, BOOL processes, NSString *page) {
+NSMutableDictionary *ReadDetails(BOOL cpu, BOOL disk, BOOL gpu, BOOL processes, NSString *page) {
     NSMutableDictionary *result = ReadTotals(disk, gpu);
     if (disk) {
         struct statfs fs;
@@ -361,10 +402,10 @@ NSMutableDictionary *ReadDetails(BOOL disk, BOOL gpu, BOOL processes, NSString *
             result[@"total"] = @(fs.f_blocks * fs.f_bsize);
         }
     }
-    if ([page isEqual:@"cpu"]) {
-        result[@"cpuName"] = cpuName();
+    if (cpu)
         readCores(result);
-    }
+    if ([page isEqual:@"cpu"])
+        result[@"cpuName"] = cpuName();
     if ([page isEqual:@"memory"]) {
         [result addEntriesFromDictionary:memoryHardware()];
         readSwapAndPressure(result);

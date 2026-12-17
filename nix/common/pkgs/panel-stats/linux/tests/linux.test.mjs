@@ -3,7 +3,7 @@ import {test} from 'node:test';
 import {Details} from '../../shared/details.ts';
 import {chartReader, cpuUsage, formatBytes, formatCpu, formatGpu, networkRates, ringTargets} from '../../shared/stats.ts';
 import {
-    chartMotion, cpuCounters, cpuMHz, diskCounters, memoryUsage, networkCounters, packageWatts, ringSteps, trafficLine,
+    chartMotion, cpuBars, cpuCounters, cpuMHz, diskCounters, memoryUsage, networkCounters, packageWatts, ringSteps, trafficLine,
 } from '../panel-stats@lu5je0/linux.ts';
 
 test('磁盘速率只统计同一物理整盘，按每扇区 512 字节计算', () => {
@@ -49,11 +49,24 @@ test('首次采样、读取失败、时间过短或计数器重置时不显示�
 test('CPU 频率取有效核心的均值，缺少读数时保留单位', () => {
     assert.equal(cpuMHz('cpu MHz\t: 1500.00\ncpu MHz : 2500.5\ncpu MHz : 0\n'), 2000.25);
     assert.equal(cpuMHz('processor : 0\n'), null);
-    assert.deepEqual(formatCpu(), ['–%', '– °C · – GHz · – W']);
-    assert.deepEqual(formatCpu(18, 41600, null), ['18%', '42 °C · – GHz · – W']);
-    assert.deepEqual(formatCpu(18, 41600, 32.48, 1852), ['18%', '42 °C · 1.85 GHz · 32.5 W']);
-    assert.deepEqual(formatCpu(100, null, 0), ['100%', '– °C · – GHz · 0.0 W']);
-    assert.deepEqual(formatCpu(0, NaN, Infinity, NaN), ['0%', '– °C · – GHz · – W']);
+    assert.equal(formatCpu().detail, '– °C · – GHz · – W');
+    assert.equal(formatCpu(18, 41600, null).detail, '42 °C · – GHz · – W');
+    assert.deepEqual(formatCpu(18, 41600, 32.48, 1852), {busy: '18%', temperature: '42 °C', frequency: '1.85 GHz',
+        power: '32.5 W', detail: '42 °C · 1.85 GHz · 32.5 W'});
+    assert.equal(formatCpu(100, null, 0).detail, '– °C · – GHz · 0.0 W');
+    assert.equal(formatCpu(0, NaN, Infinity, NaN).detail, '– °C · – GHz · – W');
+});
+
+test('核心柱按插槽和物理核分组，保留每个线程的占用，能效核单列', () => {
+    const ids = [0, 1, 2, 3, 6];
+    const info = ids.map(i => `processor : ${i}\nphysical id : ${i % 2}\ncore id : ${i === 6 ? 1 : 0}`).join('\n\n');
+    const stat = n => ids.map(i => `cpu${i} ${n * i} 0 0 ${n * (10 - i)} 0 0 0 0`).join('\n');
+    const bars = cpuBars(stat(1), stat(2), info, '4-6');
+    assert.deepEqual(bars.map(b => b.busy), [0, 20, 10, 30, 60]);
+    assert.deepEqual(bars.map(b => b.core), [0, 0, 1, 1, 2]);
+    assert.deepEqual(bars.map(b => b.efficiency), [false, false, false, false, true]);
+    assert.equal(cpuBars('', stat(2), '')[4].core, 4);
+    assert.deepEqual(cpuBars('', '', ''), []);
 });
 
 test('内存按 MemAvailable 计算，缺失读数不显示虚假的满载', () => {

@@ -181,15 +181,6 @@ def memory_hardware():
     return memory_spec(read_text(Path("/run/udev/data/+dmi:id")))
 
 
-def core_counters(text):
-    cores = []
-    for line in text.splitlines():
-        if re.match(r"cpu\d+ ", line):
-            user, nice, system, idle, wait, irq, softirq, steal = map(int, line.split()[1:9])
-            cores.append(dict(user=user + nice, system=system + irq + softirq + steal, idle=idle + wait))
-    return cores
-
-
 def memory_details(text):
     values = {name: int(kb) * 1024 for name, kb in re.findall(r"^(\w+):\s+(\d+) kB", text, re.M)}
     return dict(cached=values.get("Cached"), swap=values.get("SwapTotal", 0) - values.get("SwapFree", 0))
@@ -270,7 +261,6 @@ def samples(enabled, requests):
             mv = number(path) if path else None
             if mv and 0 < mv < 3000:
                 sample["cpuVolts"] = mv / 1000
-            sample["cores"] = core_counters(Path("/proc/stat").read_text())
         elif page == "memory":
             sample.update(memory_hardware())
             sample.update(memory_details(Path("/proc/meminfo").read_text()))

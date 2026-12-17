@@ -12,7 +12,7 @@ import type {History, Reading, Ring, Theme, Usage} from '../../shared/types.ts';
 import type {EnergySample} from './linux.ts';
 import {canAnimate, Dashboard} from './dashboard.ts';
 
-import {cpuCounters, cpuMHz, diskCounters, memoryUsage, networkCounters, packageWatts, ringSteps} from './linux.ts';
+import {cpuBars, cpuCounters, cpuMHz, diskCounters, memoryUsage, networkCounters, packageWatts, ringSteps} from './linux.ts';
 import {RING_WIDTH, ringFrame, ringTargets, samplingPlan, updateUsage} from '../../shared/stats.ts';
 
 Gio._promisify(Gio.File.prototype, 'load_contents_async');
@@ -49,14 +49,15 @@ async function readNumber(path: string | null, cancellable: Gio.Cancellable) {
 }
 
 async function cpuSensors(cancellable: Gio.Cancellable) {
-    const [hwmon, rapl] = await Promise.all([
+    const [hwmon, rapl, atomCPUs] = await Promise.all([
         findSensor('/sys/class/hwmon', /^hwmon\d+$/, ['coretemp', 'k10temp', 'zenpower'], cancellable)
             .catch(() => null),
         findSensor('/sys/class/powercap', /^intel-rapl:\d+$/, ['package-0'], cancellable)
             .catch(() => null),
+        read('/sys/devices/cpu_atom/cpus', cancellable).catch(() => ''),
     ]);
     return {
-        temperature: hwmon && `${hwmon}/temp1_input`,
+        atomCPUs, temperature: hwmon && `${hwmon}/temp1_input`,
         energy: rapl && `${rapl}/energy_uj`,
         range: rapl ? await readNumber(`${rapl}/max_energy_range_uj`, cancellable) : null,
     };
@@ -146,6 +147,8 @@ class Indicator {
     private _panelMemory: Reading;
     private _history: History = {cpu: [], network: []};
     private _sample?: Usage;
+    private _stat = '';
+    private _previousStat = '';
     private _sensors: Sensors | null = null;
     private _sensorPaths?: ReturnType<typeof cpuSensors>;
     private _cancellable = new Gio.Cancellable();
@@ -243,9 +246,9 @@ class Indicator {
         if (sensors !== this._sensors)
             return;
 
-        const [temperature, frequency, current] = await Promise.all([
+        const [temperature, info, current] = await Promise.all([
             readNumber(paths.temperature, cancellable),
-            read('/proc/cpuinfo', cancellable).then(cpuMHz).catch(() => null),
+            read('/proc/cpuinfo', cancellable).catch(() => ''),
             readNumber(paths.energy, cancellable).then(energy =>
                 energy === null ? null : {energy, time: GLib.get_monotonic_time()}),
         ]);
@@ -256,7 +259,8 @@ class Indicator {
         sensors.previous = current;
         sensors.reading = false;
         if (this._sample)
-            this._details.update(this._sample, temperature, watts, frequency);
+            this._details.update(this._sample, temperature, watts, cpuMHz(info),
+                cpuBars(this._previousStat, this._stat, info, paths.atomCPUs));
     }
 
     async _refresh(cancellable: Gio.Cancellable) {
@@ -282,6 +286,9 @@ class Indicator {
             if (cancellable.is_cancelled())
                 return;
 
+            // 复用双环已读取的两帧，只在展开时解析各逻辑 CPU 的计数。
+            this._previousStat = this._stat;
+            this._stat = visible.cpu ? stat : '';
             this._sample = updateUsage(previous, this._history, visible, plan, {
                 time: GLib.get_monotonic_time() / 1e6,
                 counters: stat ? cpuCounters(stat) : null,

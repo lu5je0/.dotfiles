@@ -194,12 +194,53 @@ static NSTextField *label(NSView *parent, NSRect frame, CGFloat size, BOOL bold)
 
 static NSTimeInterval transitionDuration;
 
+static const CGFloat coreSectionHeight = 106;
+
+static void updateCoreBars(CALayer *plot, NSArray *bars, BOOL animate) {
+    CGFloat width = CGRectGetWidth(plot.bounds), height = CGRectGetHeight(plot.bounds);
+    [CATransaction begin];
+    [CATransaction setDisableActions:YES];
+    if (plot.sublayers.count != bars.count) {
+        plot.sublayers = nil;
+        animate = NO;
+    }
+    for (NSUInteger i = 0; i < bars.count; i++) {
+        NSDictionary *bar = bars[i];
+        CALayer *track;
+        if (i < plot.sublayers.count) {
+            track = plot.sublayers[i];
+        } else {
+            track = [CALayer layer];
+            track.masksToBounds = YES;
+            track.backgroundColor = [rgb(0xd5e6fa) colorWithAlphaComponent:0.13].CGColor;
+            CALayer *fill = [CALayer layer];
+            fill.anchorPoint = CGPointMake(0, 1);
+            fill.position = CGPointMake(0, height);
+            fill.backgroundColor = [rgb(0xe4edf7) colorWithAlphaComponent:0.94].CGColor;
+            [track addSublayer:fill];
+            [plot addSublayer:track];
+        }
+        CGFloat w = width * [bar[@"width"] doubleValue];
+        track.frame = CGRectMake(width * [bar[@"x"] doubleValue], 0, w, height);
+        track.cornerRadius = MIN(w / 3, height > 30 ? 2.4 : 1.3);
+    }
+    [CATransaction setDisableActions:!animate || NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion];
+    [CATransaction setAnimationDuration:transitionDuration];
+    [CATransaction setAnimationTimingFunction:[CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseOut]];
+    for (NSUInteger i = 0; i < bars.count; i++) {
+        CALayer *track = plot.sublayers[i];
+        CGFloat h = height * [bars[i][@"busy"] doubleValue] / 100;
+        track.sublayers.firstObject.bounds = CGRectMake(0, 0, CGRectGetWidth(track.bounds), h);
+    }
+    [CATransaction commit];
+}
+
 @interface Card : FlippedView
 @property (nonatomic, strong) NSDictionary *data;
 @end
 
 @implementation Card {
-    NSTextField *_title, *_value, *_detail, *_down;
+    NSTextField *_title, *_value, *_detail, *_leading, *_center;
     NSImageView *_icon;
     CALayer *_plot;
 }
@@ -220,9 +261,8 @@ static NSTimeInterval transitionDuration;
         _value.alignment = NSTextAlignmentRight;
         _detail = label(self, NSMakeRect(9, 53, width - 18, 17), 11, NO);
         _detail.allowsDefaultTighteningForTruncation = YES;
-        _down = label(self, _detail.frame, 11, NO);
-        _down.alignment = NSTextAlignmentLeft;
-        _down.textColor = colors[@"down"];
+        _leading = label(self, _detail.frame, 11, NO);
+        _leading.alignment = NSTextAlignmentLeft;
     }
     return self;
 }
@@ -233,15 +273,28 @@ static NSTimeInterval transitionDuration;
         _icon.image = [NSImage imageNamed:key];
         NSString *surface = [key isEqual:@"cpu"] ? @"cpuCard" : [key isEqual:@"memory"] ? @"memoryCard" : @"card";
         self.layer.backgroundColor = colors[surface].CGColor;
+        BOOL cpu = [key isEqual:@"cpu"];
         BOOL network = [key isEqual:@"network"];
-        _detail.alignment = network ? NSTextAlignmentRight : NSTextAlignmentLeft;
+        _leading.textColor = colors[network ? @"down" : @"muted"];
+        _detail.alignment = [data[@"leading"] length] ? NSTextAlignmentRight : NSTextAlignmentLeft;
         _detail.textColor = colors[network ? @"network" : @"muted"];
-        if (network) {
+        if (cpu) {
+            _value.font = [NSFont monospacedDigitSystemFontOfSize:11 weight:NSFontWeightMedium];
+            _value.frame = NSMakeRect(61, 9, NSWidth(self.bounds) - 71, 18);
+            _value.allowsDefaultTighteningForTruncation = YES;
+            _plot.frame = CGRectMake(11, 29, NSWidth(self.bounds) - 22, 23);
+        } else if (network) {
             _value.font = [NSFont systemFontOfSize:12.5 weight:NSFontWeightMedium];
             [_value setFrameOrigin:NSMakePoint(63, 9)];
+        } else if ([key isEqual:@"gpu"]) {
+            _center = label(self, _detail.frame, 11, NO);
+            _center.alignment = NSTextAlignmentCenter;
+            _center.textColor = colors[@"muted"];
         }
     }
-    if (data[@"chart"] && ![_data[@"chart"][@"time"] isEqual:data[@"chart"][@"time"]])
+    if (data[@"cores"])
+        updateCoreBars(_plot, data[@"cores"], self.window.visible);
+    else if (data[@"chart"] && ![_data[@"chart"][@"time"] isEqual:data[@"chart"][@"time"]])
         [self updateChart:data[@"chart"]];
     else if (data[@"color"] && ![_data[@"meter"] isEqual:data[@"meter"]])
         [self updateMeter:data];
@@ -263,20 +316,20 @@ static NSTimeInterval transitionDuration;
             _value.stringValue = value;
         }
     }
-    BOOL changed = ![_data[@"detail"] isEqual:data[@"detail"]] || ![_data[@"down"] isEqual:data[@"down"]];
+    BOOL changed = ![_data[@"detail"] isEqual:data[@"detail"]] || ![_data[@"leading"] isEqual:data[@"leading"]]
+        || (_center && ![_data[@"center"] isEqual:data[@"center"]]);
     _data = data;
     if (!changed)
         return;
     _detail.stringValue = data[@"detail"];
-    _down.stringValue = data[@"down"];
-    if (_down.stringValue.length) {
-        _detail.font = _down.font = [NSFont systemFontOfSize:11];
-        if (_detail.intrinsicContentSize.width + _down.intrinsicContentSize.width > NSWidth(_detail.frame))
-            _detail.font = _down.font = [NSFont systemFontOfSize:10];
-    } else if ([data[@"key"] isEqual:@"gpu"] || [data[@"key"] isEqual:@"cpu"]) {
-        _detail.font = [NSFont systemFontOfSize:11];
-        if (_detail.intrinsicContentSize.width > NSWidth(_detail.frame))
-            _detail.font = [NSFont systemFontOfSize:10];
+    _leading.stringValue = data[@"leading"];
+    _center.stringValue = data[@"center"];
+    if (_leading.stringValue.length) {
+        _center.font = _detail.font = _leading.font = [NSFont systemFontOfSize:11];
+        CGFloat left = _leading.intrinsicContentSize.width, right = _detail.intrinsicContentSize.width;
+        CGFloat needed = _center ? 2 * MAX(left, right) + _center.intrinsicContentSize.width + 8 : left + right;
+        if (needed > NSWidth(_detail.frame))
+            _center.font = _detail.font = _leading.font = [NSFont systemFontOfSize:10];
     }
 }
 
@@ -486,7 +539,7 @@ static NSView *groupBox(NSView *body, CGFloat y, CGFloat height) {
         _pid.alignment = NSTextAlignmentRight;
         _pid.allowsDefaultTighteningForTruncation = YES;
         _pid.textColor = colors[@"pid"];
-        _value = label(self, NSMakeRect(width - 68, 6, 64, 19), 12.5, YES);
+        _value = label(self, NSMakeRect(width - 67, 6, 64, 19), 12.5, YES);
         _value.alignment = NSTextAlignmentRight;
         _end = button(self, NSMakeRect(0, 2, 27, 26), @"", target, action);
         _end.plain = YES;
@@ -544,6 +597,7 @@ static NSView *groupBox(NSView *body, CGFloat y, CGFloat height) {
 @interface DetailCanvas : FlippedView
 @property (nonatomic, copy) NSDictionary *data;
 @property (nonatomic, strong) PanelButton *wifiAccess;
+@property (nonatomic, strong) CALayer *corePlot;
 @property (nonatomic) NSInteger range;
 @property (nonatomic) BOOL network;
 @property (nonatomic, readonly) CGFloat tableTop;
@@ -571,7 +625,7 @@ static const CGFloat tickSize = 10, tickGap = 8, chartPadding = 13;
 static const CGFloat infoDividerHeight = 6 + 1 + 6;
 
 - (CGFloat)infoRowTop:(NSUInteger)index {
-    CGFloat top = self.tableTop + 10 + (([_data[@"cores"] count] + 3) / 4) * 32 + index * 24;
+    CGFloat top = self.tableTop + 10 + index * 24;
     for (NSNumber *divider in _data[@"infoDividers"]) {
         if (divider.unsignedIntegerValue > index)
             break;
@@ -683,18 +737,33 @@ static void drawGraph(NSDictionary *chart, NSRect frame) {
     [[NSBezierPath bezierPathWithRoundedRect:NSMakeRect(0, y, width, NSHeight(self.bounds) - y)
                                      xRadius:10 yRadius:10] fill];
     y += 10;
-    NSArray *cores = data[@"cores"];
-    for (NSUInteger i = 0; i < cores.count; ++i) {
-        CGFloat x = 12 + i % 4 * 81, top = y + i / 4 * 32;
-        NSInteger value = [cores[i] integerValue];
-        drawText([NSString stringWithFormat:@"#%lu", (unsigned long)i], x, top, 28, 10, muted, NO);
-        drawText(value < 0 ? @"–" : [NSString stringWithFormat:@"%@%%", cores[i]], x + 27, top, 41, 11, text, YES);
-        [colors[@"track"] setFill];
-        NSRectFill(NSMakeRect(x, top + 18, 68, 3));
-        [tint setFill];
-        NSRectFill(NSMakeRect(x, top + 18, MAX(0, value) * 0.68, 3));
+    if (_corePlot) {
+        NSArray *bars = data[@"cores"];
+        NSUInteger split = 0;
+        while (split < bars.count && ![bars[split][@"efficiency"] boolValue])
+            ++split;
+        CGFloat span = width - 24;
+        CGFloat boundary = split < bars.count ? span * [bars[split][@"x"] doubleValue] : span;
+        if (split && boundary >= 84 && span - boundary >= 76) {
+            drawText(@"性能核", 12, y, 42, 12, text, NO);
+            drawText([NSString stringWithFormat:@"%lu 核", (unsigned long)split], 12, y, boundary - 12, 11, muted, YES);
+            drawText(@"能效核", 12 + boundary, y, 42, 12, text, NO);
+            drawText([NSString stringWithFormat:@"%lu 核", (unsigned long)(bars.count - split)], width - 52, y, 40, 11, muted, YES);
+        } else {
+            drawText(@"核心占用", 12, y, 100, 12, text, NO);
+            NSString *summary = bars.count ? [NSString stringWithFormat:@"%lu 个逻辑 CPU", (unsigned long)bars.count] : @"正在读取…";
+            drawText(summary, width - 150, y, 138, 11, muted, YES);
+        }
+        NSUInteger stride = MAX(1, (NSUInteger)ceil(bars.count * 13 / span));
+        for (NSUInteger i = 0; i < bars.count; i += stride) {
+            NSDictionary *bar = bars[i];
+            NSString *index = [bar[@"core"] stringValue];
+            CGFloat center = 12 + span * ([bar[@"x"] doubleValue] + [bar[@"width"] doubleValue] / 2);
+            CGFloat w = [index sizeWithAttributes:@{NSFontAttributeName:detailFont(9.5)}].width;
+            drawText(index, center - w / 2, y + 89, ceil(w) + 2, 9.5, muted, NO);
+        }
+        return;
     }
-    y += ((cores.count + 3) / 4) * 32;
     NSArray *info = data[@"info"];
     if ([info.firstObject[0] isEqual:@"内存压力"]) {
         drawText(info[0][0], 12, y, 120, 12, muted, NO);
@@ -746,7 +815,8 @@ static void drawGraph(NSDictionary *chart, NSRect frame) {
     void (^_onChange)(BOOL);
     NSScrollView *_scroll;
     FlippedView *_toolbar, *_body, *_footer;
-    CGFloat _width;
+    NSView *_handle;
+    CGFloat _width, _bodyHeight;
     NSTextField *_search, *_empty, *_status, *_cpuName;
     PanelButton *_cpu, *_memory, *_cancel, *_confirm;
     NSSwitch *_login;
@@ -817,10 +887,8 @@ static void drawGraph(NSDictionary *chart, NSRect frame) {
 
 - (CGFloat)toolbar {
     CGFloat y = 12;
-    if (_pinned) {
-        box(_toolbar, NSMakeRect(_width / 2 - 5, 8, 34, 4), @"divider", 2);
-        y += 6;
-    }
+    _handle = box(_toolbar, NSMakeRect(_width / 2 - 5, 5, 34, 4), @"divider", 2);
+    _handle.hidden = !_pinned;
     if (_showingSettings) {
         PanelButton *back = button(_toolbar, NSMakeRect(13, y, 28, 28), @"", self, @selector(settings));
         buttonIcon(back, @"back", @"返回监控");
@@ -843,10 +911,9 @@ static void drawGraph(NSDictionary *chart, NSRect frame) {
             [_toolbar addSubview:logo];
             label(_toolbar, NSMakeRect(44, y + 2, 210, 24), 15, YES).stringValue = @"系统监控";
         }
-        PanelButton *pin = button(_toolbar, NSMakeRect(_width - 51, y, 28, 28), @"", self, @selector(pin));
-        buttonIcon(pin, _pinned ? @"pin-fill" : @"pin", _pinned ? @"取消固定" : @"固定面板");
+        PanelButton *pin = button(_toolbar, NSMakeRect(_width - 51, y, 28, 28), @"", self, @selector(pin:));
         pin.plain = YES;
-        pin.selected = _pinned;
+        [self updatePin:pin];
         PanelButton *settings = button(_toolbar, NSMakeRect(_width - 17, y, 28, 28), @"", self, @selector(settings));
         settings.plain = YES;
         buttonIcon(settings, @"settings", @"监控设置");
@@ -934,6 +1001,11 @@ static void drawGraph(NSDictionary *chart, NSRect frame) {
     BOOL processes = [_model[@"prefs"][@"visible"][@"processes"] toBool];
     CGFloat header = [self toolbar];
     _toolbar.frame = NSMakeRect(0, 0, _width + 24, header);
+    CGFloat height = [_layout[@"height"] doubleValue];
+    NSScreen *screen = self.view.window.screen ?: NSScreen.mainScreen;
+    if (screen)
+        height = MIN(height, NSHeight(screen.visibleFrame) - 36);
+    _bodyHeight = height - header - 52;
     box(_footer, NSMakeRect(15, 8, _width - 6, 0.5), @"divider", 0);
     _canvas = nil;
     _detailSearch = nil;
@@ -942,12 +1014,7 @@ static void drawGraph(NSDictionary *chart, NSRect frame) {
     CGFloat y = _showingSettings ? [self settingsPage] : _detailKey ? [self detailPage] : [self overview:processes];
     CGFloat bodyHeight = _canvas ? MAX(NSHeight(_canvas.frame), y) : y;
     [_body setFrameSize:NSMakeSize(_width + 24, bodyHeight)];
-    NSSize size = NSMakeSize(_width + 24, header + y + 52);
-    if (_showingSettings)
-        size.height = MAX(size.height, self.preferredContentSize.height);
-    NSScreen *screen = self.view.window.screen ?: NSScreen.mainScreen;
-    if (screen)
-        size.height = MIN(size.height, NSHeight(screen.visibleFrame) - 36);
+    NSSize size = NSMakeSize(_width + 24, height);
     self.preferredContentSize = size;
     [self.view setFrameSize:size];
     self.view.needsLayout = YES;
@@ -957,6 +1024,7 @@ static void drawGraph(NSDictionary *chart, NSRect frame) {
 
 - (CGFloat)processRowsAt:(CGFloat)y count:(NSInteger)count {
     CGFloat h = [_layout[@"rowHeight"] doubleValue], gap = [_layout[@"rowGap"] doubleValue];
+    count = [[_model invokeMethod:@"processRowCount" withArguments:@[@(_bodyHeight - y), @(count)]] toInt32];
     CGFloat height = count * (h + gap) - gap;
     FlippedView *list = [[FlippedView alloc] initWithFrame:NSMakeRect(0, 0, _width, height)];
     _empty = label(list, NSMakeRect(0, 0, _width, 20), 11, NO);
@@ -1077,7 +1145,7 @@ static void drawGraph(NSDictionary *chart, NSRect frame) {
 
 - (CGFloat)detailPage {
     BOOL net = [_detailKey isEqual:@"network"];
-    _canvas = [[DetailCanvas alloc] initWithFrame:NSMakeRect(12, 0, _width, 516)];
+    _canvas = [[DetailCanvas alloc] initWithFrame:NSMakeRect(12, 0, _width, _bodyHeight)];
     _canvas.network = net;
     [_body addSubview:_canvas];
     _periods = [NSMutableArray array];
@@ -1099,10 +1167,16 @@ static void drawGraph(NSDictionary *chart, NSRect frame) {
     }
     if ([_detailKey isEqual:@"cpu"] || [_detailKey isEqual:@"memory"]) {
         // 预留首个采样到达前的空间，避免进程列表跳动。
-        NSUInteger cores = NSProcessInfo.processInfo.processorCount;
-        CGFloat fields = [_detailKey isEqual:@"cpu"] ? ((cores + 3) / 4) * 32 : 24 + 36 + 3 * 24;
+        BOOL cpu = [_detailKey isEqual:@"cpu"];
+        CGFloat fields = cpu ? coreSectionHeight : 24 + 36 + 3 * 24;
         CGFloat height = _canvas.tableTop + 20 + fields;
         [_canvas setFrameSize:NSMakeSize(_width, height)];
+        if (cpu) {
+            _canvas.wantsLayer = YES;
+            _canvas.corePlot = [CALayer layer];
+            _canvas.corePlot.frame = CGRectMake(12, _canvas.tableTop + 32, _width - 24, 63);
+            [_canvas.layer addSublayer:_canvas.corePlot];
+        }
         CGFloat bottom = [self processRowsAt:height + 8 count:[_layout[@"detailRows"] integerValue]];
         [self processFooter];
         [self renderDetail];
@@ -1119,12 +1193,13 @@ static void drawGraph(NSDictionary *chart, NSRect frame) {
         _left = button(_canvas, NSMakeRect(176, y + 32, 80, 24), @"", self, @selector(sortDetail:));
         _right = button(_canvas, NSMakeRect(263, y + 32, 80, 24), @"", self, @selector(sortDetail:));
         _left.plain = _right.plain = YES;
+        _left.alignment = _right.alignment = NSTextAlignmentRight;
         _left.tag = 0;
         _right.tag = 1;
     }
     button(_footer, NSMakeRect(_width - 85, 18, 97, 24), @"活动监视器 ↗", self, @selector(activityMonitor)).plain = YES;
     [self renderDetail];
-    return 516;
+    return _bodyHeight;
 }
 
 - (void)requestWifiAccess {
@@ -1173,6 +1248,8 @@ static void drawGraph(NSDictionary *chart, NSRect frame) {
     if (!data)
         return;
     _canvas.range = _range;
+    if (_canvas.corePlot && ![_canvas.data[@"cores"] isEqual:data[@"cores"]])
+        updateCoreBars(_canvas.corePlot, data[@"cores"], _canvas.window.visible);
     _canvas.data = data;
     if (_connection)
         [self updateWifiAccess];
@@ -1181,7 +1258,7 @@ static void drawGraph(NSDictionary *chart, NSRect frame) {
         _cpuName.stringValue = data[@"cpuName"];
         return;
     }
-    CGFloat height = 516;
+    CGFloat height = _bodyHeight;
     if (_detailSearch) {
         _left.title = data[@"columns"][0];
         _right.title = data[@"columns"][1];
@@ -1192,7 +1269,7 @@ static void drawGraph(NSDictionary *chart, NSRect frame) {
         _status.stringValue = @"实时监控";
         height = MAX(height, _canvas.tableTop + 20 + [data[@"info"] count] * 24 +
             [data[@"infoDividers"] count] * infoDividerHeight +
-            (([data[@"cores"] count] + 3) / 4) * 32 + ([data[@"pressure"] isKindOfClass:NSDictionary.class] ? 36 : 0));
+            ([data[@"pressure"] isKindOfClass:NSDictionary.class] ? 36 : 0));
     }
     [_canvas setFrameSize:NSMakeSize(_width, height)];
     [_body setFrameSize:NSMakeSize(_width + 24, height)];
@@ -1206,9 +1283,15 @@ static void drawGraph(NSDictionary *chart, NSRect frame) {
     _onChange(NO);
 }
 
-- (void)pin {
+- (void)updatePin:(PanelButton *)pin {
+    buttonIcon(pin, _pinned ? @"pin-fill" : @"pin", _pinned ? @"取消固定" : @"固定面板");
+    pin.selected = _pinned;
+    _handle.hidden = !_pinned;
+}
+
+- (void)pin:(PanelButton *)pin {
     _pinned = !_pinned;
-    [self layoutDashboard];
+    [self updatePin:pin];
     _onChange(NO);
 }
 

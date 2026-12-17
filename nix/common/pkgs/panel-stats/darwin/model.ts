@@ -1,8 +1,8 @@
 import {Details} from '../shared/details.ts';
 import type {Extra, IOProcess, Traffic} from '../shared/details.ts';
 import {
-    addPoint, cardKeys, chartReader, COLORS, formatBytes, formatCpu, formatGpu, formatMemory, formatRate,
-    memorySample, PANEL, preferences, processDisplay, RING_WIDTH, ringTargets,
+    addPoint, cardKeys, chartReader, COLORS, coreBars, cpuUsage, formatBytes, formatCpu, formatGpu, formatMemory, formatRate,
+    memorySample, PANEL, preferences, processDisplay, processRowCount, RING_WIDTH, ringTargets,
     samplingPlan, sectionKeys, SECTIONS, updateUsage, WORKER_SECTIONS,
 } from '../shared/stats.ts';
 import type {
@@ -16,6 +16,8 @@ type RawUsage = {
 };
 type ProcessCounter = Omit<IOProcess, 'cpu'> & {seconds: number};
 type Devices = Extra & {
+    cores?: CpuCounters[];
+    coreTypes?: string[];
     traffic?: string;
     disks?: DiskCounters;
     processes?: ProcessCounter[];
@@ -82,7 +84,7 @@ export function createModel(saved?: SavedPreferences) {
     function resetDetails() {
         page.reset();
         if (lastCpuMHz != null)
-            page.cpuText = formatCpu(undefined, undefined, undefined, lastCpuMHz)[1];
+            page.cpuText = formatCpu(undefined, undefined, undefined, lastCpuMHz).detail;
         previousNet.clear();
         devices = processMap = null;
         detailTime = 0;
@@ -94,6 +96,9 @@ export function createModel(saved?: SavedPreferences) {
     function toggle(key: Section) {
         visible[key] = !visible[key];
         if (key === 'cpu' && !visible.cpu) {
+            page.cores = [];
+            if (devices)
+                devices = {...devices, cores: undefined};
             lastCpuMHz = null;
             page.cpuText = '';
         }
@@ -160,7 +165,21 @@ export function createModel(saved?: SavedPreferences) {
             page.traffic(traffic, sample.traffic == null ? '无法读取 nettop 数据' : '');
             previousNet = current;
         }
-        page.cpuText = formatCpu(undefined, sample.cpuTemperature, cpuPower, lastCpuMHz)[1];
+        if (visible.cpu && sample.cores) {
+            const before = devices?.cores?.length === sample.cores.length ? devices.cores : undefined;
+            const loads = sample.cores.map((c, i) => [cpuUsage(before?.[i], c)?.busy]);
+            const types = sample.coreTypes;
+            if (types?.length === loads.length && types.every(t => t === 'P' || t === 'E')) {
+                const fast = loads.filter((_, i) => types[i] === 'P');
+                const efficient = loads.filter((_, i) => types[i] === 'E');
+                page.cores = coreBars([...fast, ...efficient], fast.length);
+            } else {
+                page.cores = coreBars(loads);
+            }
+        } else {
+            page.cores = [];
+        }
+        page.cpuText = formatCpu(undefined, sample.cpuTemperature, cpuPower, lastCpuMHz).detail;
         page.devices(time, {...sample, rpm, gpu: {vram: sample.gpuMemory,
             temperature: sample.gpuTemperature, watts: gpuPower}}, rows);
         devices = sample;
@@ -177,28 +196,32 @@ export function createModel(saved?: SavedPreferences) {
     function cards(update?: 'usage' | 'details') {
         const {cpu, memory, network, rates} = sample;
         const {disk, gpuBusy} = page;
-        const [busy, cpuDetail] = formatCpu(cpu?.busy, devices?.cpuTemperature, cpuPower, lastCpuMHz);
+        const readings = formatCpu(cpu?.busy, devices?.cpuTemperature, cpuPower, lastCpuMHz);
         const [gpu, bytes, gpuTemp, gpuWatts] = formatGpu({
             busy: gpuBusy, vram: devices?.gpuMemory, temperature: devices?.gpuTemperature, watts: gpuPower,
         });
         const interfaces = new Set(Array.from(network || [], ([key, info]) => info.label || key));
         const data: Record<Card, [string, string, number?]> = {
-            cpu: [busy, cpuDetail],
+            cpu: [readings.busy + ' · ' + readings.frequency, readings.power],
             memory: [percent(memory?.percent), formatMemory(memory), memory?.percent],
             network: [[...interfaces].join(' · ') || '未连接', `↑ ${formatRate(rates?.up ?? 0)}`],
             disk: [disk ? formatRate(disk.read + disk.write) : '– MB/s', `可用 ${formatBytes(devices?.free)}`],
-            gpu: [gpu, `${bytes}  ·  ${gpuTemp}  ·  ${gpuWatts}`, gpuBusy ?? undefined],
+            gpu: [gpu, gpuWatts, gpuBusy ?? undefined],
             fan: [`${rpm ?? '–'} RPM`, rpm == null ? '未提供风扇读数' :
                 (devices?.fans?.length ?? 0) > 1 ? '多风扇最高转速' : '系统风扇'],
         };
         return cardKeys.filter(key => visible[key]).map(key => {
             const [value, detail, meter] = data[key];
             const card = {key, title: SECTIONS[key], value, detail, meter: meter ?? 0,
-                down: key === 'network' ? `↓ ${formatRate(rates?.down ?? 0)}` : ''};
-            if (key === 'memory' || key === 'gpu')
+                leading: key === 'network' ? `↓ ${formatRate(rates?.down ?? 0)}` : key === 'cpu' ? readings.temperature : ''};
+            if (key === 'cpu')
+                return update === 'usage' ? card : {...card, cores: page.cores};
+            if (key === 'gpu')
+                return {...card, color: COLORS.gpu, leading: gpuTemp, center: bytes};
+            if (key === 'memory')
                 return {...card, color: COLORS[key]};
             // 只跨 JavaScriptCore 传输本次采样更新的图表。
-            const source = key === 'cpu' || key === 'network' ? 'usage' : 'details';
+            const source = key === 'network' ? 'usage' : 'details';
             return update && update !== source ? card : {...card, chart: plot(key, history[key])};
         });
     }
@@ -206,7 +229,7 @@ export function createModel(saved?: SavedPreferences) {
     return {prefs, toggle, usage, totals, details, resetDetails, processes, cards, select,
         view: (seconds: number, query: string, column: number, limit: number) =>
             page.view(seconds, query, column, limit),
-        panel: PANEL, colors: COLORS, count: () => rows.length,
+        panel: PANEL, processRowCount, colors: COLORS, count: () => rows.length,
         sectionKeys, sections: SECTIONS,
         plan: (tick: number, open: boolean) => samplingPlan(visible, tick, open),
         targets: (cpu: Reading, memory: Reading) => ringTargets(cpu, memory, prefs.statusTheme),

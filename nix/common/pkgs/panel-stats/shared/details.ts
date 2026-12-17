@@ -1,8 +1,8 @@
 import {
-    addPoint, COLORS, cpuUsage, formatBytes, formatGpu, formatMemory, formatRate, PANEL, rateLimit, rateUnit, topProcesses,
+    addPoint, COLORS, type CoreBar, formatBytes, formatGpu, formatMemory, formatRate, PANEL, rateLimit, rateUnit, topProcesses,
 } from './stats.ts';
 import type {Plot} from './stats.ts';
-import type {Card, Charts, CpuCounters, DiskCounters, DiskRates, Gpu, Process, Reading, Sort, Usage, Visibility} from './types.ts';
+import type {Card, Charts, DiskCounters, DiskRates, Gpu, Process, Reading, Sort, Usage, Visibility} from './types.ts';
 
 export type Traffic = {name: string; pid: number; up: number; down: number};
 export type Link = {
@@ -10,7 +10,6 @@ export type Link = {
     speed?: number; signal?: number;
 };
 export type Extra = {
-    cores?: CpuCounters[];
     cpuName?: string; cpuVolts?: Reading;
     memoryType?: string; memoryMTs?: number; memoryMHz?: number;
     cached?: number; swap?: number; pressure?: number;
@@ -114,12 +113,11 @@ export class Details {
     private usage: Usage = {time: 0};
     private device: Device = {};
     cpuText = '';
-    private cores: Reading[] = [];
+    cores: CoreBar[] = [];
     private rows: Row[] = [];
     private previous = new Map<number, IOProcess>();
     private last = 0;
     private message = '';
-    private coreCounters?: CpuCounters[];
     private baseline?: {time: number; disks: DiskCounters};
     readonly diskHistory: Charts['disk'] = [];
     disk: DiskRates | null = null;
@@ -130,6 +128,7 @@ export class Details {
     reset() {
         this.history.delete('fan');
         this.cpuText = '';
+        this.cores = [];
         this.device = {};
         this.select();
     }
@@ -154,8 +153,6 @@ export class Details {
         this.connection = connection;
         this.rows = [];
         this.previous.clear();
-        this.cores = [];
-        this.coreCounters = undefined;
         this.last = 0;
         this.message = '';
         this.device.links = undefined;
@@ -217,10 +214,6 @@ export class Details {
         this.append('fan', time, device.rpm);
         if (this.key === 'memory')
             this.append('pressure', time, device.pressure);
-        if (this.key === 'cpu') {
-            this.cores = device.cores?.map((c, i) => cpuUsage(this.coreCounters?.[i], c)?.busy) ?? [];
-            this.coreCounters = device.cores;
-        }
         if (this.key !== 'disk')
             return;
         const dt = time - this.last;
@@ -348,6 +341,6 @@ export class Details {
             term ? '没有匹配的进程' : net ? '暂无进程流量' : '正在读取进程…');
         return {chart, pressure, primary, secondary, tint, other: other ?? COLORS.muted, info, infoDividers, missingSsidRow, note, table,
             cpuName: key === 'cpu' ? d.cpuName ?? '' : '',
-            cores: key === 'cpu' ? this.cores.map(n => n ?? -1) : [], columns, rows, status};
+            cores: key === 'cpu' ? this.cores : [], columns, rows, status};
     }
 }

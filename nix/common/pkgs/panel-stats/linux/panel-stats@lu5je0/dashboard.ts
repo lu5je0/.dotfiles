@@ -2,6 +2,7 @@ import Cairo from 'cairo';
 import Clutter from 'gi://Clutter';
 import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
+import Pango from 'gi://Pango';
 import Shell from 'gi://Shell';
 import St from 'gi://St';
 
@@ -12,8 +13,8 @@ import {Details, ranges} from '../../shared/details.ts';
 import {Monitor, terminate, watchTraffic, type DeviceSample, type LinuxProcess} from './monitor.ts';
 import {chartMotion} from './linux.ts';
 import {
-    addPoint, cardKeys, chartReader, type Plot, sectionKeys, COLORS, formatBytes, formatCpu, formatGpu, formatMemory, formatRate,
-    PANEL, preferences, processDisplay, SECTIONS, WORKER_SECTIONS,
+    addPoint, cardKeys, chartReader, type CoreBar, type Plot, sectionKeys, COLORS, formatBytes, formatCpu, formatGpu, formatMemory, formatRate,
+    PANEL, preferences, processDisplay, processRowCount, SECTIONS, WORKER_SECTIONS,
 } from '../../shared/stats.ts';
 
 import type {
@@ -25,10 +26,8 @@ type Tile = ReturnType<typeof card>;
 type AppProcess = LinuxProcess & {app?: Shell.App; title: string; icon?: string};
 type Choice = 'statusTheme';
 
-// Shell 51 用选项对象控制过渡，并允许传 null 解除锚定。@girs 仍声明为旧签名。
+// Shell 51 的弹窗允许传 null 解除锚定，下次打开时由菜单重新定位。
 type PanelMenu = PopupMenu.PopupMenu & {
-    open(options: {animate: boolean}): void;
-    close(options: {animate: boolean}): void;
     actor: {setPosition(anchor: null, alignment: number): void};
 };
 
@@ -69,10 +68,33 @@ function detail(parent: Clutter.Actor, text: string) {
     return add(parent, new St.Label({text, y_align: CENTER, style_class: 'stats-detail'}));
 }
 
-function field(parent: Clutter.Actor, width: number) {
-    const value = new St.Label({x_expand: true, x_align: END, y_align: CENTER, style_class: 'stats-detail'});
-    add(parent, new St.Bin({child: value, x_expand: false, style: `font-size: 11px; min-width: ${width}em;`}));
-    return value;
+function rightLabel(parent: Clutter.Actor, slot: string, style: string) {
+    const child = new St.Label({x_expand: true, x_align: END, y_align: CENTER, style});
+    add(parent, new St.Bin({child, x_expand: false, y_align: CENTER, style: slot}));
+    return child;
+}
+
+// 布局完成后再增减行，读实际分配高度，避免文本刷新触发重排时读到最小高度。
+function watchListHeight(list: St.BoxLayout, update: (height: number) => void) {
+    let resize = 0;
+    const schedule = () => {
+        if (resize)
+            return;
+        resize = GLib.idle_add(GLib.PRIORITY_DEFAULT_IDLE, () => {
+            resize = 0;
+            if (list.mapped) {
+                const scale = St.ThemeContext.get_for_stage(global.stage).scale_factor;
+                update(list.get_allocation_box().get_height() / scale);
+            }
+            return GLib.SOURCE_REMOVE;
+        });
+    };
+    list.connect('notify::height', schedule);
+    list.connect('notify::mapped', schedule);
+    list.connect('destroy', () => {
+        if (resize)
+            GLib.Source.remove(resize);
+    });
 }
 
 function icon(name: string, size = 16) {
@@ -241,33 +263,118 @@ function meter(cr: Cairo.Context, width: number, height: number, percent: number
     }
 }
 
-function card(parent: Clutter.Actor, key: Card, read: () => Plot | number) {
+function coreChart(parent: Clutter.Actor, numbered: boolean) {
+    let target: CoreBar[] = [], frame: CoreBar[] = [];
+    let from: number[] = [];
+    const area = drawing(parent, numbered ? 81 : 22, (cr, w, h) => drawCores(cr, w, h, frame, numbered));
+    const play = transition(area, t => {
+        for (let i = 0; i < frame.length; i++)
+            frame[i].busy = from[i] + (target[i].busy - from[i]) * t;
+        area.queue_repaint();
+    });
+    return (bars: CoreBar[]) => {
+        if (bars === target)
+            return;
+        const same = bars.length === target.length && bars.every((bar, i) => bar.x === target[i].x);
+        if (same && bars.every((bar, i) => bar.busy === target[i].busy))
+            return;
+        if (!same)
+            frame = bars.map(bar => ({...bar}));
+        from = frame.map(bar => bar.busy);
+        target = bars;
+        play(same);
+    };
+}
+
+function drawCores(cr: Cairo.Context, width: number, height: number, bars: CoreBar[], numbered: boolean) {
+    const scale = St.ThemeContext.get_for_stage(global.stage).scale_factor;
+    const h = height - (numbered ? 18 * scale : 0);
+    const count = (bars.at(-1)?.core ?? 0) + 1;
+    const stride = Math.max(1, Math.ceil(count * 13 * scale / width));
+    if (numbered)
+        cr.setFontSize(9.5 * scale);
+    let left = 0;
+    for (const [i, bar] of bars.entries()) {
+        const x = bar.x * width, w = bar.width * width;
+        const r = Math.min(w / 3, (numbered ? 2.4 : 1.3) * scale);
+        cr.save();
+        cr.arc(x + w - r, r, r, -Math.PI / 2, 0);
+        cr.arc(x + w - r, h - r, r, 0, Math.PI / 2);
+        cr.arc(x + r, h - r, r, Math.PI / 2, Math.PI);
+        cr.arc(x + r, r, r, Math.PI, 1.5 * Math.PI);
+        cr.closePath();
+        cr.clip();
+        color(cr, '#d5e6fa', 0.13);
+        cr.paint();
+        const fill = h * bar.busy / 100;
+        color(cr, '#e4edf7', 0.94);
+        cr.rectangle(x, h - fill, w, fill);
+        cr.fill();
+        cr.restore();
+        if (numbered) {
+            if (bars[i - 1]?.core !== bar.core)
+                left = x;
+            if (bars[i + 1]?.core !== bar.core && bar.core % stride === 0) {
+                const text = String(bar.core);
+                const size = cr.textExtents(text).xAdvance;
+                color(cr, COLORS.muted);
+                cr.moveTo(Math.min(width - size, Math.max(0, (left + x + w - size) / 2)), h + 15 * scale);
+                cr.showText(text);
+                cr.newPath();
+            }
+        }
+    }
+}
+
+function cardFrame(parent: Clutter.Actor, key: Card) {
     const surface = key === 'cpu' ? COLORS.cpuCard : key === 'memory' ? COLORS.memoryCard : COLORS.card;
     const control = add(parent, new St.Button({can_focus: true, accessible_name: SECTIONS[key] + '详情',
         x_expand: true, style: 'border-radius: 10px;'}));
     const tile = box(control, `background-color: ${surface}; min-height: ${PANEL.cardHeight - 16}px; ` +
-        'padding: 8px 11px; spacing: 5px;', true, 'stats-card');
+        'padding: 8px 11px; spacing: 3px;', true, 'stats-card');
     const normal = tile.style;
     const highlight = () => tile.style = normal + (control.hover || control.has_key_focus()
         ? 'box-shadow: inset 0 0 0 1px ' + COLORS.link + ';' : '');
     for (const signal of ['notify::hover', 'key-focus-in', 'key-focus-out'] as const)
         control.connect(signal, highlight);
-    const heading = box(tile, 'spacing: 5px; min-height: 20px;');
+    const heading = box(tile, 'spacing: 5px; height: 22px;');
     add(heading, icon(key, 15));
     label(heading, SECTIONS[key], BOLD + 'font-size: 12px;').x_expand = true;
     const value = label(heading, '–', BOLD + (key === 'disk' || key === 'fan' ? 'font-size: 14px;' : 'font-size: 16px;'));
+    const graph = box(tile, 'height: 22px;');
+    const footer = box(tile, 'height: 16px;');
+    return {control, graph, value, footer};
+}
+
+function cpuCard(parent: Clutter.Actor, model: Details) {
+    const {control, graph, value, footer} = cardFrame(parent, 'cpu');
+    value.style = 'font-size: 11px; margin-left: 5px;';
+    value.clutter_text.line_alignment = Pango.Alignment.RIGHT;
+    const refresh = coreChart(graph, false);
+    const temperature = detail(footer, '');
+    temperature.x_expand = true;
+    const power = detail(footer, '');
+    return {tile: control, update(cpu: ReturnType<typeof formatCpu>) {
+        value.clutter_text.set_markup(`<b>${cpu.busy}</b> <span foreground="${COLORS.muted}">·</span> <b>${cpu.frequency}</b>`);
+        temperature.text = cpu.temperature;
+        power.text = cpu.power;
+        refresh(model.cores);
+    }};
+}
+
+function card(parent: Clutter.Actor, key: Card, read: () => Plot | number) {
+    const {control, graph, value, footer} = cardFrame(parent, key);
     let target = read();
     let from = 0, progress = 1, shift = 0;
     const percent = () => typeof target === 'number' ? from + (target - from) * progress : 0;
-    const viewport = add(tile, new St.Widget({clip_to_allocation: true, layout_manager: new Clutter.BinLayout()}));
+    const viewport = add(graph, new St.Widget({x_expand: true, y_align: CENTER,
+        clip_to_allocation: true, layout_manager: new Clutter.BinLayout()}));
     const area = drawing(viewport, typeof target === 'number' ? 5 : 18, (cr, w, h) => {
         if (typeof target === 'number')
             meter(cr, w, h, percent(), COLORS[key]);
         else
             plot(cr, w, h, target, progress, shift);
     });
-    if (typeof target === 'number')
-        viewport.style = 'margin: 6px 0 7px;';
     const play = transition(area, t => {
         progress = t;
         area.queue_repaint();
@@ -290,7 +397,6 @@ function card(parent: Clutter.Actor, key: Card, read: () => Plot | number) {
         }
         play(typeof next === 'number' || !!next.lines[0]?.from);
     };
-    const footer = box(tile, 'spacing: 0;');
     return {tile: control, value, refresh, footer};
 }
 
@@ -342,7 +448,7 @@ class ProcessRow {
     private row: AppProcess | null = null;
 
     constructor(parent: Clutter.Actor, request: (row: AppProcess | null) => void) {
-        const line = this.actor = box(parent, `height: ${ROW_HEIGHT}px; spacing: 6px; padding-right: 5px;`);
+        const line = this.actor = box(parent, `height: ${ROW_HEIGHT}px; spacing: 6px; padding-right: 3px;`);
         line.reactive = line.track_hover = true;
         const slot = add(line, new St.Widget({layout_manager: new Clutter.BinLayout(),
             y_align: CENTER, style: 'width: 26px; height: 26px;'}));
@@ -353,14 +459,13 @@ class ProcessRow {
         this.end.connect('key-focus-out', () => this.updateAction());
         this.title = label(line, '', 'font-size: 12px;');
         this.title.x_expand = true;
-        this.pid = new St.Label({x_align: END, y_align: CENTER, style_class: 'stats-pid', style: 'font-size: 10.5px;'});
-        add(line, new St.Bin({child: this.pid, y_align: CENTER, style: 'width: 72px;'}));
+        this.pid = rightLabel(line, 'width: 72px;', 'font-size: 10.5px;');
+        this.pid.style_class = 'stats-pid';
         this.fill = new St.Widget({x_expand: true, y_expand: true, scale_x: 0,
             style_class: 'stats-fill'});
         add(line, new St.Bin({child: this.fill, y_align: CENTER,
             style_class: 'stats-track', style: `width: ${PANEL.processBarWidth}px; height: 3px;`}));
-        this.value = new St.Label({x_align: END, y_align: CENTER, style: BOLD + 'font-size: 12px;'});
-        add(line, new St.Bin({child: this.value, y_align: CENTER, style: 'width: 65px;'}));
+        this.value = rightLabel(line, 'width: 65px;', BOLD + 'font-size: 12px;');
     }
 
     private updateAction() {
@@ -412,7 +517,9 @@ class DetailPage {
     private data: ReturnType<Details['view']>;
     private fields: St.BoxLayout;
     private coreGrid: St.BoxLayout;
-    private cores: [St.Label, St.DrawingArea][] = [];
+    private coreHeader: St.BoxLayout;
+    private updateCores: ReturnType<typeof coreChart>;
+    private coreSummary = '';
     private info: [St.BoxLayout, St.Label, St.Label][] = [];
     private table: St.BoxLayout;
     private sort: St.Button[];
@@ -436,12 +543,8 @@ class DetailPage {
         this.secondary = label(values, '');
         const graph = box(top, 'spacing: 8px;');
         const tickColumn = box(graph, '', true);
-        this.ticks = this.data.chart.ticks.map(tick => {
-            const value = new St.Label({text: tick.text, x_align: END, y_align: CENTER,
-                style: `font-size: 10px; color: ${tick.color};`});
-            add(tickColumn, new St.Bin({child: value, style: `height: ${TICK_HEIGHT}px;`}));
-            return value;
-        });
+        this.ticks = this.data.chart.ticks.map(tick => rightLabel(tickColumn, `height: ${TICK_HEIGHT}px;`,
+            `font-size: 10px; color: ${tick.color};`));
         const trend = box(graph, '', true);
         trend.x_expand = true;
         this.chart = drawing(trend, this.ticks.length * TICK_HEIGHT, (cr, w, h) => detailPlot(cr, w, h, this.data.chart));
@@ -464,7 +567,9 @@ class DetailPage {
             });
         }
         this.fields = box(parent, 'padding: 8px 12px;', true, 'stats-card');
-        this.coreGrid = box(this.fields, 'spacing: 5px; padding: 3px 0 6px;', true);
+        this.coreGrid = box(this.fields, 'spacing: 6px; padding: 2px 0;', true);
+        this.coreHeader = box(this.coreGrid);
+        this.updateCores = coreChart(this.coreGrid, true);
         this.table = box(parent, 'spacing: 4px;', true);
         this.table.y_expand = true;
         this.search = add(this.table, new St.Entry({hint_text: '搜索进程或 PID', can_focus: true, style_class: 'stats-search'}));
@@ -472,7 +577,9 @@ class DetailPage {
         this.search.clutter_text.connect('text-changed', () => this.refresh());
         const headings = box(this.table);
         detail(headings, '进程').x_expand = true;
-        detail(headings, 'PID').style = 'width: 35px;';
+        const pid = rightLabel(headings, 'width: 54px;', 'font-size: 11px; padding-right: 5px;');
+        pid.style_class = 'stats-detail';
+        pid.text = 'PID';
         this.sort = [0, 1].map(i => {
             const control = button(headings, '排序', () => {
                 if (this.column === i)
@@ -481,29 +588,18 @@ class DetailPage {
                 this.refresh();
             }, undefined, true);
             control.style = 'width: 82px; height: 24px; font-size: 11px;';
+            control.x_expand = false;
+            const title = control.child as St.Label;
+            title.x_expand = true;
+            title.x_align = END;
+            title.style = 'padding-right: 5px;';
             return control;
         });
         divider(this.table);
-        const list = box(this.table, '', true);
+        const list = box(this.table, 'height: 25px;', true);
         list.y_expand = true;
         list.layout_manager.homogeneous = true;
-        // 在布局完成后按剩余高度分配行，避免在分配尺寸时修改子节点。
-        let resize = 0;
-        list.connect('notify::height', () => {
-            if (resize)
-                return;
-            resize = GLib.idle_add(GLib.PRIORITY_DEFAULT_IDLE, () => {
-                resize = 0;
-                const scale = St.ThemeContext.get_for_stage(global.stage).scale_factor;
-                if (list.mapped && list.height > 0)
-                    this.resizeRows(list, Math.max(1, Math.floor(list.height / (25 * scale))));
-                return GLib.SOURCE_REMOVE;
-            });
-        });
-        list.connect('destroy', () => {
-            if (resize)
-                GLib.Source.remove(resize);
-        });
+        watchListHeight(list, height => this.resizeRows(list, Math.max(1, Math.floor(height / 25))));
         this.resizeRows(list, ROWS);
     }
 
@@ -517,8 +613,8 @@ class DetailPage {
             return [126, 54, 82, 82].map((width, i) => {
                 if (!i)
                     return label(row, '', 'width: ' + width + 'px; font-size: 12px;');
-                const slot = add(row, new St.Bin({style: 'width: ' + width + 'px;'}));
-                return label(slot, '', 'font-size: 11px; color: ' + [COLORS.pid, this.data.tint, this.data.other][i - 1] + ';');
+                const color = [COLORS.pid, this.data.tint, this.data.other][i - 1];
+                return rightLabel(row, `width: ${width}px;`, `font-size: 11px; padding-right: 5px; color: ${color};`);
             });
         });
         this.refresh();
@@ -541,33 +637,30 @@ class DetailPage {
         this.fields.visible = !data.table && !!(data.info.length || data.cores.length);
         const fields = data.info;
         this.coreGrid.visible = data.cores.length > 0;
-        if (this.cores.length !== data.cores.length) {
-            this.coreGrid.destroy_all_children();
-            this.cores = [];
-            const columns = data.cores.length > 16 ? 6 : 4;
-            for (let i = 0; i < data.cores.length; i += columns) {
-                const row = box(this.coreGrid, columns === 6 ? 'spacing: 6px;' : 'spacing: 12px;');
-                row.layout_manager.homogeneous = true;
-                for (let j = i; j < i + columns; j++) {
-                    const col = box(row, 'spacing: 3px;', true);
-                    col.x_expand = true;
-                    if (j >= data.cores.length)
-                        continue;
-                    const header = box(col);
-                    const index = detail(header, '#' + j);
-                    index.x_expand = true;
-                    if (columns === 6)
-                        index.style = 'font-size: 9px;';
-                    const value = label(header, '', columns === 6 ? 'font-size: 10px;' : 'font-size: 11px;');
-                    const bar = drawing(col, 4, (cr, w, h) => meter(cr, w, h, this.data.cores[j], COLORS.cpu));
-                    this.cores.push([value, bar]);
+        if (data.cores.length) {
+            const count = data.cores.at(-1)!.core + 1;
+            const firstE = data.cores.findIndex(bar => bar.efficiency);
+            const summary = [data.cores.length, count, firstE].join('/');
+            if (summary !== this.coreSummary) {
+                this.coreSummary = summary;
+                this.coreHeader.destroy_all_children();
+                const heading = (name: string, cores: number, threads: number, width?: number) => {
+                    const row = box(this.coreHeader, width ? 'width: ' + width + 'px;' : '');
+                    row.x_expand = !width;
+                    label(row, name, BOLD + 'font-size: 12px;').x_expand = true;
+                    detail(row, cores + ' 核' + (threads > cores ? ' · ' + threads + ' 线程' : ''));
+                };
+                const split = data.cores[firstE];
+                if (firstE > 0 && split.x > 0.46 && split.x < 0.76) {
+                    heading('性能核', split.core, firstE, Math.round(split.x * (CONTENT_WIDTH - 24)) - 14);
+                    add(this.coreHeader, new St.Widget({style: 'width: 14px;'}));
+                    heading('能效核', count - split.core, data.cores.length - firstE);
+                } else {
+                    heading('核心占用', count, data.cores.length);
                 }
             }
         }
-        this.cores.forEach(([label, bar], i) => {
-            label.text = data.cores[i] < 0 ? '–' : data.cores[i] + '%';
-            bar.queue_repaint();
-        });
+        this.updateCores(data.cores);
         while (this.info.length < fields.length) {
             const row = box(this.fields, 'height: 25px; spacing: 6px;');
             const name = label(row, '', 'font-size: 12px;');
@@ -601,7 +694,7 @@ export class Dashboard {
     private heading!: St.Label;
     private cpuName!: St.Label;
     private listHeader!: St.BoxLayout;
-    private processList!: St.BoxLayout;
+    private rowLimit = ROWS;
     private logo!: St.Icon;
     private version = 0;
 
@@ -620,6 +713,7 @@ export class Dashboard {
     private used = 0;
     private switches = new Map<Section, St.Button>();
     private handle: St.Bin;
+    private dragGrab?: Clutter.Grab;
     private scroll: St.ScrollView;
     private overview: St.BoxLayout;
     private listSection: St.BoxLayout;
@@ -638,7 +732,6 @@ export class Dashboard {
     private options!: St.BoxLayout;
     private grid!: St.BoxLayout;
     private hidden!: St.BoxLayout;
-    private cpuDetail!: St.Label;
     private bytes!: St.Label;
     private up!: St.Label;
     private down!: St.Label;
@@ -649,7 +742,7 @@ export class Dashboard {
     private channel!: St.Label;
     private empty!: St.Label;
     private status!: St.Label;
-    private cpu!: Tile;
+    private cpu!: ReturnType<typeof cpuCard>;
     private memory!: Tile;
     private network!: Tile;
     private disk!: Tile;
@@ -661,30 +754,36 @@ export class Dashboard {
         this.menu = menu as PanelMenu;
         this.onChange = onChange;
         menu.actor.add_style_class_name('panel-stats-menu');
-        this.handle = add(menu.box, new St.Bin({
-            visible: false, reactive: true, accessible_name: '拖动面板', style: 'height: 12px;',
+        const item = new PopupMenu.PopupBaseMenuItem({reactive: false, can_focus: false});
+        item.style = 'font-size: 12px; padding: 0 0 5px;';
+        menu.addMenuItem(item);
+        const stack = add(item, new St.Widget({layout_manager: new Clutter.BinLayout()}));
+        const pages = new St.BoxLayout({orientation: Clutter.Orientation.VERTICAL,
+            style: `width: ${CONTENT_WIDTH}px; padding: 1px 0;`});
+        this.scroll = add(stack, new St.ScrollView({child: pages, overlay_scrollbars: true,
+            hscrollbar_policy: St.PolicyType.NEVER, vscrollbar_policy: St.PolicyType.AUTOMATIC}));
+        // 拖动条覆盖工具栏顶部留白，固定时不参与纵向排版。
+        this.handle = add(stack, new St.Bin({
+            visible: false, reactive: true, x_expand: true, y_expand: true, y_align: Clutter.ActorAlign.START,
+            accessible_name: '拖动面板', style: 'height: 12px;',
             child: new St.Widget({x_align: CENTER, y_align: CENTER,
                 style: 'width: 34px; height: 4px; border-radius: 2px; background-color: #818389;'}),
         }));
-        const item = new PopupMenu.PopupBaseMenuItem({reactive: false, can_focus: false});
-        item.style = 'font-size: 12px; padding: 5px 0;';
-        menu.addMenuItem(item);
-        const pages = new St.BoxLayout({orientation: Clutter.Orientation.VERTICAL,
-            style: `width: ${CONTENT_WIDTH}px; padding: 1px 0;`});
-        this.scroll = add(item, new St.ScrollView({child: pages, overlay_scrollbars: true,
-            hscrollbar_policy: St.PolicyType.NEVER, vscrollbar_policy: St.PolicyType.AUTOMATIC}));
         const root = this.overview = box(pages, 'spacing: 8px;', true);
+        root.y_expand = true;
         this.toolbar(root);
         this.settingsPage(pages);
         this.cards(root, history);
-        this.pageBody = box(root, 'spacing: 8px; min-height: 522px;', true);
+        this.pageBody = box(root, 'spacing: 8px;', true);
         this.pageBody.hide();
         for (const key of cardKeys)
             this[key].tile.connect('clicked', () => this.showCard(key));
         this.setupDrag();
         this.listSection = box(root, 'spacing: 8px;', true);
+        this.listSection.y_expand = true;
         this.list(this.listSection);
         this.noItems = detail(root, '在设置中选择要显示的项目');
+        this.noItems.y_expand = true;
         divider(root);
         this.footer(root);
         this.launch.style = `color: ${COLORS.link}; font-weight: 500; font-size: 12px;`;
@@ -782,10 +881,9 @@ export class Dashboard {
         this.grid.visible = !key && cardKeys.some(k => this.visible[k]);
         const ranked = key === 'cpu' || key === 'memory';
         this.cpuName.text = '';
-        this.pageBody.style = ranked ? 'spacing: 8px;' : 'spacing: 8px; min-height: 522px;';
+        this.pageBody.y_expand = !ranked;
         this.listSection.visible = ranked || (!key && this.visible.processes);
         this.listHeader.visible = !ranked;
-        this.processList.style = this.listStyle(ranked ? PANEL.detailRows : ROWS);
         this.logo.visible = !key;
         this.heading.text = key ? SECTIONS[key] + '详情' : '系统监控';
         this.scroll.vadjustment?.set_value(0);
@@ -808,10 +906,6 @@ export class Dashboard {
 
     showSettings(show: boolean) {
         this.confirm(null);
-        if (show) {
-            const scale = St.ThemeContext.get_for_stage(global.stage).scale_factor;
-            this.options.style = `spacing: 8px; min-height: ${Math.round(this.overview.height / scale)}px;`;
-        }
         this.overview.visible = !show;
         this.options.visible = show;
         this.setMonitoring(!show);
@@ -837,6 +931,7 @@ export class Dashboard {
         }
         this.lines.forEach((line, i) => line.visible = i * 2 < count);
         this.grid.visible = count > 0;
+        this.grid.y_expand = !this.visible.processes;
         this.noItems.visible = count === 0 && !this.visible.processes;
         this.listSection.visible = this.visible.processes;
         this.enabled = WORKER_SECTIONS.filter(key => this.visible[key]);
@@ -864,11 +959,20 @@ export class Dashboard {
             const pan = new Clutter.PanGesture();
             pan.set_required_button(Clutter.BUTTON_PRIMARY);
             pan.set_begin_threshold(target === this.grid ? 8 : 0);
+            pan.connect('may-recognize', () => this.pin.checked);
             let startX = 0, startY = 0;
             pan.connect('recognize', () => {
-                startX = actor.x;
-                startY = actor.y;
+                const {x1, y1} = actor.get_allocation_box();
+                startX = x1;
+                startY = y1;
+                // 固定面板没有菜单的模态抓取，快速移出拖动条时仍要接收后续事件。
+                if (target === this.handle)
+                    this.dragGrab = global.stage.grab(target);
             });
+            if (target === this.handle) {
+                pan.connect('end', () => this.releaseDrag());
+                pan.connect('cancel', () => this.releaseDrag());
+            }
             pan.connect('pan-update', () => {
                 const delta = pan.get_accumulated_delta_abs();
                 this.movePanel(startX + delta.get_x(), startY + delta.get_y(), global.display.get_current_monitor());
@@ -877,7 +981,8 @@ export class Dashboard {
         }
 
         const keepVisible = () => {
-            if (!this.pin.checked || this.repositionId)
+            // 取消固定后仍留在当前位置，切到更高的详情页时也要限制在工作区内。
+            if (!this.menu.isOpen || !actor.fixed_position_set || this.repositionId)
                 return;
             // 高度通知发生在布局分配中，等分配结束后再调整位置。
             this.repositionId = GLib.idle_add(GLib.PRIORITY_DEFAULT_IDLE, () => {
@@ -887,7 +992,27 @@ export class Dashboard {
             });
         };
         actor.connect('notify::height', keepVisible);
-        global.display.connectObject('workareas-changed', keepVisible, actor);
+        global.display.connectObject('workareas-changed', () => {
+            if (this.menu.isOpen)
+                this.sizePanel();
+            keepVisible();
+        }, actor);
+    }
+
+    private sizePanel() {
+        const {actor, sourceActor} = this.menu;
+        const monitor = Main.layoutManager.findIndexForActor(this.pin.checked ? actor : sourceActor);
+        const area = Main.layoutManager.getWorkAreaForMonitor(monitor);
+        const scale = St.ThemeContext.get_for_stage(global.stage).scale_factor;
+        const available = Math.floor((area.height - actor.margin_top - actor.margin_bottom) / scale);
+        // 页面共用同一个视口，扣掉边框和外侧留白，只有内部列表随空间增减行数。
+        const height = Math.min(PANEL.height, available) - 22;
+        this.scroll.style = `margin-top: 5px; height: ${height}px;`;
+    }
+
+    private releaseDrag() {
+        this.dragGrab?.dismiss();
+        this.dragGrab = undefined;
     }
 
     movePanel(x: number, y: number, monitor: number) {
@@ -899,29 +1024,39 @@ export class Dashboard {
     }
 
     togglePin() {
-        // 先正常关闭以释放模态抓取，再将固定的弹窗作为非模态面板打开。
-        const {key, connection} = this.model;
-        const pinned = this.pin.checked;
-        const {actor} = this.menu;
-        const {x, y} = actor;
-        this.menu.close({animate: false});
-        if (!pinned) {
-            Main.panel.menuManager.removeMenu(this.menu);
+        const {menu} = this;
+        const {actor} = menu;
+        const {menuManager} = Main.panel;
+        // 只切换模态抓取。Shell 51 的 removeMenu 不清理 activeMenu，需先通知管理器释放。
+        if (this.pin.checked) {
+            this.unpin();
+            menuManager._onMenuOpenState(menu, true);
+        } else {
+            // 重排尚未完成时 x/y 会返回上次拖动的固定坐标，分配框才是当前显示位置。
+            const {x1, y1} = actor.get_allocation_box();
+            menuManager._onMenuOpenState(menu, false);
+            menuManager.removeMenu(menu);
             Main.layoutManager.trackChrome(actor);
-            this.pin.checked = true;
-        }
-        this.menu.open({animate: false});
-        if (key)
-            this.showCard(key, connection);
-        if (!pinned) {
-            // open() 会重新绑定顶栏锚点，解除后才能在刷新和布局变化时保留拖动位置。
             actor.setPosition(null, 0.5);
-            actor.set_position(x, y);
+            actor.set_position(x1, y1);
+            this.pin.checked = this.handle.visible = this.grid.reactive = true;
         }
+    }
+
+    private unpin() {
+        this.releaseDrag();
+        if (this.repositionId) {
+            GLib.Source.remove(this.repositionId);
+            this.repositionId = 0;
+        }
+        this.pin.checked = this.handle.visible = this.grid.reactive = false;
+        Main.layoutManager.untrackChrome(this.menu.actor);
+        Main.panel.menuManager.addMenu(this.menu);
     }
 
     cards(root: St.BoxLayout, history: History) {
         const grid = this.grid = box(root, `spacing: ${PANEL.cardGap}px;`, true);
+        grid.y_align = Clutter.ActorAlign.START;
         const pair = () => {
             const line = box(grid, `spacing: ${PANEL.columnGap}px;`);
             line.layout_manager.homogeneous = true;
@@ -930,9 +1065,7 @@ export class Dashboard {
         const read = chartReader();
         const plotter = <K extends keyof Charts>(kind: K, samples: Charts[K]) => () => read(kind, samples);
         const top = pair();
-        this.cpu = card(top, 'cpu', plotter('cpu', history.cpu));
-        this.cpuDetail = detail(this.cpu.footer, '');
-        this.cpuDetail.x_expand = true;
+        this.cpu = cpuCard(top, this.model);
         this.memory = card(top, 'memory', () => this.used);
         this.bytes = detail(this.memory.footer, '– / – GiB');
 
@@ -949,21 +1082,20 @@ export class Dashboard {
 
         const bottom = pair();
         this.gpu = card(bottom, 'gpu', () => this.model.gpuBusy ?? 0);
-        this.vram = field(this.gpu.footer, 4.2);
-        detail(this.gpu.footer, '  · ');
-        this.gpuTemp = field(this.gpu.footer, 3.1);
-        detail(this.gpu.footer, '  · ');
-        this.gpuPower = field(this.gpu.footer, 3.2);
+        this.gpu.footer.layout_manager.homogeneous = true;
+        const field = (align: Clutter.ActorAlign) => {
+            const child = new St.Label({x_expand: true, x_align: align, y_align: CENTER, style_class: 'stats-detail'});
+            add(this.gpu.footer, new St.Bin({child, x_expand: true}));
+            return child;
+        };
+        this.gpuTemp = field(Clutter.ActorAlign.START);
+        this.vram = field(CENTER);
+        this.gpuPower = field(END);
         this.fan = card(bottom, 'fan', plotter('fan', this.fanHistory));
         this.channel = detail(this.fan.footer, '主板风扇');
         this.lines = [top, middle, bottom];
         this.hidden = box(grid);
         this.hidden.hide();
-    }
-
-    private listStyle(count: number) {
-        const height = count * ROW_HEIGHT + (count - 1) * ROW_GAP;
-        return `spacing: ${ROW_GAP}px; min-height: ${height}px;`;
     }
 
     list(root: St.BoxLayout) {
@@ -977,10 +1109,17 @@ export class Dashboard {
         this.cpuTab = button(tabs, 'CPU ↓', () => this.changeSort('cpu'), undefined, true);
         this.ramTab = button(tabs, '内存', () => this.changeSort('rss'), undefined, true);
         this.cpuTab.checked = true;
-        const list = this.processList = box(root, this.listStyle(ROWS), true);
+        // 只为一行预留最小空间，再根据实际分配的高度填入完整行。
+        const list = box(root, `spacing: ${ROW_GAP}px; height: ${ROW_HEIGHT}px;`, true);
+        list.y_expand = true;
+        list.clip_to_allocation = true;
         this.empty = detail(list, '正在读取进程…');
         this.empty.x_align = CENTER;
         this.rows = Array.from({length: PANEL.detailRows}, () => new ProcessRow(list, row => this.confirm(row)));
+        watchListHeight(list, height => {
+            this.rowLimit = processRowCount(height, PANEL.detailRows);
+            this.render();
+        });
     }
 
     changeSort(sort: Sort) {
@@ -1047,27 +1186,19 @@ export class Dashboard {
         if (this.listSection.visible || !this.model.key)
             this.status.text = this.listSection.visible ? `${this.processes.length} 个进程` : '';
         const max = top[0]?.[sort] || 1;
-        this.rows.forEach((row, i) => row.show(top[i], sort, max));
+        this.rows.forEach((row, i) => row.show(i < this.rowLimit ? top[i] : undefined, sort, max));
     }
 
     setOpen(open: boolean) {
         if (!open) {
             this.setMonitoring(false);
             this.pending = null;
-            if (this.pin.checked) {
-                if (this.repositionId) {
-                    GLib.Source.remove(this.repositionId);
-                    this.repositionId = 0;
-                }
-                this.pin.checked = false;
-                this.handle.visible = this.grid.reactive = false;
-                Main.layoutManager.untrackChrome(this.menu.actor);
-                Main.panel.menuManager.addMenu(this.menu);
-            }
+            if (this.pin.checked)
+                this.unpin();
             return;
         }
-        if (this.pin.checked)
-            this.handle.visible = this.grid.reactive = true;
+        this.menu.actor.fixed_position_set = false;
+        this.sizePanel();
         this.search.text = '';
         this.options.hide();
         this.overview.show();
@@ -1167,11 +1298,13 @@ export class Dashboard {
         this.model.recordUsage(sample, this.visible);
     }
 
-    update(sample: Usage, temperature?: Reading, watts?: Reading, mhz?: Reading) {
+    update(sample: Usage, temperature?: Reading, watts?: Reading, mhz?: Reading, bars: CoreBar[] = []) {
         const {cpu, memory, network, rates} = sample;
         if (this.visible.cpu) {
-            [this.cpu.value.text, this.cpuDetail.text] = formatCpu(cpu?.busy, temperature, watts, mhz);
-            this.cpu.refresh();
+            const readings = formatCpu(cpu?.busy, temperature, watts, mhz);
+            this.model.cpuText = readings.detail;
+            this.model.cores = bars;
+            this.cpu.update(readings);
         }
         if (this.visible.memory) {
             this.used = memory?.percent ?? 0;
@@ -1185,7 +1318,6 @@ export class Dashboard {
             this.down.text = `↓ ${formatRate(rates.down)}`;
             this.network.refresh();
         }
-        this.model.cpuText = this.cpuDetail.text;
         this.page?.refresh();
     }
 }

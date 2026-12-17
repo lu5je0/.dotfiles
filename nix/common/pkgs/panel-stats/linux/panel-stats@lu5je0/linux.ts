@@ -1,12 +1,40 @@
 import type {Plot} from '../../shared/stats.ts';
 import type {DiskCounters, Network, Ring} from '../../shared/types.ts';
-import {memorySample} from '../../shared/stats.ts';
+import {coreBars, cpuUsage, memorySample} from '../../shared/stats.ts';
 
 export function cpuCounters(stat: string) {
     // guest 和 guest_nice 已包含在 user 和 nice 中。
     const [user, nice, system, idle, wait, irq, softirq, steal] =
-        stat.slice(0, stat.indexOf('\n')).trim().split(/\s+/).slice(1, 9).map(Number);
+        stat.split('\n', 1)[0].trim().split(/\s+/).slice(1, 9).map(Number);
     return {user: user + nice, system: system + irq + softirq + steal, idle: idle + wait};
+}
+
+export function cpuBars(previous: string, current: string, info: string, atomCPUs = '') {
+    const efficiency = new Set<number>();
+    for (const match of atomCPUs.matchAll(/(\d+)(?:-(\d+))?/g)) {
+        for (let i = Number(match[1]); i <= Number(match[2] ?? match[1]); i++)
+            efficiency.add(i);
+    }
+    const topology = new Map<number, string>();
+    for (const block of info.split(/\n\n/)) {
+        const cpu = /^processor\s*:\s*(\d+)/m.exec(block)?.[1];
+        const socket = /^physical id\s*:\s*(\d+)/m.exec(block)?.[1];
+        const core = /^core id\s*:\s*(\d+)/m.exec(block)?.[1];
+        if (cpu && socket && core)
+            topology.set(Number(cpu), socket + ':' + core);
+    }
+    const counters = (stat: string) => new Map(Array.from(stat.matchAll(/^cpu(\d+)\s+.+$/gm),
+        m => [Number(m[1]), cpuCounters(m[0])]));
+    const before = counters(previous);
+    const fast = new Map<string | number, number[]>(), efficient = new Map<string | number, number[]>();
+    for (const [cpu, after] of counters(current)) {
+        const groups = efficiency.has(cpu) ? efficient : fast;
+        const key = topology.get(cpu) ?? cpu;
+        const group = groups.get(key) ?? [];
+        group.push(cpuUsage(before.get(cpu), after)?.busy ?? 0);
+        groups.set(key, group);
+    }
+    return coreBars([...fast.values(), ...efficient.values()], fast.size);
 }
 
 export function diskCounters(text: string) {

@@ -49,7 +49,7 @@ class MonitorTest(unittest.TestCase):
                 patch.object(monitor, "memory_hardware", return_value={"memoryType": "DDR5"}) as ram, \
                 patch.object(Path, "read_text", return_value="cpu0 1 0 2 3 0 0 0 0"):
             cpu, memory, home = monitor.samples(set(), ["cpu", "memory", ""])
-            self.assertEqual(cpu, {"cores": [{"user": 1, "system": 2, "idle": 3}], "cpuVolts": 1.056,
+            self.assertEqual(cpu, {"cpuVolts": 1.056,
                                    "cpuName": "Intel Core i7-13700KF", "processes": [{"pid": 10}]})
             self.assertEqual(memory["memoryType"], "DDR5")
             self.assertEqual(memory["processes"], cpu["processes"])

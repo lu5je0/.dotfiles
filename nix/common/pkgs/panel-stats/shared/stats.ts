@@ -116,11 +116,31 @@ export function formatBytes(bytes: Reading) {
     return `${Math.round(bytes / 1024)} KiB`;
 }
 
+export type CoreBar = {x: number; width: number; busy: number; core: number; efficiency: boolean};
+
+// 每个逻辑 CPU 单独绘制。同核线程之间留窄缝，不同线程数的核心组之间留宽缝。
+export function coreBars(groups: Reading[][], efficiencyStart = groups.length): CoreBar[] {
+    let x = 0;
+    const bars: CoreBar[] = [];
+    for (const [i, group] of groups.entries()) {
+        if (i)
+            x += i === efficiencyStart ? 7 : group.length > 1 ? 3 : 2;
+        for (const [j, value] of group.entries()) {
+            if (j)
+                x += 1;
+            bars.push({x, width: 4, busy: value ?? 0, core: i, efficiency: i >= efficiencyStart});
+            x += 4;
+        }
+    }
+    return bars.map(bar => ({...bar, x: bar.x / x, width: bar.width / x}));
+}
+
 export function formatCpu(busy?: Reading, temperature?: Reading, watts?: Reading, mhz?: Reading) {
     const temp = temperature != null && Number.isFinite(temperature) ? Math.round(temperature / 1000) : '–';
     const power = watts != null && Number.isFinite(watts) ? watts.toFixed(1) : '–';
     const frequency = mhz != null && mhz > 0 && Number.isFinite(mhz) ? (mhz / 1000).toFixed(2) : '–';
-    return [`${busy ?? '–'}%`, `${temp} °C · ${frequency} GHz · ${power} W`];
+    return {busy: `${busy ?? '–'}%`, temperature: `${temp} °C`, frequency: `${frequency} GHz`, power: `${power} W`,
+        detail: `${temp} °C · ${frequency} GHz · ${power} W`};
 }
 
 export function formatGpu(gpu: Gpu) {
@@ -205,9 +225,15 @@ export function updateUsage(previous: Usage | undefined, history: History, visib
 }
 
 export const PANEL = {
-    transitionMs: 360, width: 344, rows: 7, detailRows: 8, rowHeight: 30, rowGap: 1, processBarWidth: 54,
+    transitionMs: 360, width: 344, height: 646, rows: 7, detailRows: 8, rowHeight: 30, rowGap: 1, processBarWidth: 54,
     cardHeight: 78, columnGap: 8, cardGap: 8, settingHeight: 46,
 };
+
+export function processRowCount(available: number, limit: number) {
+    const {rowHeight, rowGap} = PANEL;
+    const rows = Math.floor((available + rowGap) / (rowHeight + rowGap));
+    return Math.max(1, Math.min(limit, rows));
+}
 
 export const COLORS = {
     background: '#282b30', card: '#32353a', cpuCard: '#313b49', memoryCard: '#303c3c',

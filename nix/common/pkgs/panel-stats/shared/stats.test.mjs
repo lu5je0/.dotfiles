@@ -2,9 +2,30 @@ import {Details, ranges} from './details.ts';
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
 import {
-    chart, chartReader, COLORS, cpuUsage, formatMemory, formatRate, memorySample, preferences, ringFrame, ringTargets,
-    samplingPlan, topProcesses, updateUsage, WORKER_SECTIONS,
+    chart, chartReader, COLORS, coreBars, cpuUsage, formatMemory, formatRate, memorySample, preferences, ringFrame, ringTargets,
+    processRowCount, samplingPlan, topProcesses, updateUsage, WORKER_SECTIONS,
 } from './stats.ts';
+
+test('按剩余高度放下完整进程行，保留一行下限和各页行数上限', () => {
+    assert.equal(processRowCount(0, 8), 1);
+    assert.equal(processRowCount(202, 8), 6);
+    assert.equal(processRowCount(235, 8), 7);
+    assert.equal(processRowCount(246, 8), 7);
+    assert.equal(processRowCount(247, 8), 8);
+    assert.equal(processRowCount(500, 7), 7);
+});
+
+test('24 个逻辑 CPU 按物理核心和核类型分组，柱宽相同且铺满图表', () => {
+    const bars = coreBars(Array.from({length: 16}, (_, i) => i < 8 ? [i, i + 20] : [i]), 8);
+    assert.equal(bars.length, 24);
+    assert.deepEqual(bars.slice(14, 17).map(b => [b.core, b.efficiency, b.busy]),
+        [[7, false, 7], [7, false, 27], [8, true, 8]]);
+    assert.ok(bars.every(b => b.width === bars[0].width));
+    const gap = i => bars[i].x - bars[i - 1].x - bars[i].width;
+    assert.ok(gap(1) > 0 && gap(1) < gap(2) && gap(2) < gap(16));
+    assert.equal(bars[0].x, 0);
+    assert.equal(bars.at(-1).x + bars.at(-1).width, 1);
+});
 
 test('CPU 分项取整后之和与总使用率一致', () => {
     const usage = cpuUsage({user: 0, system: 0, idle: 0}, {user: 1, system: 1, idle: 1});

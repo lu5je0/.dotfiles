@@ -152,7 +152,8 @@ static NSPoint menuAnchor(NSStatusBarButton *button) {
         [self poll];
     }
     BOOL pinned = _dashboard.pinned;
-    BOOL keepPosition = pinned && _panel.visible;
+    // 图钉只改变交互方式，重新打开面板时才回到菜单栏。
+    BOOL keepPosition = _panel.visible;
     NSSize size = _dashboard.preferredContentSize;
     NSPoint top = keepPosition ? NSMakePoint(NSMidX(_panel.frame), NSMaxY(_panel.frame)) : _anchor;
     NSRect area = (keepPosition ? _panel.screen : screenAt(top)).visibleFrame;
@@ -275,7 +276,7 @@ static NSPoint menuAnchor(NSStatusBarButton *button) {
     _reading = YES;
     NSUInteger generation = _generation;
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
-        NSMutableDictionary *sample = ReadDetails(disk, gpu, processes, page);
+        NSMutableDictionary *sample = ReadDetails(cpu, disk, gpu, processes, page);
         [sensors sampleInto:sample cpu:cpu gpu:gpu fan:fan];
         dispatch_async(dispatch_get_main_queue(), ^{
             self->_reading = NO;

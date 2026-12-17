@@ -5,6 +5,40 @@ import * as stats from '../shared/stats.ts';
 
 const card = (model, key) => model.cards().find(item => item.key === key);
 
+function checkCpu(model, expected) {
+    const {value, leading, detail} = card(model, 'cpu');
+    const [temperature, frequency, power] = expected.split(' · ');
+    assert.equal(value, '–% · ' + frequency);
+    assert.equal(leading, temperature);
+    assert.equal(detail, power);
+}
+
+function gpuFooter(model) {
+    const {leading, center, detail} = card(model, 'gpu');
+    return [leading, center, detail];
+}
+
+test('核心柱按性能核、能效核排列，切页保留读数，缺少类型时按逻辑 CPU 顺序显示', () => {
+    const model = createModel();
+    const counters = busy => ({user: busy, system: 0, idle: 100 - busy});
+    const coreTypes = ['E', 'P', 'P'];
+    model.details({cores: [0, 0, 0].map(() => ({user: 0, system: 0, idle: 0})), coreTypes}, 1);
+    const sample = {cores: [20, 80, 40].map(counters), coreTypes};
+    model.details(sample, 2);
+    const bars = card(model, 'cpu').cores;
+    assert.deepEqual(bars.map(b => [b.busy, b.efficiency]), [[80, false], [40, false], [20, true]]);
+    assert.equal(model.cards('usage').find(c => c.key === 'cpu').cores, undefined);
+    model.select('cpu');
+    assert.deepEqual(model.view().cores, bars);
+    model.resetDetails();
+    assert.deepEqual(card(model, 'cpu').cores, []);
+    model.details({cores: sample.cores}, 3);
+    assert.deepEqual(card(model, 'cpu').cores.map(b => b.busy), [0, 0, 0]);
+    const cores = sample.cores.map((c, i) => ({...c, user: c.user + i, idle: c.idle + 10 - i}));
+    model.details({cores, coreTypes: ['P']}, 4);
+    assert.deepEqual(card(model, 'cpu').cores.map(b => b.busy), [0, 10, 20]);
+});
+
 test('状态栏双环默认深底，保留已选主题并兼容旧配置', () => {
     assert.equal(createModel().prefs.statusTheme, 'dark');
     assert.equal(createModel({interval: 2}).prefs.statusTheme, 'dark');
@@ -34,7 +68,7 @@ test('双环和卡片使用相同的 CPU 与内存百分比', () => {
     assert.equal(model.usage({cpu: first, memory}, 1, 0, false).label, 'CPU –%，内存 50%');
     const panel = model.usage({cpu: {user: 3, system: 2, idle: 8}, memory}, 2, 1, true);
     assert.equal(panel.label, 'CPU 30%，内存 50%');
-    assert.equal(card(model, 'cpu').value, '30%');
+    assert.equal(card(model, 'cpu').value, '30% · – GHz');
     assert.equal(card(model, 'memory').detail, '1.0 / 2.0 GiB');
     assert.equal(model.targets(panel.cpu, panel.memory).length, 2);
 });
@@ -44,14 +78,14 @@ test('切换网卡、关闭监控项和重新开启时不产生流量尖峰', ()
     const network = rx => ({en0: {rx, tx: 300}});
     model.usage({network: network(100)}, 1, 0, false);
     model.usage({network: network(600)}, 1.5, 0, false);
-    assert.match(card(model, 'network').down, /1.0 KB\/s/);
+    assert.match(card(model, 'network').leading, /1.0 KB\/s/);
     model.toggle('network');
     assert.equal(card(model, 'network'), undefined);
     assert.deepEqual(model.plan(5, false), {network: false, disk: true, gpu: true});
     assert.equal(model.plan(1, true).network, false);
     model.toggle('network');
     model.usage({network: network(20000)}, 2, 0, false);
-    assert.equal(card(model, 'network').down, '↓ 0 B/s');
+    assert.equal(card(model, 'network').leading, '↓ 0 B/s');
     model.usage({network: network(21000)}, 64, 0, false);
     assert.equal(card(model, 'network').chart.lines.length, 0);
 });
@@ -84,7 +118,7 @@ test('网速卡片与详情使用相同的颜色、方向和量程，累计流�
     model.select('network');
     model.details({links: [{name: 'en0', wifi: true}]}, 2);
     const data = model.view();
-    assert.equal(tile.down, data.primary);
+    assert.equal(tile.leading, data.primary);
     assert.equal(tile.detail, data.secondary);
     assert.deepEqual(data.info.at(-1), ['网卡累计', '↓ 4 KiB    ↑ 2 KiB']);
     assert.deepEqual(tile.chart.lines.map(line => line.color), [data.tint, data.other]);
@@ -133,7 +167,7 @@ test('面板按共用顺序排列六张卡片，缺少传感器时保留单位',
     const model = createModel();
     assert.deepEqual(Array.from(model.cards(), c => c.key), ['cpu', 'memory', 'network', 'disk', 'gpu', 'fan']);
     assert.equal(card(model, 'fan').value, '– RPM');
-    assert.equal(card(model, 'cpu').detail, '– °C · – GHz · – W');
+    checkCpu(model, '– °C · – GHz · – W');
     model.usage({network: {en0: {label: 'Wi-Fi', rx: 1, tx: 3}}}, 1, 1, true);
     assert.equal(card(model, 'network').value, 'Wi-Fi');
     model.toggle('fan');
@@ -159,16 +193,16 @@ test('CPU 和 GPU 各自按能量差和采样时间计算功率，收起后重�
     const model = createModel();
     const sensors = {cpuTemperature: 41600, gpuTemperature: 38870, gpu: 0, gpuMemory: 2 ** 30};
     model.details({...sensors, energyTime: 2, cpuJoules: 10, gpuJoules: 3}, 3);
-    assert.equal(card(model, 'cpu').detail, '42 °C · – GHz · – W');
+    checkCpu(model, '42 °C · – GHz · – W');
     model.details({...sensors, cpuMHz: 1868, energyTime: 4, cpuJoules: 13, gpuJoules: 3.8}, 4);
-    assert.equal(card(model, 'cpu').detail, '42 °C · 1.87 GHz · 1.5 W');
-    assert.equal(card(model, 'gpu').detail, '1.0 GiB  ·  39 °C  ·  0.4 W');
+    checkCpu(model, '42 °C · 1.87 GHz · 1.5 W');
+    assert.deepEqual(gpuFooter(model), ['39 °C', '1.0 GiB', '0.4 W']);
     model.details({energyTime: 5, cpuJoules: 1}, 5);
-    assert.equal(card(model, 'cpu').detail, '– °C · 1.87 GHz · – W');
-    assert.equal(card(model, 'gpu').detail, '– GiB  ·  – °C  ·  – W');
+    checkCpu(model, '– °C · 1.87 GHz · – W');
+    assert.deepEqual(gpuFooter(model), ['– °C', '– GiB', '– W']);
     model.resetDetails();
     model.details({energyTime: 10, cpuJoules: 21}, 10);
-    assert.equal(card(model, 'cpu').detail, '– °C · 1.87 GHz · – W');
+    checkCpu(model, '– °C · 1.87 GHz · – W');
 });
 
 test('重新打开时总览与详情沿用上次频率，首个有效读数立即替换缓存', () => {
@@ -177,7 +211,7 @@ test('重新打开时总览与详情沿用上次频率，首个有效读数立�
     model.resetDetails();
     model.select('cpu');
     const check = expected => {
-        assert.equal(card(model, 'cpu').detail, expected);
+        checkCpu(model, expected);
         assert.equal(model.view().note, expected);
     };
     check('– °C · 2.16 GHz · – W');
@@ -194,14 +228,14 @@ test('无效频率不能覆盖缓存，连续缺失三次或关闭 CPU 监控时
     model.details({cpuMHz: 2350}, 1);
     model.details({cpuMHz: 0}, 2);
     model.details({cpuMHz: NaN}, 3);
-    assert.equal(card(model, 'cpu').detail, '– °C · 2.35 GHz · – W');
+    checkCpu(model, '– °C · 2.35 GHz · – W');
     model.details({cpuMHz: Infinity}, 4);
-    assert.equal(card(model, 'cpu').detail, '– °C · – GHz · – W');
+    checkCpu(model, '– °C · – GHz · – W');
     model.details({cpuMHz: 2480}, 5);
-    assert.equal(card(model, 'cpu').detail, '– °C · 2.48 GHz · – W');
+    checkCpu(model, '– °C · 2.48 GHz · – W');
     model.toggle('cpu');
     model.toggle('cpu');
-    assert.equal(card(model, 'cpu').detail, '– °C · – GHz · – W');
+    checkCpu(model, '– °C · – GHz · – W');
 });
 
 test('风扇区分停转和缺失，多风扇取最高值并绘制历史', () => {
@@ -248,9 +282,9 @@ test('双环目标弧长逐点变化，90% 前颜色随负载变化', () => {
 test('两路采样分别传递有变化的折线，首次构建仍有整套图表', () => {
     const model = createModel();
     const keys = update => model.cards(update).filter(c => c.chart).map(c => c.key);
-    assert.deepEqual(keys('usage'), ['cpu', 'network']);
+    assert.deepEqual(keys('usage'), ['network']);
     assert.deepEqual(keys('details'), ['disk', 'fan']);
-    assert.deepEqual(keys(), ['cpu', 'network', 'disk', 'fan']);
+    assert.deepEqual(keys(), ['network', 'disk', 'fan']);
 });
 
 test('nettop 同一 PID 多行合计，重进时不跨会话差分', () => {
@@ -337,7 +371,8 @@ test('重新打开时立即显示双环历史，隐藏卡片后清空，网络�
     tick(2, true);
     model.resetDetails();
     tick(3, false);
-    assert.equal(card(model, 'cpu').chart.lines[0].points.length, 2);
+    model.select('cpu');
+    assert.equal(model.view().chart.lines[0].points.length, 2);
     for (const key of ['cpu', 'memory']) {
         model.select(key);
         assert.equal(model.view().chart.time, 3);

@@ -255,7 +255,7 @@ static NSArray *clpcChannels(void) {
         [self openSensorsForCPU:cpu gpu:gpu];
     if (cpu)
         result[@"cpuTemperature"] = temperature(_smc, _keys[@"cpu"]);
-    if (cpu && result[@"cores"] && _keys[@"voltage"].count) {
+    if (cpu && result[@"cpuName"] && _keys[@"voltage"].count) {
         double volts = reading(_smc, _keys[@"voltage"].firstObject);
         if (volts > 0 && volts < 3)
             result[@"cpuVolts"] = @(volts);
