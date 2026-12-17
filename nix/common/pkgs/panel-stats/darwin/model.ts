@@ -186,8 +186,8 @@ export function createModel(saved?: SavedPreferences) {
         detailTime = time;
     }
 
-    function processes(query: string, preferred: Sort) {
-        const {top, sort} = page.processList(rows, query, preferred);
+    function processes(query: string, preferred: Sort, limit?: number) {
+        const {top, sort} = page.processList(rows, query, preferred, limit);
         return top.map(({name, pid, start, cpu, rss}) => ({
             name, pid, start, ...processDisplay({cpu, rss}, sort, top[0][sort]),
         }));
@@ -229,7 +229,8 @@ export function createModel(saved?: SavedPreferences) {
     return {prefs, toggle, usage, totals, details, resetDetails, processes, cards, select,
         view: (seconds: number, query: string, column: number, limit: number) =>
             page.view(seconds, query, column, limit),
-        panel: PANEL, processRowCount, colors: COLORS, count: () => rows.length,
+        panel: PANEL, colors: COLORS, count: () => rows.length,
+        processRowCount: (available: number) => processRowCount(available, page.key ? PANEL.detailRows : Infinity),
         sectionKeys, sections: SECTIONS,
         plan: (tick: number, open: boolean) => samplingPlan(visible, tick, open),
         targets: (cpu: Reading, memory: Reading) => ringTargets(cpu, memory, prefs.statusTheme),

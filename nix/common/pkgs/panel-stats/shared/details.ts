@@ -160,10 +160,10 @@ export class Details {
         this.history.delete('pressure');
     }
 
-    processList<T extends Process>(rows: T[], query: string, preferred: Sort) {
+    processList<T extends Process>(rows: T[], query: string, preferred: Sort, limit?: number) {
         const fixed = this.key === 'cpu' ? 'cpu' : this.key === 'memory' ? 'rss' : undefined;
         const sort = fixed ?? preferred;
-        const top = topProcesses(rows, fixed ? '' : query, sort, fixed ? PANEL.detailRows : PANEL.rows);
+        const top = topProcesses(rows, fixed ? '' : query, sort, limit ?? (fixed ? PANEL.detailRows : PANEL.rows));
         return {top, sort};
     }
 

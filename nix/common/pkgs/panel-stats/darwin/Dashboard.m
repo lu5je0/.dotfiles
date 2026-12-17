@@ -254,12 +254,13 @@ static void updateCoreBars(CALayer *plot, NSArray *bars, BOOL animate) {
         _plot = [CALayer layer];
         _plot.frame = CGRectMake(11, 32, width - 22, 16);
         [self.layer addSublayer:_plot];
-        _icon = [[NSImageView alloc] initWithFrame:NSMakeRect(11, 10, 15, 15)];
+        CGFloat inset = 10;
+        _icon = [[NSImageView alloc] initWithFrame:NSMakeRect(11, inset, 15, 15)];
         [self addSubview:_icon];
         _title = label(self, NSMakeRect(29, 9, 39, 18), 12, YES);
         _value = label(self, NSMakeRect(63, 6, width - 72, 23), 16, YES);
         _value.alignment = NSTextAlignmentRight;
-        _detail = label(self, NSMakeRect(9, 53, width - 18, 17), 11, NO);
+        _detail = label(self, NSMakeRect(9, NSHeight(frame) - inset - 12, width - 18, 17), 11, NO);
         _detail.allowsDefaultTighteningForTruncation = YES;
         _leading = label(self, _detail.frame, 11, NO);
         _leading.alignment = NSTextAlignmentLeft;
@@ -1022,15 +1023,16 @@ static void drawGraph(NSDictionary *chart, NSRect frame) {
     [_body scrollPoint:NSZeroPoint];
 }
 
-- (CGFloat)processRowsAt:(CGFloat)y count:(NSInteger)count {
-    CGFloat h = [_layout[@"rowHeight"] doubleValue], gap = [_layout[@"rowGap"] doubleValue];
-    count = [[_model invokeMethod:@"processRowCount" withArguments:@[@(_bodyHeight - y), @(count)]] toInt32];
-    CGFloat height = count * (h + gap) - gap;
+- (CGFloat)processRowsAt:(CGFloat)y {
+    CGFloat h = [_layout[@"rowHeight"] doubleValue], available = _bodyHeight - y;
+    NSInteger count = [[_model invokeMethod:@"processRowCount" withArguments:@[@(available)]] toInt32];
+    CGFloat height = count > 1 ? available : h;
+    CGFloat step = count > 1 ? (height - h) / (count - 1) : 0;
     FlippedView *list = [[FlippedView alloc] initWithFrame:NSMakeRect(0, 0, _width, height)];
     _empty = label(list, NSMakeRect(0, 0, _width, 20), 11, NO);
     _empty.alignment = NSTextAlignmentCenter;
     for (NSInteger i = 0; i < count; ++i) {
-        ProcessRow *row = [[ProcessRow alloc] initWithFrame:NSMakeRect(0, i * (h + gap), _width, h)
+        ProcessRow *row = [[ProcessRow alloc] initWithFrame:NSMakeRect(0, round(i * step), _width, h)
             barWidth:[_layout[@"processBarWidth"] doubleValue] target:self action:@selector(requestEnd:)];
         [list addSubview:row];
         [_rows addObject:row];
@@ -1081,10 +1083,10 @@ static void drawGraph(NSDictionary *chart, NSRect frame) {
     }
     if (processes) {
         if (cards.count)
-            y += 14;
+            y += 10;
         [self processControls:y];
         y += 36;
-        y = [self processRowsAt:y count:[_layout[@"rows"] integerValue]];
+        y = [self processRowsAt:y];
     } else if (!cards.count) {
         label(_body, NSMakeRect(10, y + 8, _width, 19), 11, NO).stringValue = @"在设置中选择要显示的项目";
         y += 27;
@@ -1177,7 +1179,7 @@ static void drawGraph(NSDictionary *chart, NSRect frame) {
             _canvas.corePlot.frame = CGRectMake(12, _canvas.tableTop + 32, _width - 24, 63);
             [_canvas.layer addSublayer:_canvas.corePlot];
         }
-        CGFloat bottom = [self processRowsAt:height + 8 count:[_layout[@"detailRows"] integerValue]];
+        CGFloat bottom = [self processRowsAt:height + 8];
         [self processFooter];
         [self renderDetail];
         return bottom;
@@ -1356,7 +1358,7 @@ static void drawGraph(NSDictionary *chart, NSRect frame) {
         _memory.title = _byMemory ? @"内存 ↓" : @"内存";
     }
     NSString *sort = _byMemory ? @"rss" : @"cpu";
-    NSArray *rows = [_model invokeMethod:@"processes" withArguments:@[_search.stringValue ?: @"", sort]].toArray;
+    NSArray *rows = [_model invokeMethod:@"processes" withArguments:@[_search.stringValue ?: @"", sort, @(_rows.count)]].toArray;
     NSInteger total = [_model invokeMethod:@"count" withArguments:@[]].toInt32;
     _empty.hidden = rows.count > 0;
     _empty.stringValue = total ? @"没有匹配的进程" : @"正在读取进程…";
