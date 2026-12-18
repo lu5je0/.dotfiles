@@ -1,5 +1,14 @@
 # Nix 配置
 
+## 修改自有软件
+
+对 Panel Stats、ArcGlyph 等有独立仓库的自有软件，优先遵循以下流程。不要在 dotfiles 里给这些软件打补丁。
+
+1. 根据根目录 `flake.nix` 中的 input 确认仓库地址，在当前用户的 `~/Projects/` 下查找并复用对应仓库。若 `~/Projects/` 不存在，先创建该目录。若未找到对应仓库，用 `git clone` 将其克隆到 `~/Projects/<仓库名>`。修改源码和项目自身的打包定义前，先读该仓库的 `AGENTS.md`（如有）。
+2. 在项目目录复用本地缓存增量编译，运行相关测试并实际验证改动。Panel Stats 和 ArcGlyph 使用 `nix develop -c cargo build --locked` 和 `nix develop -c cargo test --locked`。验证时运行本次编译的产物，默认的 `nix build` 会下载已发布版本。
+3. 验证通过后，确认远端已有对应提交。使用预编译包时，还要确认发布文件已就绪，项目仓库中的版本和哈希指向本次验证的构建。
+4. 最后回到 dotfiles，只更新目标软件的版本锁定。若 `flake.nix` 显式指定了提交或标签，先更新该引用，再运行 `nix flake update <input名>`。核对 `flake.lock` 中的提交，并用 `nix build .#<包名> --no-link` 验证安装包。
+
 ## 包组织
 
 - 主机专用包放在 `nixos/hosts/<主机名>/pkgs/<包名>/`，供 NixOS 主机共用的包可放在 `nixos/pkgs/`。
