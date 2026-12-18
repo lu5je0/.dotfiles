@@ -1,0 +1,29 @@
+#compdef q-cpuz-benchmark
+
+local -a specs
+specs=(
+  '(-h --help)'{-h,--help}'[显示帮助]'
+  '(--cpuz --raytrace --fpu)--cpuz[CPU-Z 跑分（默认）]'
+  '(--cpuz --raytrace --fpu)--raytrace[固定场景光线追踪]'
+  '(--cpuz --raytrace --fpu)--fpu[双精度向量乘加]'
+  '(--single-only --compare -u --update -V --version)--stress[全核烤机，默认 10 分钟]'
+  '--duration[每轮时长]:秒:'
+  '--threads[多线程测试的线程数]:线程数:'
+  '(--multi-only --stress)--single-only[只测单线程]'
+  '(--single-only)--multi-only[只测多线程]'
+  '--no-live[关闭实时刷新]'
+  '(-q --quiet)'{-q,--quiet}'[只输出最终分数]'
+  '--json[以 JSON 输出最终结果]'
+)
+if (( ! ${words[(I)--raytrace]} && ! ${words[(I)--fpu]} )); then
+  specs+=(
+    '--mode[CPU-Z 基准版本]:版本:(17.01 19.01-sse 19.01-avx2 19.01-avx512)'
+    '--batch-rows[每批渲染行数]:行数:'
+    '--official[指定官方内核]:EXE:_files'
+    '--no-official[只用内置内核]'
+    '(--stress)--compare[对比官方与内置内核]'
+    '(--stress -u --update)'{-u,--update}'[更新 CPU-Z 程序]'
+    '(--stress -V --version)'{-V,--version}'[显示 CPU-Z 程序版本]'
+  )
+fi
+_arguments "${specs[@]}"

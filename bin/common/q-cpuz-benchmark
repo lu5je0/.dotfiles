@@ -1,18 +1,22 @@
 #!/usr/bin/env python3
-"""q-cpuz-benchmark —— 运行 CPU-Z 复刻跑分（自动下载对应平台的预编译二进制）
+"""q-cpuz-benchmark —— CPU-Z 跑分、本地渲染测试和 FPU 烤机
 
 用法：
-    q-cpuz-benchmark                     # 单线程 + 多线程各 10 秒，带实时分数面板
+    q-cpuz-benchmark                     # CPU-Z 单线程 + 多线程，带实时分数面板
+    q-cpuz-benchmark --raytrace          # 固定场景光线追踪，百万采样/秒
+    q-cpuz-benchmark --fpu               # 双精度浮点吞吐量，GFLOPS
+    q-cpuz-benchmark --stress            # CPU-Z 全核烤机 10 分钟，Ctrl+C 停止
+    q-cpuz-benchmark --stress --fpu --duration 60 --threads 8
     q-cpuz-benchmark -u                  # 更新缓存的二进制
-    q-cpuz-benchmark --duration 5000     # 每个 pass 5 秒
+    q-cpuz-benchmark --duration 5        # 每轮 5 秒
     q-cpuz-benchmark -q                  # 只输出两行分数
     q-cpuz-benchmark --json              # 机器可读输出
-    q-cpuz-benchmark --help              # 全部参数（透传给 cpuz-bench）
+    q-cpuz-benchmark --help              # 全部参数
 
 二进制缓存在 ${XDG_CACHE_HOME:-~/.cache}/cpuz-benchmark/cpuz-bench-<os>-<arch>，
 缺失时自动下载；之后直接用缓存，本脚本不做版本检查。
 用 `-u` / `--update` 重新下载并原子替换缓存，更新失败时保留原二进制。
-指定 CPUZ_BENCH_BIN 时，所有参数仍原样透传给指定二进制。
+--raytrace 和 --fpu 直接用本机 cc 编译，独立于 CPU-Z 缓存。
 
 环境变量：
     CPUZ_BENCH_BIN              直接指定已有的二进制，跳过下载
@@ -32,6 +36,7 @@ x86_64 上同样会准备官方的 cpuz_x64.exe：那边的内置引擎本来就
 
 from __future__ import annotations
 
+import argparse
 import io
 import os
 import platform
@@ -252,11 +257,154 @@ def ensure_official_exe(directory: Path, tag: str) -> None:
     )
 
 
+def duration_ms(value: str) -> int:
+    """命令行以秒计，两个后端都使用整数毫秒。"""
+    from decimal import Decimal, InvalidOperation
+
+    try:
+        seconds = Decimal(value)
+    except InvalidOperation:
+        raise argparse.ArgumentTypeError("请输入秒数，例如 5 或 0.5") from None
+    if not seconds.is_finite() or not Decimal("0.001") <= seconds <= (2**64 - 1) // 1000:
+        raise argparse.ArgumentTypeError("请输入有效的秒数，最短 0.001 秒")
+    ms = seconds * 1000
+    if ms != int(ms):
+        raise argparse.ArgumentTypeError("时长精度为 0.001 秒")
+    return int(ms)
+
+
+def parse_options(args: list[str]) -> argparse.Namespace:
+    parser = argparse.ArgumentParser(
+        prog="q-cpuz-benchmark", allow_abbrev=False,
+        description="默认先单线程、再多线程跑分。--stress 可与任一算法组合。",
+        epilog="--raytrace 和 --fpu 需要本机 GCC 或 Clang。其余 CPU-Z 参数透传给 cpuz-bench。",
+    )
+    algorithms = parser.add_mutually_exclusive_group()
+    for name, detail in (
+        ("cpuz", "CPU-Z（默认），可配合 --mode 指定版本"),
+        ("raytrace", "固定场景光线追踪，单位为百万采样/秒"),
+        ("fpu", "双精度向量乘加，单位为 GFLOPS"),
+    ):
+        algorithms.add_argument(f"--{name}", dest="algorithm", action="store_const",
+                                const=name, help=detail)
+    parser.set_defaults(algorithm="cpuz")
+    parser.add_argument("--stress", action="store_true", help="全核烤机，默认 10 分钟，Ctrl+C 停止")
+    parser.add_argument("--duration", type=duration_ms, dest="duration_ms", metavar="SEC",
+                        help="每轮秒数，可用小数，本地跑分默认 5 秒")
+    parser.add_argument("--threads", type=int, metavar="N", help="多线程测试的线程数，默认全部")
+    passes = parser.add_mutually_exclusive_group()
+    passes.add_argument("--single-only", action="store_true", help="只测单线程")
+    passes.add_argument("--multi-only", action="store_true", help="只测多线程")
+    parser.add_argument("--no-live", action="store_true", help="关闭实时刷新（默认每 200 毫秒刷新）")
+    parser.add_argument("-q", "--quiet", action="store_true", help="只显示最终分数")
+    parser.add_argument("--json", action="store_true", help="以 JSON 输出最终结果")
+    cpu = parser.add_argument_group("CPU-Z 专用")
+    cpu.add_argument("--mode", metavar="MODE", help="17.01 / 19.01-sse / 19.01-avx2 / 19.01-avx512")
+    cpu.add_argument("--batch-rows", metavar="N", help="每批渲染行数")
+    cpu.add_argument("--official", metavar="EXE", help="指定官方内核")
+    cpu.add_argument("--no-official", action="store_true", help="只用内置内核")
+    cpu.add_argument("--compare", action="store_true", help="对比官方与内置内核")
+    cpu.add_argument("-u", "--update", action="store_true", help="更新缓存的 CPU-Z 程序")
+    cpu.add_argument("-V", "--version", action="store_true", help="显示 CPU-Z 程序版本")
+
+    opts, extra = parser.parse_known_args(args)
+    if any(arg.partition("=")[0] == "--interval" for arg in extra):
+        parser.error("不支持 --interval，可用 --no-live 关闭实时刷新")
+    if opts.stress:
+        if opts.single_only or opts.compare or opts.update or opts.version:
+            parser.error("--stress 不能与 --single-only、--compare、--update 或 --version 同用")
+        opts.multi_only = True
+        if opts.duration_ms is None:
+            opts.duration_ms = 600_000
+    if opts.threads is not None and opts.threads <= 0:
+        parser.error("--threads 必须为正整数")
+    if opts.algorithm != "cpuz":
+        if extra:
+            parser.error(f"未知参数：{' '.join(extra)}")
+        if any((opts.mode, opts.batch_rows, opts.official, opts.no_official,
+                opts.compare, opts.update, opts.version)):
+            parser.error("本地算法不支持 CPU-Z 专用参数")
+    return opts
+
+
+def run_cpuz_stress(binary: Path, args: list[str], env: dict[str, str]) -> int:
+    """旧版 cpuz-bench 只在终端绘制进度，且 --multi-only 仍会绘制空的单线程行。"""
+    import errno
+    import signal
+    import subprocess
+    import tty
+
+    master, slave = os.openpty()
+    with os.fdopen(master, "rb") as output:
+        with os.fdopen(slave, "wb") as terminal:
+            tty.setraw(slave)
+            proc = subprocess.Popen([binary, *args], stdout=terminal, env=env)
+        # 包装进程被单独终止时也要停止烤机。
+        signal.signal(signal.SIGTERM, lambda signum, frame: sys.exit(128 + signum))
+        try:
+            while True:
+                try:
+                    line = output.readline()
+                except OSError as exc:
+                    if exc.errno == errno.EIO:  # Linux PTY 从端已关闭
+                        break
+                    raise
+                if not line:
+                    break
+                if b"\r\033[2K  Single Thread [" in line:
+                    if not line.startswith(b"\033[2A"):
+                        continue
+                    line = b"\033[1A"
+                sys.stdout.buffer.write(line)
+                sys.stdout.buffer.flush()
+            status = proc.wait()
+            return status if status >= 0 else 128 - status
+        except KeyboardInterrupt:
+            return 130
+        finally:
+            if proc.poll() is None:
+                proc.terminate()
+                proc.wait()
+
+
 def main(argv: list[str]) -> int:
     args = list(argv[1:])
-    update = any(arg in ("-u", "--update") for arg in args) and not os.environ.get(
-        "CPUZ_BENCH_BIN"
-    )
+    opts = parse_options(args)
+    live = sys.stdout.isatty() and not (opts.no_live or opts.json or opts.quiet)
+    opts.live_interval_ms = 200 if live else 0
+    if opts.algorithm != "cpuz":
+        sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "module/q-cpuz-benchmark"))
+        from benchmark import run
+
+        try:
+            run(opts)
+        except KeyboardInterrupt:
+            return 130
+        except (OSError, RuntimeError) as exc:
+            die(str(exc))
+        return 0
+
+    # cpuz-bench 只接受分开的选项和值。
+    args = []
+    raw = iter(argv[1:])
+    for arg in raw:
+        if arg in ("--cpuz", "--stress"):
+            continue
+        key, sep, value = arg.partition("=")
+        if key == "--duration":
+            if not sep:
+                next(raw)
+            args.extend([key, str(opts.duration_ms)])
+        elif sep and key in ("--threads", "--mode", "--official", "--batch-rows"):
+            args.extend([key, value])
+        else:
+            args.append(arg)
+    if opts.stress:
+        if "--multi-only" not in args:
+            args.append("--multi-only")
+        if "--duration" not in args:
+            args.extend(["--duration", str(opts.duration_ms)])
+    update = opts.update and not os.environ.get("CPUZ_BENCH_BIN")
     tag = os.environ.get("CPUZ_BENCH_TAG") or "latest"
     binary = resolve_binary(asset_name(), update=update)
     if update:
@@ -274,6 +422,10 @@ def main(argv: list[str]) -> int:
     # 显式告诉二进制去哪里找缓存目录；官方 exe 就在里面，不需要额外的环境变量。
     env = dict(os.environ)
     env["CPUZ_BENCHMARK_CACHE_DIR"] = str(directory)
+    if live and not (opts.update or opts.version):
+        args.extend(["--interval", str(opts.live_interval_ms)])
+        if opts.stress:
+            return run_cpuz_stress(binary, args, env)
     os.execve(str(binary), [str(binary), *args], env)
     return 127  # 不会走到
 
