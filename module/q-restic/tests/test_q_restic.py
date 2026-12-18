@@ -198,6 +198,43 @@ class UnmountTests(unittest.TestCase):
         self.assertNotIn("已延迟卸载", self.out.getvalue())
 
 
+class SftpPreflightTests(unittest.TestCase):
+    def setUp(self):
+        self.cfg = test_config(repository="sftp:user@nas:/backups/it's home")
+        self.enterContext(contextlib.redirect_stderr(io.StringIO()))
+        self.enterContext(patch.object(q.shutil, "which", return_value="ssh"))
+        self.tty = self.enterContext(patch.object(sys.stdin, "isatty", return_value=False))
+        self.run = self.enterContext(patch.object(q.subprocess, "run"))
+        self.sleep = self.enterContext(patch.object(q.time, "sleep"))
+
+    def test_wakeup_retries_only_preflight(self):
+        self.run.side_effect = [subprocess.CompletedProcess([], 255, "", "Network is unreachable"),
+                                subprocess.TimeoutExpired("ssh", 25),
+                                subprocess.CompletedProcess([], 0, "", "")]
+        q.preflight_sftp(self.cfg, quiet=True)
+        self.assertEqual([c.args[0] for c in self.sleep.call_args_list], [5, 15])
+        self.assertEqual(self.run.call_count, 3)
+        self.assertIn("StrictHostKeyChecking=yes", self.run.call_args.args[0])
+        self.assertEqual(self.run.call_args.kwargs["timeout"], 25)
+
+    def test_unavailable_network_stops_after_bounded_wait(self):
+        self.run.return_value = subprocess.CompletedProcess([], 255, "", "No route to host")
+        with self.assertRaises(SystemExit):
+            q.preflight_sftp(self.cfg, quiet=True)
+        self.assertEqual(self.run.call_count, 7)
+        self.assertEqual(self.sleep.call_count, 6)
+
+    def test_permission_failures_and_interactive_commands_fail_fast(self):
+        for code, message, tty in [(1, "", False), (255, "Permission denied", False),
+                                   (255, "Host key verification failed", False),
+                                   (255, "Network is unreachable", True)]:
+            self.tty.return_value = tty
+            self.run.return_value = subprocess.CompletedProcess([], code, "", message)
+            with self.subTest(message=message), self.assertRaises(SystemExit):
+                q.preflight_sftp(self.cfg, quiet=True)
+            self.sleep.assert_not_called()
+
+
 class RetentionTests(unittest.TestCase):
     def setUp(self):
         self.cfg = test_config()
@@ -308,7 +345,7 @@ class RetentionTests(unittest.TestCase):
                 self.assertEqual(preview_args[-4:], ["--host", "test", "--tag", "home"])
                 delete_args = (run_stream if stream else run).call_args.args[2]
                 self.assertEqual(set(delete_args[1:3]), expected_ids)
-                self.assertEqual(delete_args[3:], ["--prune", "--host", "test", "--tag", "home"])
+                self.assertEqual(delete_args[3:], ["--prune"])
 
     def test_dry_run_empty_and_failed_previews_never_delete(self):
         groups = [self.retention_group({1: ["oldest weekly snapshot"],
@@ -533,9 +570,16 @@ class LoadingTests(unittest.TestCase):
 
     def test_delete_cancellation_does_not_refresh(self):
         self.app.term = Mock()
+        self.app.snaps = [snapshot(1)]
         with patch("builtins.input", return_value="n"), patch.object(self.app, "refresh") as refresh, contextlib.redirect_stdout(io.StringIO()):
             self.app.act_forget_snap(snapshot(1))
         refresh.assert_not_called()
+
+    def test_delete_rejects_snapshot_outside_current_list(self):
+        self.app.snaps = [snapshot(1)]
+        with patch.object(q, "run_visible") as run:
+            self.app.act_forget_snap(snapshot(2))
+        run.assert_not_called()
 
     def test_menu_has_no_integrity_check(self):
         self.assertNotIn("校验仓库完整性", [item["label"] for item in self.app.menu_items()])
@@ -548,8 +592,9 @@ class LoadingTests(unittest.TestCase):
         self.app.term = Mock()
         with patch("builtins.input", return_value="y"), patch.object(
             q, "run_visible", return_value=(0, "")
-        ), patch.object(self.app, "_start_request"), contextlib.redirect_stdout(io.StringIO()):
+        ) as run, patch.object(self.app, "_start_request"), contextlib.redirect_stdout(io.StringIO()):
             self.app.act_forget_snap(snapshot(2))
+        self.assertEqual(run.call_args.args[2], ["forget", snapshot(2)["id"], "--prune"])
         self.assertTrue(self.app.loading)
         self.assertEqual(self.app.snaps, [snapshot(1)])
         self.assertEqual(self.app.screen, "snapshots")

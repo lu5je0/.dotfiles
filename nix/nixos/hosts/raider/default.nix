@@ -3,6 +3,7 @@
 {
   imports = [
     ./hardware-configuration.nix
+    ./q-restic
   ];
 
   boot.loader.grub = {

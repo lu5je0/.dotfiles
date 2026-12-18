@@ -534,22 +534,34 @@ def preflight_sftp(cfg, quiet=False):
         return
     if not quiet:
         info(f"预检 NAS 目标 {userhost}:{path}")
-    res = subprocess.run(
-        [
-            ssh,
-            "-o", "BatchMode=yes",
-            "-o", "ConnectTimeout=8",
-            "-o", "StrictHostKeyChecking=yes",
-            userhost,
-            f"mkdir -p '{path}' && test -w '{path}'",
-        ],
-        capture_output=True,
-        text=True,
-        env=execution_env(cfg),
-        **execution_options(cfg),
-    )
-    if res.returncode != 0:
-        die(f"NAS 目标不可写或不可达: {userhost}:{path}\n  排查: ssh {userhost}")
+    target = shlex.quote(path)
+    command = [
+        ssh, "-o", "BatchMode=yes", "-o", "ConnectTimeout=8",
+        "-o", "StrictHostKeyChecking=yes", "--", userhost,
+        f"mkdir -p -- {target} && test -w {target}",
+    ]
+    # 唤醒补跑时网络可能尚未恢复。只重试 SSH 连接，不重复执行 hooks、备份或清理。
+    delays = () if sys.stdin.isatty() else (5, 15, 30, 60, 120, 300)
+    for attempt in range(len(delays) + 1):
+        try:
+            res = subprocess.run(command, capture_output=True, text=True, timeout=25,
+                                 env=execution_env(cfg), **execution_options(cfg))
+        except subprocess.TimeoutExpired:
+            reason = "SSH 预检超时"
+        else:
+            if res.returncode == 0:
+                return
+            reason = res.stderr.strip() or f"ssh 退出码 {res.returncode}"
+            if res.returncode != 255 or any(msg in reason for msg in (
+                "Permission denied", "Host key verification failed", "REMOTE HOST IDENTIFICATION HAS CHANGED",
+            )):
+                break
+        if attempt == len(delays):
+            break
+        delay = delays[attempt]
+        warn(f"NAS 预检失败，{delay} 秒后重试: {reason}")
+        time.sleep(delay)
+    die(f"NAS 目标不可写或不可达: {userhost}:{path}\n  {reason}\n  排查: ssh {userhost}")
 
 
 def ensure_repo(restic, cfg):
@@ -768,8 +780,8 @@ def do_forget(restic, cfg, stream=True, dry_run=False):
         if dry_run:
             info("清理预览结束，仓库未改动")
             return 0
-        # 只删除预览中确定的完整 ID，不再叠加保留参数，以免 oldest 规则再次生效。
-        args = ["forget"] + [snap["id"] for snap in removals] + ["--prune"] + snapshot_args(cfg)
+        # 预览已按 host/tag 筛选。restic 0.20 的 forget 不允许完整 ID 与筛选参数并用。
+        args = ["forget"] + [snap["id"] for snap in removals] + ["--prune"]
         code = run_stream(restic, cfg, args) if stream else run(restic, cfg, args).returncode
     if code == 11:
         warn("仓库被锁定，清理未完成。等待其他 restic 操作结束；若是残留锁，"
@@ -800,8 +812,10 @@ def snapshots(restic, cfg):
 
 
 def snapshot_stats(restic, cfg, snapshot="latest", *, strict=False):
+    # 显式 ID 来自当前 profile 的版本列表，只有 latest 需要再筛选。
+    filters = snapshot_args(cfg) if snapshot == "latest" else []
     return run_json(restic, cfg, ["stats", "--json", "--mode", "restore-size", snapshot]
-                    + snapshot_args(cfg), strict=strict)
+                    + filters, strict=strict)
 
 
 def snapshot_total_size(restic, cfg, snapshot):
@@ -2113,7 +2127,10 @@ class App:
 
     def act_forget_snap(self, snap):
         # 记下位置：删完要回到版本列表的同一处（被删的槽位由后面的版本顶上）
-        index = self.snaps.index(snap) if snap in self.snaps else 0
+        if snap not in self.snaps:
+            self.set_message("当前版本列表中已找不到该快照，请刷新后重试")
+            return
+        index = self.snaps.index(snap)
         self.term.suspend()
         code = None
         try:
@@ -2126,7 +2143,7 @@ class App:
                 code, output = run_visible(
                     self.restic,
                     self.cfg,
-                    ["forget", snap["id"], "--prune"] + snapshot_args(self.cfg),
+                    ["forget", snap["id"], "--prune"],
                 )
             if code:
                 print()

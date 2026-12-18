@@ -16,7 +16,7 @@
 - `pyproject.toml`：声明 Python >= 3.9，无第三方依赖。
 - `.script`：声明 `SCRIPT_RUNNER=python3`，入口通过 runner.sh 调用系统 Python，不创建或同步 `.venv`；root 运行禁用字节码写入。
 - 入口脚本 `bin/common/q-restic` 由 `q-python-install q-restic.py` 生成；运行方式在 `.script` 中调整后重新生成。
-- huskar 系统级定时由 `nix/nixos/hosts/huskar/q-restic/default.nix` 配置，直接调用 Python 3 标准库脚本。
+- huskar 和 raider 的系统级定时共用 `nix/nixos/modules/restic-home.nix`，直接调用 Python 3 标准库脚本。
 
 ## 配置与 profile
 
@@ -31,7 +31,8 @@
   `ConfigDocument` 的属性记录来源与入口原文，不进入 JSON；保存入口保留 imports，不能展开合并视图。
   编辑保留策略定位来源文件，不能把其它 profile 丢掉，也不能写回私有字段；Nix 文件拒绝直接编辑。
 - snapshot_tag 可显式指定快照筛选标签；未配置时自动使用 profile 独立标签。
-- 所有支持快照筛选的命令都通过 `snapshot_args()` 传主机和 profile 标签。
+- 列表、保留预览和 latest 统计通过 `snapshot_args()` 传主机和 profile 标签。
+  restic 0.20 的 forget 和 stats 指定完整 ID 时禁止同时传过滤条件，ID 仅取自已筛选的预览或列表。
   restore 对显式 ID 也先检查是否属于当前 profile，因为 restic 原生筛选只约束 latest。
   同仓库同主机的 profile 标签不能互相匹配；写锁仍按仓库区分，check/unlock 操作整个仓库。
 - TUI 默认从 profile 列表开始，首屏不访问仓库、不要求 restic 已经可用。
@@ -47,7 +48,7 @@
   显式用户的 HOME/XDG 路径固定于账号 home，锁和挂载日志必须由目标用户打开；通过 Unix socket
   传回描述符让父进程持锁，不能让 root 直接打开用户可写路径。已有文件权限不自动迁移。
   hooks 获得 Q_RESTIC_RUN_AS/Q_RESTIC_UID/Q_RESTIC_GID；root hook 负责让导出文件可被备份用户读取。
-  huskar 的 systemd 服务以 lu5je0 运行并授予 CAP_DAC_READ_SEARCH，读取 root 私有源文件；
+  huskar 和 raider 的 systemd 服务以 lu5je0 运行并授予 CAP_DAC_READ_SEARCH，读取 root 私有源文件；
   同 UID 子进程必须保留 ambient capability，不能无条件 setuid/drop capabilities。
   日常 CLI/TUI 不带此权限；完整手动备份走 restic-home.service，排除清单照常生效。
 
@@ -130,7 +131,7 @@
   时间戳固定 19 列所以带数字列时 `label_w` 收到 20。
   `avail_w` 是整个 desc（数字列 + 标签）的预算，`fit()` 使用 `avail_w`；标签位不够 6 列时，
   将「数据量 新增 标签」统一放入 desc。
-- **运行依赖**：restic 从 PATH 查找；SFTP 还需要 ssh。huskar 的 Nix 模块同时设置交互环境的
+- **运行依赖**：restic 从 PATH 查找；SFTP 还需要 ssh。共用 Nix 模块同时设置交互环境的
   `environment.systemPackages` 与服务的 `systemd.services.<name>.path`，服务 PATH 包含 restic 和 openssh。
   `preflight_sftp()` 缺少 ssh 时警告并跳过预检，连接错误由 restic 报告。主机名通过 `socket.gethostname()` 读取。
 - **`restic snapshots --json` 的 `summary` 里没有 `total_size`**，那个名字只存在于 `restic stats` 的输出。

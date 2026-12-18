@@ -1,0 +1,2 @@
+# 备份整个 home，避免把已恢复的目录再次收入快照。
+$HOME/restic-restore

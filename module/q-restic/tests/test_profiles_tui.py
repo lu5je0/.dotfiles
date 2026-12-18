@@ -36,8 +36,11 @@ class Session:
         fake.write_text('#!' + sys.executable + '\n' + '''import json, os, sys, time
 from pathlib import Path
 args = sys.argv[1:]
-tag = args[args.index('--tag') + 1]
-name = tag.rsplit(':', 1)[-1]
+if 'restore-size' in args:
+    name = {'a'*64: 'home', 'b'*64: 'immich'}[args[-1]]
+else:
+    tag = args[args.index('--tag') + 1]
+    name = tag.rsplit(':', 1)[-1]
 with (Path(os.environ['TEST_ROOT']) / 'calls').open('a') as output:
     output.write(args[0] + ' ' + name + '\\n')
 if args[0] == 'snapshots':

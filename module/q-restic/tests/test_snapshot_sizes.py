@@ -29,7 +29,9 @@ class SnapshotSizeTests(unittest.TestCase):
         cfg = test_config()
         with patch.object(q, 'run_json', return_value={'total_size': 4096}) as run:
             self.assertEqual(q.snapshot_total_size('restic', cfg, 'a'*64), 4096)
-            self.assertEqual(run.call_args.args[2], ['stats', '--json', '--mode', 'restore-size', 'a'*64] + q.snapshot_args(cfg))
+            self.assertEqual(run.call_args.args[2], ['stats', '--json', '--mode', 'restore-size', 'a'*64])
+            q.snapshot_stats('restic', cfg)
+            self.assertEqual(run.call_args.args[2], ['stats', '--json', '--mode', 'restore-size', 'latest'] + q.snapshot_args(cfg))
         for result in ({}, {'total_size': -1}, {'total_size': True}, []):
             with patch.object(q, 'run_json', return_value=result), self.assertRaises(RuntimeError):
                 q.snapshot_total_size('restic', cfg, 'a'*64)

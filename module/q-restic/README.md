@@ -33,6 +33,9 @@ CLI 仓库操作必须显式指定 profile，即使文件里只有一个；
 密码、权限或连接错误仍会报告读取失败。
 TUI 首屏不访问仓库，进入 profile 后异步加载；`Esc/q` 返回 profile 列表，再按一次退出。
 
+非交互备份遇到 SSH 连接失败或预检超时，依次等待 5、15、30、60、120、300 秒再连接。
+只重试 NAS 预检，不重复运行准备命令、备份或清理。交互备份遇到错误立即返回。
+
 定时任务直接调用系统 Python，例如：
 
 ```sh
@@ -139,7 +142,11 @@ q-restic 不会递归修改现有仓库或备份源的属主。切换用户前�
 并确认该用户能读取所有备份源。root hook 产生的 SQL 等文件须由 hook 显式交给备份用户；
 新恢复文件由目标用户创建，无法恢复其无权设置的其他账号属主。SFTP 远端属主仍由连接账号决定。
 
-huskar 的 home 定时备份由 `restic-home.service` 以 `lu5je0` 运行，并通过 systemd 的
+huskar 和 raider 共用 `nix/nixos/modules/restic-home.nix`，每天分别从 03:00、04:00 起随机延迟最多 30 分钟执行。
+各自的 NAS 仓库按主机名区分，保留最近 7 个日、4 个周和 6 个月的代表快照。
+raider 备份整个用户 home，排除恢复目录及带缓存标记的内容，Docker 的命名卷在 home 之外。
+
+两台主机的 home 定时备份由 `restic-home.service` 以 `lu5je0` 运行，并通过 systemd 的
 `AmbientCapabilities` / `CapabilityBoundingSet` 授予 `CAP_DAC_READ_SEARCH`。
 因此服务能读取 home 内 root 的 0600 文件、遍历 0700 目录，备份会保留源文件的 UID/GID 和权限；
 SSH、仓库、缓存和锁仍属于 `lu5je0`。权限仅作用于该服务及其子进程，没有给 restic 二进制设置全局 capability。
@@ -149,7 +156,7 @@ SSH、仓库、缓存和锁仍属于 `lu5je0`。权限仅作用于该服务及�
 直接在普通终端运行 `q-restic -p home backup` 不具有这项读取权限。
 日常用 `q-restic -p home` 查看、挂载即可，默认只读 FUSE 挂载允许挂载用户读取已备份内容，
 不需要源文件属主是自己。把文件恢复到磁盘并精确保留 root 属主则需要另外以 root 执行恢复。
-修改 huskar 的 Nix 服务配置后需要 rebuild 才生效。
+修改 Nix 服务配置后需要 rebuild 才生效。
 
 ## 备份前后命令
 
