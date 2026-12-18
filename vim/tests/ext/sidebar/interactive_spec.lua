@@ -107,6 +107,7 @@ local function reset_state()
   state.files._cursor_cache = {}
   state.files.git_status_map = {}
   state.files.display_items = {}
+  state.files.selected_nodes = {}
   state.files.hide_dotfiles = true
   state.active_tab_idx = tabs.index_of('files')
   -- global
@@ -149,7 +150,9 @@ local function with_fixture(fn)
   vim.cmd('cd ' .. vim.fn.fnameescape(fixture))
   open_fake_sidebar()
 
+  local confirm, executable, notify = vim.fn.confirm, vim.fn.executable, vim.notify
   local ok, err = pcall(fn, fixture)
+  vim.fn.confirm, vim.fn.executable, vim.notify = confirm, executable, notify
 
   close_fake_sidebar()
   vim.cmd('cd ' .. vim.fn.fnameescape(_initial_cwd))
@@ -355,6 +358,104 @@ run('find_file on a subdirectory reveals it without changing cwd', function(fixt
     end
   end
   assert_truthy(found, 'expected alpha to be revealed in display_items')
+end)
+
+-- ============================================================================
+-- group: selection and delete
+-- ============================================================================
+
+io.write(color.cyan .. 'selection and delete' .. color.reset .. '\n')
+
+local function setup_delete(use_trash)
+  files.render()
+  vim.api.nvim_set_current_win(state.win)
+  require('lu5je0.ext.sidebar.keymaps').apply_for_tab(state.active_tab_idx)
+  local executable = vim.fn.executable
+  vim.fn.executable = function(cmd)
+    if cmd == 'q-trash' then return use_trash and 1 or 0 end
+    return executable(cmd)
+  end
+  local prompts = {}
+  vim.fn.confirm = function(prompt, _, default)
+    prompts[#prompts + 1] = prompt
+    assert_eq(default, 2)
+    return 1
+  end
+  return prompts
+end
+
+local function keys(input)
+  vim.api.nvim_feedkeys(vim.keycode(input), 'mx', false)
+end
+
+run('Visual D skips the root and deletes an expanded directory only once', function(fixture)
+  local prompts = setup_delete(false)
+  files.find_file(fixture .. '/alpha')
+  keys('4GVggD')
+  assert_eq(vim.fn.mode(), 'n')
+  assert_eq(#prompts, 1)
+  assert_truthy(prompts[1]:find('2 items', 1, true) and prompts[1]:find('permanent', 1, true))
+  assert_eq(vim.fn.isdirectory(fixture .. '/alpha'), 0)
+  assert_eq(vim.fn.isdirectory(fixture .. '/beta'), 0)
+  assert_eq(vim.fn.filereadable(fixture .. '/top.txt'), 1)
+  assert_eq(state.files.display_items[vim.fn.line('.')].node.name, 'top.txt')
+end)
+
+run('mm selects nonadjacent rows across renders, D leaves the unmarked cursor row alone', function(fixture)
+  local prompts = setup_delete(false)
+  keys('ggDmmjmmGmmk')
+  assert_eq(#prompts, 0)
+  assert_eq(vim.tbl_count(state.files.selected_nodes), 2)
+  files.render()
+  keys('D')
+  assert_eq(#prompts, 1)
+  assert_eq(vim.fn.isdirectory(fixture .. '/alpha'), 0)
+  assert_eq(vim.fn.filereadable(fixture .. '/top.txt'), 0)
+  assert_eq(vim.fn.filereadable(fixture .. '/beta/b.txt'), 1)
+  assert_eq(state.files.display_items[vim.fn.line('.')].node.name, 'beta')
+  assert_eq(next(state.files.selected_nodes), nil)
+end)
+
+run('cancel preserves marks, U clears them and normal D deletes only the current file', function(fixture)
+  local prompts = setup_delete(false)
+  local confirm = vim.fn.confirm
+  vim.fn.confirm = function() return 2 end
+  keys('2GmmjmmD')
+  assert_eq(vim.tbl_count(state.files.selected_nodes), 2)
+  vim.fn.confirm = confirm
+  keys('UGD')
+  assert_eq(#prompts, 1)
+  assert_eq(vim.fn.filereadable(fixture .. '/alpha/a.txt'), 1)
+  assert_eq(vim.fn.filereadable(fixture .. '/beta/b.txt'), 1)
+  assert_eq(vim.fn.filereadable(fixture .. '/top.txt'), 0)
+end)
+
+run('folded selections are dropped and Visual D sends one trash batch', function(fixture)
+  local prompts = setup_delete(true)
+  files.find_file(fixture .. '/alpha')
+  keys('jmmh')
+  assert_eq(next(state.files.selected_nodes), nil)
+  local removed = vim.fn.bufadd(fixture .. '/alpha/a.txt')
+  local kept = vim.fn.bufadd(fixture .. '/beta/b.txt')
+  local errors = {}
+  vim.notify = function(msg) errors[#errors + 1] = msg end
+  local system = vim.system
+  local batches = {}
+  vim.system = function(cmd, ...)
+    if cmd[1] ~= 'q-trash' then return system(cmd, ...) end
+    batches[#batches + 1] = cmd
+    vim.fn.delete(fixture .. '/alpha', 'rf')
+    return { wait = function() return { code = 1, stderr = 'beta failed' } end }
+  end
+  keys('VjD')
+  assert_eq(#prompts, 1)
+  assert_truthy(prompts[1]:find('Trash 2 items', 1, true))
+  assert_truthy(h.eq(batches, { { 'q-trash', 'rm', '-rf', fixture .. '/alpha', fixture .. '/beta' } }), dump(batches))
+  assert_eq(#errors, 1)
+  assert_eq(vim.api.nvim_buf_is_valid(removed), false)
+  assert_eq(vim.api.nvim_buf_is_valid(kept), true)
+  assert_eq(vim.fn.filereadable(fixture .. '/beta/b.txt'), 1)
+  vim.api.nvim_buf_delete(kept, { force = true })
 end)
 
 -- ============================================================================

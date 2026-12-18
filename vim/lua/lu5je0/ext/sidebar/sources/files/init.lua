@@ -74,6 +74,19 @@ function spec.render_opts(ts, ctx)
   }
 end
 
+function spec.decorate(ts, _, items, _, virt_texts, ctx)
+  if ctx.header_only or not next(ts.selected_nodes) then return end
+  -- Never leave a hidden deletion target after folding or filtering.
+  local visible = {}
+  for _, item in ipairs(items) do
+    if ts.selected_nodes[item.node] then
+      visible[item.node] = true
+      virt_texts[#virt_texts + 1] = { line = item.line_idx, pos = 'inline', virt_text = { { '✓ ', 'Special' } } }
+    end
+  end
+  ts.selected_nodes = visible
+end
+
 function spec.post_flush(_ts, ctx)
   if ctx.header_only then return end
   watcher.sync_files(vim.api.nvim_get_current_tabpage())
@@ -149,6 +162,7 @@ end
 function M.leave(ctx)
   expand.cancel(ctx.state.files)
   filter_prompt.close(ctx.state.files)
+  ctx.state.files.selected_nodes = {}
 end
 M.dispose = M.leave
 
@@ -577,6 +591,19 @@ end
 
 -- ── keymaps ─────────────────────────────────────────────
 
+local function toggle_selection()
+  local item = view.current_item(state.files.display_items)
+  if not item or (item.type ~= 'file' and item.type ~= 'dir') then return end
+  local selected = state.files.selected_nodes
+  selected[item.node] = not selected[item.node] or nil
+  M.render()
+end
+
+local function clear_selection()
+  state.files.selected_nodes = {}
+  M.render()
+end
+
 function M.keymaps()
   local nav = require('lu5je0.ext.sidebar.actions.navigation')
   local file_ops = require('lu5je0.ext.sidebar.actions.file_ops')
@@ -598,7 +625,10 @@ function M.keymaps()
     { 'ma', file_ops.create_file, desc = 'Create file' },
     { 'mk', file_ops.create_dir, desc = 'Create directory' },
     { 'mv', file_ops.rename, desc = 'Rename' },
-    { 'D', file_ops.delete, desc = 'Delete' },
+    { 'mm', toggle_selection, desc = 'Toggle selection' },
+    { 'U', clear_selection, desc = 'Clear selection' },
+    { 'D', file_ops.delete, desc = 'Delete selection or current item' },
+    { 'D', file_ops.delete_visual, mode = 'x', desc = 'Delete (visual)' },
     { 'dd', file_ops.cut, desc = 'Cut' },
     { 'yy', file_ops.copy, desc = 'Copy' },
     { 'd', file_ops.cut_visual, mode = 'x', desc = 'Cut (visual)' },

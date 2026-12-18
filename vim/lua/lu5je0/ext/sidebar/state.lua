@@ -85,6 +85,7 @@ local function new_tab_state(tabpage)
     files = {
       root = nil,
       display_items = {},
+      selected_nodes = {},
       hide_dotfiles = true,
       compress_dirs = false,
       git_status_map = {},

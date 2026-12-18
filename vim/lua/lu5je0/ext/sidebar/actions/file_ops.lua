@@ -51,7 +51,7 @@ local function get_visual_nodes()
   local e = vim.fn.getpos('.')[2]
   if s > e then s, e = e, s end
   -- exit visual back to normal so the cursor lands on a single line afterwards
-  vim.api.nvim_feedkeys(vim.api.nvim_replace_termcodes('<Esc>', true, false, true), 'nx', false)
+  vim.cmd('normal! ' .. vim.keycode('<Esc>'))
   local items = state.files.display_items or {}
   local nodes, seen = {}, {}
   for line = s, e do
@@ -132,20 +132,19 @@ function M.rename()
   end)
 end
 
-local function has_trash()
-  return vim.fn.executable('q-trash') == 1
+local function is_deleted(path, deleted)
+  if deleted[path] then return true end
+  for parent in vim.fs.parents(path) do
+    if deleted[parent] then return true end
+  end
+  return false
 end
 
-local function trash(abs_path)
-  local result = vim.system({ 'q-trash', 'rm', '-rf', abs_path }):wait()
-  return result.code == 0
-end
-
-local function close_bufs_under(abs_path)
+local function close_bufs_under(deleted)
   local bufs_to_delete = {}
   for _, buf in ipairs(vim.api.nvim_list_bufs()) do
     local buf_path = vim.api.nvim_buf_get_name(buf)
-    if buf_path == abs_path or vim.startswith(buf_path, abs_path .. '/') then
+    if buf_path ~= '' and is_deleted(buf_path, deleted) then
       bufs_to_delete[buf] = true
     end
   end
@@ -193,62 +192,85 @@ local function close_bufs_under(abs_path)
   end
 end
 
-local function collect_delete_fallbacks(target_node)
-  if not state:is_open() then return {} end
-  local items = state.files.display_items or {}
-  local cursor_line
-  for i, item in ipairs(items) do
-    if item.node and item.node.abs_path == target_node.abs_path then
-      cursor_line = i
-      break
+local function collect_delete_fallbacks(deleted)
+  local items = state.files.display_items
+  local line = vim.api.nvim_win_get_cursor(state.win)[1]
+  local function nearest(first, last, step)
+    for i = first, last, step do
+      local item = items[i]
+      if item.node and item.type ~= 'root' and not is_deleted(item.node.abs_path, deleted) then
+        return item.node.abs_path
+      end
     end
   end
-  if not cursor_line then return {} end
-  local fallbacks = {}
-  for i = cursor_line + 1, #items do
-    local it = items[i]
-    if it.node and it.type ~= 'root' and it.type ~= 'filter' then
-      fallbacks[#fallbacks + 1] = it.node.abs_path
-      break
-    end
-  end
-  for i = cursor_line - 1, 1, -1 do
-    local it = items[i]
-    if it.node and it.type ~= 'root' and it.type ~= 'filter' then
-      fallbacks[#fallbacks + 1] = it.node.abs_path
-      break
-    end
-  end
-  return fallbacks
+  local path = nearest(line, #items, 1) or nearest(line - 1, 1, -1)
+  return { path }
 end
 
-local function refresh_after_delete(abs_path, fallbacks)
-  local files = require('lu5je0.ext.sidebar.sources.files')
-  files.refresh_after_delete(abs_path, fallbacks)
+local function confirm_delete(paths, use_trash)
+  local target = #paths == 1 and tree.rel_to_cwd(paths[1]) or (#paths .. ' items')
+  local prompt = use_trash and ('Trash ' .. target .. '?') or ('Delete ' .. target .. '? (permanent)')
+  if #paths > 1 then
+    for i = 1, math.min(5, #paths) do
+      prompt = prompt .. '\n  ' .. tree.rel_to_cwd(paths[i])
+    end
+    if #paths > 5 then prompt = prompt .. '\n  …' end
+  end
+  return vim.fn.confirm(prompt, '&Yes\n&No', 2) == 1
+end
+
+local function delete_nodes(nodes)
+  -- Rows are in tree order, so a selected subtree is contiguous.
+  local paths = {}
+  for _, node in ipairs(nodes) do
+    if #paths == 0 or not vim.startswith(node.abs_path, paths[#paths] .. '/') then
+      paths[#paths + 1] = node.abs_path
+    end
+  end
+  local use_trash = vim.fn.executable('q-trash') == 1
+  if #paths == 0 or not confirm_delete(paths, use_trash) then return end
+
+  local deleted = {}
+  if use_trash then
+    local result = vim.system(vim.list_extend({ 'q-trash', 'rm', '-rf' }, paths)):wait()
+    for _, path in ipairs(paths) do
+      -- q-trash may move only part of a batch. Keep buffers for failed paths.
+      if result.code == 0 or select(3, vim.uv.fs_lstat(path)) == 'ENOENT' then
+        deleted[path] = true
+      end
+    end
+    if result.code ~= 0 then vim.notify('Trash failed: ' .. (result.stderr or ''), vim.log.levels.ERROR) end
+  else
+    for _, path in ipairs(paths) do
+      if vim.fn.delete(path, 'rf') == 0 then
+        deleted[path] = true
+      else
+        vim.notify('Delete failed: ' .. path, vim.log.levels.ERROR)
+      end
+    end
+  end
+  if not next(deleted) then return end
+  local fallbacks = collect_delete_fallbacks(deleted)
+  close_bufs_under(deleted)
+  require('lu5je0.ext.sidebar.sources.files').refresh_after_delete(paths[1], fallbacks)
 end
 
 function M.delete()
-  local node = get_current_node()
-  if not node then return end
-
-  local fallbacks = collect_delete_fallbacks(node)
-
-  if has_trash() then
-    local choice = vim.fn.confirm('Trash ' .. node.name .. '?', '&Yes\n&No', 2)
-    if choice ~= 1 then return end
-    if trash(node.abs_path) then
-      close_bufs_under(node.abs_path)
-      refresh_after_delete(node.abs_path, fallbacks)
-    else
-      vim.notify('Trash failed', vim.log.levels.ERROR)
-    end
-  else
-    local choice = vim.fn.confirm('Delete ' .. node.name .. '? (permanent)', '&Yes\n&No', 2)
-    if choice ~= 1 then return end
-    close_bufs_under(node.abs_path)
-    vim.fn.delete(node.abs_path, 'rf')
-    refresh_after_delete(node.abs_path, fallbacks)
+  local selected = state.files.selected_nodes
+  if not next(selected) then
+    local item = view.current_item(state.files.display_items)
+    if item and (item.type == 'file' or item.type == 'dir') then delete_nodes({ item.node }) end
+    return
   end
+  local nodes = {}
+  for _, item in ipairs(state.files.display_items) do
+    if selected[item.node] then nodes[#nodes + 1] = item.node end
+  end
+  delete_nodes(nodes)
+end
+
+function M.delete_visual()
+  delete_nodes(get_visual_nodes())
 end
 
 local function refresh_clipboard()
