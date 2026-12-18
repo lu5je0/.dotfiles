@@ -12,7 +12,6 @@ let
     pkgs.gnomeExtensions.gtk4-desktop-icons-ng-ding
     pkgs.gnomeExtensions.transparent-top-bar-adjustable-transparency
     pkgs.gnomeExtensions.chinese-calendar
-    localPackages.panel-stats
     localPackages.dash-to-dock
     localPackages.kimpanel
     localPackages.show-desktop-corner

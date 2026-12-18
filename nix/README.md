@@ -18,6 +18,10 @@ NixOS 和 Darwin 各自的 `packages.nix` 注入这个参数。主机专属包�
 就能在 x86_64 Linux 和 Apple Silicon Mac 上独立构建，例如 `nix build .#neovim`。
 是否随系统安装仍由系统或用户的软件清单决定。
 
+[Panel Stats](https://github.com/lu5je0/panel-stats) 和 [ArcGlyph](https://github.com/lu5je0/arcglyph) 各自在独立仓库维护。
+两台 x86_64 NixOS 桌面主机安装这两个项目的预编译包，Apple Silicon Mac 安装 Panel Stats。更新时运行 `nix flake update panel-stats arcglyph`。
+本地开发在对应项目根目录运行 `nix develop -c cargo build --locked`，复用 `target/debug` 下的增量缓存。
+
 `nixos/profiles/base.nix` 为所有 NixOS 主机启用 GPU 驱动环境。
 `nixos/modules/nix-ld.nix` 为外部二进制程序提供 Mesa、EGL 和 Vulkan 加载器。
 无桌面主机使用精简的 `appimage-run`，保留离屏渲染和 GPU 计算所需的库。

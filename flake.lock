@@ -7,11 +7,11 @@
         ]
       },
       "locked": {
-        "lastModified": 1795243519,
-        "narHash": "sha256-YJHUyChSOdMCsLZzK8MLxw2aVT+EnDqmr3H+NnKl1q8=",
+        "lastModified": 1797578128,
+        "narHash": "sha256-hexe+vRHk52AJPkCru850BjuuGV428eOo1DTMip6fTU=",
         "owner": "lu5je0",
         "repo": "arcglyph",
-        "rev": "27236156bfb6520513627b8fd14d080e5e28127a",
+        "rev": "5dbd3286eac0a546ebf71889e96016c456576922",
         "type": "github"
       },
       "original": {
@@ -219,6 +219,22 @@
         "url": "https://channels.nixos.org/nixos-26.11/nixexprs.tar.zst"
       }
     },
+    "panel-stats": {
+      "flake": false,
+      "locked": {
+        "lastModified": 1797578104,
+        "narHash": "sha256-9mb9Qft/oGyykkrXSwaMYVIwHMgwHfo9GuFScSd7q74=",
+        "owner": "lu5je0",
+        "repo": "panel-stats",
+        "rev": "09ae90593f8477c7055f3fe59d33cfc8018c56f9",
+        "type": "github"
+      },
+      "original": {
+        "owner": "lu5je0",
+        "repo": "panel-stats",
+        "type": "github"
+      }
+    },
     "root": {
       "inputs": {
         "arcglyph": "arcglyph",
@@ -229,6 +245,7 @@
         "nixpkgs-darwin": "nixpkgs-darwin",
         "nixpkgs-darwin-unstable": "nixpkgs-darwin-unstable",
         "nixpkgs-unstable": "nixpkgs-unstable",
+        "panel-stats": "panel-stats",
         "wayland-scroll-factor": "wayland-scroll-factor"
       }
     },

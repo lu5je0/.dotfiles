@@ -6,7 +6,7 @@
 }:
 
 let
-  commonPkgs = import ../common/pkgs { inherit pkgs; };
+  commonPkgs = import ../common/pkgs { inherit pkgs inputs; };
   inherit (commonPkgs) kitty panel-stats;
   common = import ../common/packages.nix {
     inherit pkgs pkgsUnstable commonPkgs;

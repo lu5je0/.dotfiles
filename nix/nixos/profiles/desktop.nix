@@ -17,6 +17,7 @@
 
   programs.arcglyph = {
     enable = true;
+    package = localPackages.arcglyph;
     autostart = true;
     users = [ "lu5je0" ];
   };
@@ -33,6 +34,7 @@
   environment.systemPackages = with pkgs; [
     localPackages.kitty
     localPackages.mark-shot
+    localPackages.panel-stats
     steam-run
     wl-clipboard
     xclip

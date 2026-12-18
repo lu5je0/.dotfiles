@@ -1,7 +1,7 @@
 {
   pkgs,
   inputs,
-  commonPkgs ? import ../../common/pkgs { inherit pkgs; },
+  commonPkgs ? import ../../common/pkgs { inherit pkgs inputs; },
 }:
 
 commonPkgs

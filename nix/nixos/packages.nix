@@ -6,7 +6,7 @@
 }:
 
 let
-  commonPkgs = import ../common/pkgs { inherit pkgs; };
+  commonPkgs = import ../common/pkgs { inherit pkgs inputs; };
   localPackages = import ./pkgs {
     inherit
       pkgs

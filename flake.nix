@@ -19,6 +19,11 @@
       url = "github:numtide/llm-agents.nix";
     };
 
+    panel-stats = {
+      url = "github:lu5je0/panel-stats";
+      flake = false;
+    };
+
     arcglyph = {
       url = "github:lu5je0/arcglyph";
       inputs.nixpkgs.follows = "nixpkgs";

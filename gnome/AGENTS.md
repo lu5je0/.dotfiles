@@ -19,13 +19,13 @@ GNOME 51 下临时试用已启用扩展的 JavaScript 改动，参见仓库的 `
 
 ## Panel Stats
 
-`nix/common/pkgs/panel-stats/linux/panel-stats@lu5je0/` 由跨平台包 `panel-stats` 打包，GNOME 模块安装并默认启用。
+[Panel Stats](https://github.com/lu5je0/panel-stats) 独立维护。NixOS 仅在 desktop profile 安装并默认启用预编译包。
 GNOME 扩展负责顶栏双环、应用图标映射、窗口定位和淡入淡出。热更新使用构建产物中的扩展目录。
 Rust 采样服务维护历史数据，按需启动与 macOS 共用的 GPUI 弹窗。悬停不启动，关闭后等待 150 ms 淡出再退出弹窗进程。
 打开面板时左右各留 8 个逻辑像素。固定后可拖动顶部横条。切换图钉时原地保留，重新打开时再回到图标下方。
 监控面板展开时每秒采样，收起或进入设置时每 2 秒更新 CPU 和内存双环，并按卡片开关采集 CPU 封装温度、GPU 使用率和温度、总网速和磁盘总读写。最近一小时的趋势只保存在内存中。
 进程流量页按需使用 Mission Center 配置的 NetHogs。结束进程须确认，按启动时间和属主核对目标，使用 pidfd 发送 SIGTERM。
-设置位于 `$XDG_CONFIG_HOME/panel-stats.json`。构建与测试命令见 `nix/common/pkgs/panel-stats/README.md`。
+设置位于 `$XDG_CONFIG_HOME/panel-stats.json`。构建与测试命令见 [独立仓库的 README](https://github.com/lu5je0/panel-stats#本地开发和验证)。
 
 ## Show Desktop Corner
 
