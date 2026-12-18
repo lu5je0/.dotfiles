@@ -1,80 +1,26 @@
 import Cairo from 'cairo';
-import type Clutter from 'gi://Clutter';
+import Clutter from 'gi://Clutter';
 import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
+import Shell from 'gi://Shell';
 import St from 'gi://St';
 
 import {Extension} from 'resource:///org/gnome/shell/extensions/extension.js';
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 import * as PanelMenu from 'resource:///org/gnome/shell/ui/panelMenu.js';
-import type {PopupMenu} from 'resource:///org/gnome/shell/ui/popupMenu.js';
-import type {History, Reading, Ring, Theme, Usage} from '../../shared/types.ts';
-import type {EnergySample} from './linux.ts';
-import {canAnimate, Dashboard} from './dashboard.ts';
 
-import {cpuBars, cpuCounters, cpuMHz, diskCounters, memoryUsage, networkCounters, packageWatts, ringSteps} from './linux.ts';
-import {RING_WIDTH, ringFrame, ringTargets, samplingPlan, updateUsage} from '../../shared/stats.ts';
+import type Meta from 'gi://Meta';
+import {popupLeft, ringFrame, ringSteps, type Ring} from './linux.ts';
 
-Gio._promisify(Gio.File.prototype, 'load_contents_async');
-Gio._promisify(Gio.File.prototype, 'enumerate_children_async');
+type Theme = 'dark' | 'white';
+const RING_WIDTH = 2.2;
 
-const INTERVAL_MS = 1000;
+const PROGRAM = '@panel-stats-gpui@';
+
+Gio._promisify(Gio.DataInputStream.prototype, 'read_line_async');
 const TRANSITION_MS = 250;
 
-async function read(path: string, cancellable: Gio.Cancellable) {
-    const [bytes] = await Gio.File.new_for_path(path).load_contents_async(cancellable);
-    return new TextDecoder().decode(bytes);
-}
-
-async function findSensor(root: string, pattern: RegExp, names: string[], cancellable: Gio.Cancellable) {
-    const entries = await Gio.File.new_for_path(root).enumerate_children_async('standard::name',
-        Gio.FileQueryInfoFlags.NOFOLLOW_SYMLINKS, GLib.PRIORITY_DEFAULT, cancellable);
-    for await (const entry of entries) {
-        const id = entry.get_name();
-        if (!pattern.test(id))
-            continue;
-        const name = await read(`${root}/${id}/name`, cancellable).catch(() => '');
-        if (names.includes(name.trim()))
-            return `${root}/${id}`;
-    }
-    return null;
-}
-
-async function readNumber(path: string | null, cancellable: Gio.Cancellable) {
-    if (!path)
-        return null;
-    const text = await read(path, cancellable).catch(() => '');
-    const value = Number(text);
-    return text.trim() && Number.isFinite(value) ? value : null;
-}
-
-async function cpuSensors(cancellable: Gio.Cancellable) {
-    const [hwmon, rapl, atomCPUs] = await Promise.all([
-        findSensor('/sys/class/hwmon', /^hwmon\d+$/, ['coretemp', 'k10temp', 'zenpower'], cancellable)
-            .catch(() => null),
-        findSensor('/sys/class/powercap', /^intel-rapl:\d+$/, ['package-0'], cancellable)
-            .catch(() => null),
-        read('/sys/devices/cpu_atom/cpus', cancellable).catch(() => ''),
-    ]);
-    return {
-        atomCPUs, temperature: hwmon && `${hwmon}/temp1_input`,
-        energy: rapl && `${rapl}/energy_uj`,
-        range: rapl ? await readNumber(`${rapl}/max_energy_range_uj`, cancellable) : null,
-    };
-}
-
-async function activeNetwork(dev: string, cancellable: Gio.Cancellable) {
-    // 只累计已连接的物理网卡，避免 VPN、容器和网桥重复计算。
-    const counters = networkCounters(dev, name =>
-        GLib.file_test(`/sys/class/net/${name}/device`, GLib.FileTest.EXISTS));
-    await Promise.all([...counters.keys()].map(async name => {
-        const state = await read(`/sys/class/net/${name}/operstate`, cancellable)
-            .catch(() => 'down');
-        if (state.trim() === 'down')
-            counters.delete(name);
-    }));
-    return counters;
-}
+type Status = {rings: Ring[]; cpu: number; memory: number; theme: Theme};
 
 function drawing(parent: Clutter.Actor, style: string,
     paint: (cr: Cairo.Context, width: number, height: number) => void) {
@@ -121,8 +67,6 @@ function drawRings(cr: Cairo.Context, width: number, height: number, rings: Ring
     }
 }
 
-type Sensors = {reading?: boolean; previous?: EnergySample | null};
-
 export default class PanelStats extends Extension {
     private indicator?: Indicator;
 
@@ -138,58 +82,210 @@ export default class PanelStats extends Extension {
 
 class Indicator {
     private _button: PanelMenu.Button;
-    private _details: Dashboard;
+
     private _rings: St.DrawingArea;
-    private _frame: Ring[];
-    private _tick = 0;
-    private _gpuPath?: Promise<string | null>;
-    private _panelCpu: Reading;
-    private _panelMemory: Reading;
-    private _history: History = {cpu: [], network: []};
-    private _sample?: Usage;
-    private _stat = '';
-    private _previousStat = '';
-    private _sensors: Sensors | null = null;
-    private _sensorPaths?: ReturnType<typeof cpuSensors>;
-    private _cancellable = new Gio.Cancellable();
-    private _reading = false;
-    private _timer: number;
+    private _frame: Ring[] = [];
+    private _panelCpu?: number;
+    private _panelMemory?: number;
+    private _theme: Theme = 'dark';
     private _animationId = 0;
+    private _cancel = new Gio.Cancellable();
+    private _process?: Gio.Subprocess;
+    private _created: number;
+    private _dragEnd: number;
+    private _map: number;
+    private _pid = 0;
+    private _iconTheme = new St.IconTheme();
+    private _apps = 0;
+    private _window?: Meta.Window;
+    private _visible = false;
+    private _fade = 0;
 
     constructor(uuid: string) {
-        const button = new PanelMenu.Button(0.16, '系统监控');
-        this._button = button;
+        const button = this._button = new PanelMenu.Button(0.16, '系统监控', true);
         button.add_style_class_name('panel-stats');
-        const menu = button.menu as PopupMenu;
-        this._details = new Dashboard(menu, this._history, key => {
-            if (key === 'statusTheme') {
-                this._updateRings(this._panelCpu, this._panelMemory, false);
-                return;
-            }
-            if (key === 'network' && this._sample)
-                this._sample.network = new Map();
-            if (key === 'cpu' || key === 'network')
-                this._history[key].length = 0;
-        }, active => {
-            // 从设置页返回或重新展开时重取能耗基线。
-            this._sensors = active ? {} : null;
-            if (this._sensors) {
-                if (this._sample)
-                    this._details.update(this._sample);
-                this._refreshDetails(this._sensors);
-            }
+        const click = new Clutter.ClickGesture();
+        click.set_recognize_on_press(true);
+        click.connect('recognize', () => this.toggle());
+        button.add_action(click);
+        button.connect('key-press-event', (_button, event) => {
+            if (![Clutter.KEY_Return, Clutter.KEY_space].includes(event.get_key_symbol()))
+                return Clutter.EVENT_PROPAGATE;
+            this.toggle();
+            return Clutter.EVENT_STOP;
         });
-        this._frame = ringTargets(0, 0, this._details.prefs.statusTheme);
         this._rings = drawing(button, 'width: 16px; height: 16px;', (cr, w, h) =>
-            drawRings(cr, w, h, this._frame, this._details.prefs.statusTheme));
-        menu.connect('open-state-changed', (_menu, open) => this._details.setOpen(open));
+            drawRings(cr, w, h, this._frame, this._theme));
         Main.panel.addToStatusArea(uuid, button, 1, 'left');
-
-        this._refresh(this._cancellable);
-        this._timer = GLib.timeout_add(GLib.PRIORITY_DEFAULT, INTERVAL_MS, () => {
-            this._refresh(this._cancellable);
-            return GLib.SOURCE_CONTINUE;
+        // Mutter applies its initial placement after window-created.
+        this._map = global.window_manager.connect('map', (_wm, actor) => {
+            if (this._visible && this._window && actor.get_meta_window() === this._window)
+                this.show(this._window);
         });
+        this._dragEnd = global.display.connect('grab-op-end', (_display, win) => {
+            if (win !== this._window || !this._visible)
+                return;
+            const rect = win.get_frame_rect();
+            const area = Main.layoutManager.getWorkAreaForMonitor(win.get_monitor());
+            const x = Math.max(area.x, Math.min(rect.x, area.x + area.width - rect.width));
+            const y = Math.max(area.y, Math.min(rect.y, area.y + area.height - rect.height));
+            if (x !== rect.x || y !== rect.y)
+                win.move_frame(true, x, y);
+        });
+        this._created = global.display.connect('window-created', (_display, win) => {
+            if (!this._pid || this._pid !== win.get_pid())
+                return;
+            this._window = win;
+            win.connect('unmanaged', () => {
+                if (this._window === win)
+                    this._window = undefined;
+            });
+            win.hide_from_window_list();
+            this.skipEffect(win);
+            if (!this._visible)
+                win.inhibit_mapped();
+        });
+        this._apps = Shell.AppSystem.get_default().connect('app-state-changed', () => {
+            if (this._visible)
+                this.sendApps();
+        });
+        this.start();
+    }
+
+    private sendApps() {
+        const rows: [number[], string, string][] = [];
+        for (const app of Shell.AppSystem.get_default().get_running()) {
+            const icon = app.get_app_info()?.get_icon();
+            const path = icon && this._iconTheme.lookup_by_gicon(icon, 32, 0 as St.IconLookupFlags)?.get_filename();
+            if (path)
+                rows.push([app.get_pids(), app.get_name(), path]);
+        }
+        this.command('apps ' + JSON.stringify(rows));
+    }
+
+    private skipEffect(win: Meta.Window) {
+        const actor = win.get_compositor_private<Meta.WindowActor>();
+        if (actor)
+            Main.wm.skipNextEffect(actor);
+    }
+
+    private show(win: Meta.Window) {
+        const actor = win.get_compositor_private<Meta.WindowActor>();
+        if (!actor)
+            return;
+        this._fade++;
+        // A cold map can precede get_compositor_private(). Cancel any application
+        // zoom before the first paint, then use the panel menu's zero-rise fade.
+        actor.remove_all_transitions();
+        actor.set_scale(1, 1);
+        actor.set_translation(0, 0, 0);
+        actor.opacity = 0;
+        const button = this._button;
+        const [x, y] = button.get_transformed_position();
+        const monitor = Main.layoutManager.findIndexForActor(button);
+        const area = Main.layoutManager.getWorkAreaForMonitor(monitor);
+        const rect = win.get_frame_rect();
+        const left = popupLeft(x + button.width / 2, area.x, area.width, rect.width);
+        const top = Math.max(area.y, Math.min(y + button.height + 5, area.y + area.height - rect.height));
+        this.skipEffect(win);
+        win.change_workspace(global.workspace_manager.get_active_workspace());
+        win.move_frame(false, left, Math.round(top));
+        win.make_above();
+        if (win.is_mapped_inhibited())
+            win.uninhibit_mapped();
+        Main.activateWindow(win);
+        actor.ease({
+            opacity: 255, duration: 150, mode: Clutter.AnimationMode.EASE_OUT_QUAD,
+        });
+    }
+
+    private hide() {
+        const win = this._window;
+        this._visible = false;
+        if (!win || win.is_mapped_inhibited())
+            return;
+        const actor = win.get_compositor_private<Meta.WindowActor>();
+        const serial = ++this._fade;
+        actor.remove_transition('opacity');
+        actor.ease({
+            opacity: 0, duration: 150, mode: Clutter.AnimationMode.EASE_OUT_QUAD,
+            onComplete: () => {
+                if (this._visible || this._window !== win || this._fade !== serial)
+                    return;
+                this.skipEffect(win);
+                win.inhibit_mapped();
+            },
+        });
+    }
+
+    toggle() {
+        if (!this._process)
+            this.start();
+        if (!this._process)
+            return;
+        this._visible = !this._visible;
+        this.command(this._visible ? 'show' : 'hide');
+        if (this._visible)
+            this.sendApps();
+        try {
+            if (!this._visible)
+                this.hide();
+            else if (this._window)
+                this.show(this._window);
+        } catch (error) {
+            this.hide();
+            console.error(error);
+        }
+    }
+
+    private command(line: string) {
+        try {
+            this._process?.get_stdin_pipe()!.write_all(new TextEncoder().encode(line + '\n'), null);
+        } catch (error) {
+            console.error(error);
+        }
+    }
+
+    private async start() {
+        try {
+            const proc = this._process = Gio.Subprocess.new([PROGRAM, '--monitor'],
+                Gio.SubprocessFlags.STDIN_PIPE | Gio.SubprocessFlags.STDOUT_PIPE);
+            const stream = new Gio.DataInputStream({base_stream: proc.get_stdout_pipe()!});
+            const decoder = new TextDecoder();
+            while (!this._cancel.is_cancelled()) {
+                const [bytes] = await stream.read_line_async(GLib.PRIORITY_DEFAULT, this._cancel);
+                if (!bytes)
+                    break;
+                const message = JSON.parse(decoder.decode(bytes));
+                if ('pid' in message) {
+                    this._pid = message.pid;
+                    if (!this._pid) {
+                        this._window = undefined;
+                        this._visible = false;
+                    }
+                } else if (message.action === 'monitor') {
+                    const apps = Shell.AppSystem.get_default();
+                    const app = apps.lookup_app('io.missioncenter.MissionCenter.desktop') ??
+                        apps.lookup_app('org.gnome.SystemMonitor.desktop');
+                    if (app)
+                        app.activate();
+                    else
+                        Main.notify('未找到系统监视器');
+                } else if (message.error)
+                    Main.notify('系统监控', message.error);
+                else if (message.hide && this._visible)
+                    this.hide();
+                else if (message.rings)
+                    this._updateRings(message);
+            }
+        } catch (error) {
+            if (!this._cancel.is_cancelled())
+                Main.notify('系统监控异常', String(error));
+        } finally {
+            this._process = undefined;
+            this._window = undefined;
+            this._visible = false;
+        }
     }
 
     _stopAnimation() {
@@ -199,7 +295,9 @@ class Indicator {
         }
     }
 
-    _updateRings(cpu: Reading, memory: Reading, animate = true) {
+    _updateRings({cpu, memory, theme, rings: to}: Status) {
+        const animate = this._frame.length === to.length && this._theme === theme;
+        this._theme = theme;
         if (animate && cpu === this._panelCpu && memory === this._panelMemory)
             return;
 
@@ -209,8 +307,8 @@ class Indicator {
 
         this._stopAnimation();
         const from = this._frame;
-        const to = ringTargets(cpu, memory, this._details.prefs.statusTheme);
-        if (!animate || !canAnimate(this._rings)) {
+        if (!animate || !this._rings.mapped || !St.Settings.get().enable_animations ||
+            St.Settings.get().reduced_motion === St.ReducedMotion.REDUCE) {
             this._frame = to;
             this._rings.queue_repaint();
             return;
@@ -231,95 +329,18 @@ class Indicator {
         });
     }
 
-    async _refreshDetails(sensors: Sensors, readCpu = this._details.visible.cpu) {
-        if (!readCpu) {
-            if (this._sample)
-                this._details.update(this._sample);
-            return;
-        }
-        if (sensors.reading)
-            return;
-        sensors.reading = true;
-        const cancellable = this._cancellable;
-        this._sensorPaths ??= cpuSensors(cancellable);
-        const paths = await this._sensorPaths;
-        if (sensors !== this._sensors)
-            return;
-
-        const [temperature, info, current] = await Promise.all([
-            readNumber(paths.temperature, cancellable),
-            read('/proc/cpuinfo', cancellable).catch(() => ''),
-            readNumber(paths.energy, cancellable).then(energy =>
-                energy === null ? null : {energy, time: GLib.get_monotonic_time()}),
-        ]);
-        if (sensors !== this._sensors)
-            return;
-
-        const watts = packageWatts(sensors.previous, current, paths.range);
-        sensors.previous = current;
-        sensors.reading = false;
-        if (this._sample)
-            this._details.update(this._sample, temperature, watts, cpuMHz(info),
-                cpuBars(this._previousStat, this._stat, info, paths.atomCPUs));
-    }
-
-    async _refresh(cancellable: Gio.Cancellable) {
-        if (this._reading)
-            return;
-        this._reading = true;
-        try {
-            const previous = this._sample;
-            const {visible} = this._details;
-            const open = !!this._sensors;
-            const plan = samplingPlan(visible, this._tick, open);
-            this._tick = open ? 1 : this._tick + 1;
-            if (plan.gpu)
-                this._gpuPath ??= findSensor('/sys/class/hwmon', /^hwmon\d+$/, ['amdgpu'], cancellable)
-                    .then(dir => dir && dir + '/device/gpu_busy_percent').catch(() => null);
-            const [stat, meminfo, network, disk, gpu] = await Promise.all([
-                read('/proc/stat', cancellable),
-                read('/proc/meminfo', cancellable),
-                plan.network ? read('/proc/net/dev', cancellable).then(dev => activeNetwork(dev, cancellable)) : null,
-                plan.disk ? read('/proc/diskstats', cancellable).then(diskCounters).catch(() => undefined) : undefined,
-                plan.gpu ? this._gpuPath!.then(path => readNumber(path, cancellable)) : null,
-            ]);
-            if (cancellable.is_cancelled())
-                return;
-
-            // 复用双环已读取的两帧，只在展开时解析各逻辑 CPU 的计数。
-            this._previousStat = this._stat;
-            this._stat = visible.cpu ? stat : '';
-            this._sample = updateUsage(previous, this._history, visible, plan, {
-                time: GLib.get_monotonic_time() / 1e6,
-                counters: stat ? cpuCounters(stat) : null,
-                memory: meminfo ? memoryUsage(meminfo) : null,
-                network,
-            });
-            this._details.recordUsage(this._sample);
-            if (plan.disk || plan.gpu)
-                this._details.recordTotals(this._sample.time, visible.disk ? disk : undefined, visible.gpu ? gpu : null);
-            if (previous)
-                this._updateRings(this._sample.cpu?.busy, this._sample.memory?.percent);
-            if (this._sensors) {
-                this._refreshDetails(this._sensors);
-                this._details.poll();
-            }
-        } catch (error) {
-            if (!cancellable.is_cancelled())
-                console.error(error);
-        } finally {
-            if (!cancellable.is_cancelled())
-                this._reading = false;
-        }
-    }
 
     destroy() {
-        if (this._timer)
-            GLib.Source.remove(this._timer);
+        this._fade++;
+        Shell.AppSystem.get_default().disconnect(this._apps);
+        global.display.disconnect(this._created);
+        global.display.disconnect(this._dragEnd);
+        global.window_manager.disconnect(this._map);
+        if (this._window)
+            this.skipEffect(this._window);
         this._stopAnimation();
-        this._cancellable.cancel();
-        this._sensors = null;
-        this._details.setOpen(false);
+        this._cancel.cancel();
+        this._process?.get_stdin_pipe()?.close(null);
         this._button.destroy();
     }
 }

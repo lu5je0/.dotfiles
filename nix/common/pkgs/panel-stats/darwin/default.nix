@@ -1,14 +1,12 @@
 {
   lib,
-  esbuild,
-  typescript,
+  panel,
   libicns,
   rcodesign,
   resvg,
   src,
   makeWrapper,
   stdenv,
-  nodejs,
 }:
 
 stdenv.mkDerivation {
@@ -16,8 +14,6 @@ stdenv.mkDerivation {
   version = "1";
   inherit src;
   nativeBuildInputs = [
-    esbuild
-    typescript
     libicns
     makeWrapper
     rcodesign
@@ -34,21 +30,9 @@ stdenv.mkDerivation {
     done
     icnsutil -c icns -o PanelStats.icns PanelStats.iconset
 
-    tsc -p darwin
-    esbuild darwin/model.ts --bundle --format=iife --global-name=PanelStats \
-      --platform=neutral --target=es2022 --outfile=darwin/panel-stats.js
-    $CC -O2 -Wall -fobjc-arc -weak-lIOReport -framework AppKit -framework CoreWLAN -framework CoreLocation -framework QuartzCore -framework SystemConfiguration -framework IOKit -framework JavaScriptCore \
-      darwin/main.m darwin/Login.m darwin/Dashboard.m darwin/Sampler.m darwin/Sensors.m -o panel-stats
+    $CC -O2 -Wall -fobjc-arc -fblocks -framework AppKit -framework CoreLocation -framework QuartzCore \
+      darwin/main.m darwin/Login.m darwin/Rings.m -o panel-stats
     runHook postBuild
-  '';
-
-  doCheck = true;
-  nativeCheckInputs = [ nodejs ];
-  checkPhase = ''
-    runHook preCheck
-    node --check darwin/panel-stats.js
-    node --test shared/stats.test.mjs darwin/model.test.mjs
-    runHook postCheck
   '';
 
   installPhase = ''
@@ -56,8 +40,8 @@ stdenv.mkDerivation {
     app="$out/Applications/Panel Stats.app/Contents"
     mkdir -p "$app/MacOS" "$app/Resources" "$out/bin"
     cp darwin/Info.plist "$app/"
-    cp darwin/panel-stats.js darwin/macmon-LICENSE PanelStats.icns "$app/Resources/"
-    cp shared/icons/*.svg "$app/Resources/"
+    cp darwin/macmon-LICENSE PanelStats.icns "$app/Resources/"
+    cp ${panel}/bin/panel-stats-gpui "$app/MacOS/"
     cp panel-stats "$app/MacOS/"
     makeWrapper "$app/MacOS/panel-stats" "$out/bin/panel-stats"
     runHook postInstall

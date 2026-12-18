@@ -1,0 +1,22 @@
+[package]
+name = "panel-stats-gpui"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+gpui = { version = "0.2.2", features = ["runtime_shaders"] }
+sysinfo = "0.38"
+# GPUI 0.2.2 pulls xattr 0.2, which still uses libc::ENOATTR on Linux.
+libc = "=0.2.186"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+async-channel = "2"
+futures-lite = "2"
+
+[profile.dev]
+debug = 0
+
+[profile.release]
+opt-level = 2
+codegen-units = 32

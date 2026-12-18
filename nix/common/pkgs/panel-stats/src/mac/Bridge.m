@@ -1,4 +1,6 @@
-#import "Sampler.h"
+#import "Sensors.h"
+#import <AppKit/AppKit.h>
+#import <objc/runtime.h>
 #import <IOKit/IOKitLib.h>
 #import <IOKit/IOKitKeys.h>
 #import <libproc.h>
@@ -140,47 +142,6 @@ static NSDictionary *deviceStats(const char *className, CFStringRef key) {
     return result;
 }
 
-BOOL SameUserProcess(pid_t pid, uint64_t start) {
-    struct proc_bsdinfo bsd;
-    return pid > 1 && pid != getpid() && pid != getppid() &&
-        proc_pidinfo(pid, PROC_PIDTBSDINFO, 0, &bsd, sizeof(bsd)) == sizeof(bsd) &&
-        bsd.pbi_uid == getuid() && bsd.pbi_start_tvsec * 1000000 + bsd.pbi_start_tvusec == start;
-}
-
-static NSArray *processCounters(BOOL io) {
-    int capacity = proc_listallpids(NULL, 0) + 64;
-    NSMutableData *buffer = [NSMutableData dataWithLength:capacity * sizeof(pid_t)];
-    pid_t *pids = buffer.mutableBytes;
-    int count = proc_listallpids(pids, (int)buffer.length);
-    NSMutableArray *rows = [NSMutableArray array];
-    mach_timebase_info_data_t timebase;
-    mach_timebase_info(&timebase);
-    for (int i = 0; i < count; ++i) {
-        struct proc_taskallinfo info;
-        if (proc_pidinfo(pids[i], PROC_PIDTASKALLINFO, 0, &info, sizeof(info)) != sizeof(info))
-            continue;
-        struct proc_bsdinfo bsd = info.pbsd;
-        struct proc_taskinfo task = info.ptinfo;
-        if (!task.pti_resident_size)
-            continue;
-        const char *name = bsd.pbi_name[0] ? bsd.pbi_name : bsd.pbi_comm;
-        double seconds = (task.pti_total_user + task.pti_total_system) * 1e-9 * timebase.numer / timebase.denom;
-        NSMutableDictionary *row = [@{
-            @"pid": @(pids[i]), @"name": @(name) ?: @"–", @"rss": @(task.pti_resident_size),
-            @"start": @(bsd.pbi_start_tvsec * 1000000 + bsd.pbi_start_tvusec), @"seconds": @(seconds),
-        } mutableCopy];
-        if (io) {
-            struct rusage_info_v2 usage;
-            if (!proc_pid_rusage(pids[i], RUSAGE_INFO_V2, (rusage_info_t *)&usage)) {
-                row[@"read"] = @(usage.ri_diskio_bytesread);
-                row[@"write"] = @(usage.ri_diskio_byteswritten);
-            }
-        }
-        [rows addObject:row];
-    }
-    return rows;
-}
-
 static NSString *cpuName(void) {
     static NSString *name;
     static dispatch_once_t once;
@@ -229,29 +190,6 @@ static NSArray *coreTypes(void) {
         types = ordered;
     });
     return types;
-}
-
-static void readCores(NSMutableDictionary *result) {
-    mach_port_t host = mach_host_self();
-    natural_t count = 0;
-    mach_msg_type_number_t length = 0;
-    processor_info_array_t buffer = NULL;
-    kern_return_t status = host_processor_info(host, PROCESSOR_CPU_LOAD_INFO, &count, &buffer, &length);
-    mach_port_deallocate(mach_task_self(), host);
-    if (status != KERN_SUCCESS)
-        return;
-    NSMutableArray *cores = [NSMutableArray array];
-    processor_cpu_load_info_t loads = (processor_cpu_load_info_t)buffer;
-    for (natural_t i = 0; i < count; ++i) {
-        natural_t *ticks = loads[i].cpu_ticks;
-        [cores addObject:@{@"user": @((uint64_t)ticks[CPU_STATE_USER] + ticks[CPU_STATE_NICE]),
-                           @"system": @(ticks[CPU_STATE_SYSTEM]), @"idle": @(ticks[CPU_STATE_IDLE])}];
-    }
-    vm_deallocate(mach_task_self(), (vm_address_t)buffer, length * sizeof(integer_t));
-    result[@"cores"] = cores;
-    NSArray *types = coreTypes();
-    if (types.count == count)
-        result[@"coreTypes"] = types;
 }
 
 static void readSwapAndPressure(NSMutableDictionary *result) {
@@ -393,28 +331,132 @@ NSMutableDictionary *ReadTotals(BOOL disk, BOOL gpu) {
     return result;
 }
 
-NSMutableDictionary *ReadDetails(BOOL cpu, BOOL disk, BOOL gpu, BOOL processes, NSString *page) {
-    NSMutableDictionary *result = ReadTotals(disk, gpu);
-    if (disk) {
-        struct statfs fs;
-        if (statfs("/", &fs) == 0) {
-            result[@"free"] = @(fs.f_bavail * fs.f_bsize);
-            result[@"total"] = @(fs.f_blocks * fs.f_bsize);
+// The Rust sampler uses a single worker. Background temperature reads use SMC
+// without subscribing to the IOReport power and frequency channels.
+char *panel_sample(bool active, bool network, bool cpu, bool disk, bool gpu, bool fan,
+                   bool cpuDetail, bool memory, bool connection, bool traffic) {
+    @autoreleasepool {
+        static PanelSensors *sensors;
+        static unsigned mask;
+        NSMutableDictionary *result = ReadTotals(disk, gpu);
+        [result addEntriesFromDictionary:ReadUsage(network)];
+        unsigned next = cpu | (gpu << 1) | (fan << 2) | (active << 3);
+        if (mask != next) {
+            sensors = (cpu || gpu || fan) ? [PanelSensors new] : nil;
+            mask = next;
         }
+        if (active && disk) {
+            struct statfs fs;
+            if (statfs("/", &fs) == 0) {
+                result[@"free"] = @(fs.f_bavail * fs.f_bsize);
+                result[@"total"] = @(fs.f_blocks * fs.f_bsize);
+            }
+        }
+        if (active && cpu)
+            result[@"coreTypes"] = coreTypes();
+        if (cpuDetail)
+            result[@"cpuName"] = cpuName();
+        if (memory) {
+            [result addEntriesFromDictionary:memoryHardware()];
+            readSwapAndPressure(result);
+        }
+        if (connection)
+            result[@"links"] = readLinks();
+        if (traffic)
+            result[@"traffic"] = output(@"/usr/bin/nettop", @[@"-P", @"-n", @"-x", @"-L", @"1", @"-J", @"bytes_in,bytes_out"]);
+        [sensors sampleInto:result cpu:cpu gpu:gpu fan:fan details:active];
+        NSData *data = [NSJSONSerialization dataWithJSONObject:result options:0 error:NULL];
+        return data ? strndup(data.bytes, data.length) : NULL;
     }
-    if (cpu)
-        readCores(result);
-    if ([page isEqual:@"cpu"])
-        result[@"cpuName"] = cpuName();
-    if ([page isEqual:@"memory"]) {
-        [result addEntriesFromDictionary:memoryHardware()];
-        readSwapAndPressure(result);
+}
+
+uint64_t panel_process(int pid, uint64_t terminateStart) {
+    @autoreleasepool {
+        struct proc_bsdinfo info;
+        if (pid <= 1 || pid == getpid() || pid == getppid() ||
+            proc_pidinfo(pid, PROC_PIDTBSDINFO, 0, &info, sizeof(info)) != sizeof(info) ||
+            info.pbi_uid != getuid()) return 0;
+        NSRunningApplication *app = [NSRunningApplication runningApplicationWithProcessIdentifier:pid];
+        if (!app.bundleURL || app.activationPolicy != NSApplicationActivationPolicyRegular) return 0;
+        uint64_t start = info.pbi_start_tvsec * 1000000 + info.pbi_start_tvusec;
+        if (terminateStart && (start != terminateStart || ![app terminate])) return 0;
+        return start;
     }
-    if ([page isEqual:@"connection"])
-        result[@"links"] = readLinks();
-    if ([page isEqual:@"network"])
-        result[@"traffic"] = output(@"/usr/bin/nettop", @[@"-P", @"-n", @"-x", @"-L", @"1", @"-J", @"bytes_in,bytes_out"]);
-    if (processes || [page isEqual:@"cpu"] || [page isEqual:@"disk"] || [page isEqual:@"memory"])
-        result[@"processes"] = processCounters([page isEqual:@"disk"]);
-    return result;
+}
+
+void *panel_icon(int pid, size_t *len) {
+    @autoreleasepool {
+        NSImage *icon = [NSRunningApplication runningApplicationWithProcessIdentifier:pid].icon;
+        if (!icon) return NULL;
+        NSBitmapImageRep *bitmap = [[NSBitmapImageRep alloc] initWithBitmapDataPlanes:NULL pixelsWide:48
+            pixelsHigh:48 bitsPerSample:8 samplesPerPixel:4 hasAlpha:YES isPlanar:NO
+            colorSpaceName:NSDeviceRGBColorSpace bytesPerRow:0 bitsPerPixel:0];
+        [NSGraphicsContext saveGraphicsState];
+        NSGraphicsContext.currentContext = [NSGraphicsContext graphicsContextWithBitmapImageRep:bitmap];
+        [icon drawInRect:NSMakeRect(0,0,48,48)];
+        [NSGraphicsContext restoreGraphicsState];
+        NSData *data = [bitmap representationUsingType:NSBitmapImageFileTypePNG properties:@{}];
+        if (!data.length) return NULL;
+        *len = data.length;
+        void *copy = malloc(data.length);
+        return copy ? memcpy(copy, data.bytes, data.length) : NULL;
+    }
+}
+
+// GPUI 0.2.2 requests Regular before calling our launch callback. Override
+// only the hosted process's GPUIApplication subclass, before AppKit launches.
+void panel_prepare(void) {
+    @autoreleasepool {
+        Class appClass = NSClassFromString(@"GPUIApplication");
+        if (!appClass || ![appClass isSubclassOfClass:NSApplication.class]) return;
+        SEL selector = @selector(setActivationPolicy:);
+        Method method = class_getInstanceMethod(appClass, selector);
+        BOOL (*setPolicy)(id, SEL, NSApplicationActivationPolicy) = (void *)method_getImplementation(method);
+        IMP accessory = imp_implementationWithBlock(^BOOL(NSApplication *app, NSApplicationActivationPolicy policy) {
+            if (policy == NSApplicationActivationPolicyRegular)
+                policy = NSApplicationActivationPolicyAccessory;
+            return setPolicy(app, selector, policy);
+        });
+        if (!class_addMethod(appClass, selector, accessory, method_getTypeEncoding(method)))
+            imp_removeBlock(accessory);
+        [[appClass sharedApplication] setActivationPolicy:NSApplicationActivationPolicyAccessory];
+    }
+}
+
+void panel_window(bool drag, double x, double y) {
+    for (NSWindow *panel in NSApp.windows) {
+        if (![panel isKindOfClass:NSPanel.class]) continue;
+        if (drag) { [panel performWindowDragWithEvent:NSApp.currentEvent]; return; }
+        NSScreen *screen = NSScreen.mainScreen;
+        for (NSScreen *candidate in NSScreen.screens)
+            if (NSPointInRect(NSMakePoint(x,y),candidate.frame)) screen = candidate;
+        NSRect area = screen.visibleFrame;
+        NSSize size = panel.frame.size;
+        CGFloat margin = MIN(8, MAX(0, (NSWidth(area) - size.width) / 2));
+        x = MAX(NSMinX(area) + margin, MIN(x - size.width/2, NSMaxX(area) - size.width - margin));
+        y = MAX(NSMinY(area) + size.height, MIN(y, NSMaxY(area)));
+        panel.animationBehavior = NSWindowAnimationBehaviorNone;
+        panel.level = NSFloatingWindowLevel;
+        panel.hidesOnDeactivate = NO;
+        panel.collectionBehavior = NSWindowCollectionBehaviorMoveToActiveSpace | NSWindowCollectionBehaviorFullScreenAuxiliary;
+        [panel setFrameTopLeftPoint:NSMakePoint(round(x),round(y))];
+        // AppKit may coalesce the initial alpha and the animator target when
+        // ordering a new nonactivating panel. Animate after the first order.
+        BOOL fade = !NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion;
+        panel.alphaValue = fade ? 0.01 : 1;
+        [panel makeKeyAndOrderFront:nil];
+        if (fade) {
+            dispatch_async(dispatch_get_main_queue(), ^{
+                NSTimeInterval start = NSProcessInfo.processInfo.systemUptime;
+                NSTimer *timer = [NSTimer timerWithTimeInterval:1.0 / 120 repeats:YES block:^(NSTimer *timer) {
+                    double elapsed = NSProcessInfo.processInfo.systemUptime - start;
+                    double t = MIN(1, elapsed / 0.15);
+                    panel.alphaValue = 1 - (1 - t) * (1 - t);
+                    if (t >= 1 || !panel.visible) [timer invalidate];
+                }];
+                [NSRunLoop.mainRunLoop addTimer:timer forMode:NSRunLoopCommonModes];
+            });
+        }
+        return;
+    }
 }

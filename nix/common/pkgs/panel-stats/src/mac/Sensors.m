@@ -34,15 +34,36 @@ static SMCMessage readRequest(io_connect_t connection, uint32_t key) {
     return request;
 }
 
-static double reading(io_connect_t connection, NSValue *sensor) {
-    SMCMessage request, value = {};
+static SMCMessage sensorRequest(NSValue *sensor) {
+    SMCMessage request;
     [sensor getValue:&request size:sizeof(request)];
+    return request;
+}
+
+// M2 reports the calibration offset alone on these channels when the base
+// reading is zero. Match the exact SMC float for each key, not a temperature range.
+static BOOL offsetOnly(uint32_t key, float value) {
+    switch (key) {
+        case 'Te05': case 'Tp0b': case 'Ts0X': return value == 5.450f;
+        case 'Te06': case 'Ts0Y': return value == 6.550f;
+        case 'Tp0c': return value == 3.625f;
+        case 'Tp01': case 'Tp09': case 'Tp0f': case 'Tp0n': return value == 6.100f;
+        case 'Tp02': case 'Tp0A': case 'Tp0g': case 'Tp0o': return value == 7.525f;
+        case 'Tp05': case 'Tp0D': case 'Tp0j': case 'Tp0r': return value == 5.087f;
+        case 'Tp06': case 'Tp0E': case 'Tp0k': case 'Tp0s': return value == 6.006f;
+        case 'Tg0f': case 'Tg0n': case 'Tg0r': return value == 4.608f;
+        default: return NO;
+    }
+}
+
+static double reading(io_connect_t connection, SMCMessage request) {
+    SMCMessage value = {};
     if (!query(connection, request, &value))
         return NAN;
     if (request.type == 'flt ' && request.size == sizeof(float)) {
         float number;
         memcpy(&number, value.bytes, sizeof(number));
-        return number;
+        return offsetOnly(request.key, number) ? NAN : number;
     }
     if (request.size == 2 && request.type == 'fp1f')
         return OSReadBigInt16(value.bytes, 0) / 32768.0;
@@ -94,14 +115,23 @@ static NSDictionary<NSString *, NSArray<NSValue *> *> *sensorKeys(io_connect_t c
 static NSNumber *temperature(io_connect_t connection, NSArray<NSValue *> *keys) {
     double sum = 0;
     NSUInteger count = 0;
+    BOOL hasCore = NO, validCore = NO;
     for (NSValue *key in keys) {
-        double celsius = reading(connection, key);
+        SMCMessage request = sensorRequest(key);
+        char family = (request.key >> 16) & 0xff;
+        BOOL core = family == 'p' || family == 'e';
+        hasCore |= core;
+        double celsius = reading(connection, request);
         if (celsius > 0 && celsius < 150) {
+            validCore |= core;
             sum += celsius;
             count++;
         }
     }
-    return count ? @(round(sum / count * 1000)) : nil;
+    // Ts1P and TsOP can keep reporting even when all CPU channels are offline.
+    if (hasCore && !validCore)
+        return nil;
+    return count ? @(sum / count) : nil;
 }
 
 // IOReport 的能量接口没有公开头文件。系统未提供相应符号时只显示温度、转速。
@@ -250,22 +280,22 @@ static NSArray *clpcChannels(void) {
         _subscription = IOReportCreateSubscription(NULL, (__bridge CFMutableDictionaryRef)request, &_channels, 0, NULL);
 }
 
-- (void)sampleInto:(NSMutableDictionary *)result cpu:(BOOL)cpu gpu:(BOOL)gpu fan:(BOOL)fan {
+- (void)sampleInto:(NSMutableDictionary *)result cpu:(BOOL)cpu gpu:(BOOL)gpu fan:(BOOL)fan details:(BOOL)details {
     if (!_ready)
-        [self openSensorsForCPU:cpu gpu:gpu];
+        [self openSensorsForCPU:cpu && details gpu:gpu && details];
     if (cpu)
-        result[@"cpuTemperature"] = temperature(_smc, _keys[@"cpu"]);
+        result[@"cpuCelsius"] = temperature(_smc, _keys[@"cpu"]);
     if (cpu && result[@"cpuName"] && _keys[@"voltage"].count) {
-        double volts = reading(_smc, _keys[@"voltage"].firstObject);
+        double volts = reading(_smc, sensorRequest(_keys[@"voltage"].firstObject));
         if (volts > 0 && volts < 3)
             result[@"cpuVolts"] = @(volts);
     }
     if (gpu)
-        result[@"gpuTemperature"] = temperature(_smc, _keys[@"gpu"]);
+        result[@"gpuCelsius"] = temperature(_smc, _keys[@"gpu"]);
     if (fan) {
         NSMutableArray *speeds = [NSMutableArray array];
         for (NSValue *key in _keys[@"fans"]) {
-            double rpm = reading(_smc, key);
+            double rpm = reading(_smc, sensorRequest(key));
             if (rpm >= 0 && rpm < 30000)
                 [speeds addObject:@(lround(rpm))];
         }

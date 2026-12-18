@@ -20,32 +20,12 @@ GNOME 51 下临时试用已启用扩展的 JavaScript 改动，参见仓库的 `
 ## Panel Stats
 
 `nix/common/pkgs/panel-stats/linux/panel-stats@lu5je0/` 由跨平台包 `panel-stats` 打包，GNOME 模块安装并默认启用。
-构建时将 `extension.ts` 和共享逻辑打包为 `extension.js`，复制 `shared/icons`。热更新使用构建产物中的扩展目录。
-顶栏用 16px 双环显示使用率，外圈 CPU（蓝）、内圈内存（绿），每秒刷新一次。
-两圈独立变色，使用率达到 60%、75%、90% 时依次变为黄、橙、红。
-读数变化时，弧长和颜色同步缓出过渡 250 ms。小幅变化减少重绘，尊重系统的减少动态效果设置。
-右上角工具按钮切换到独立设置页，左上角返回监控页。每次打开弹窗都从监控页开始。
-可单独开关 CPU、内存、网络、磁盘、GPU、风扇和进程列表。显示设置保存在
-`$XDG_CONFIG_HOME/panel-stats.json`。关闭卡片停止额外采样，顶栏仍每秒读取 CPU 和内存占用。
-固定后可拖动顶部横条或监控卡片移动面板。取消固定或关闭后再打开，面板回到顶栏图标下方。
-点击卡片查看详情，左上角返回。详情图可选 1 分钟、5 分钟和 1 小时。
-CPU 和内存详情复用总览进程行，分别按 CPU 和 RSS 降序显示前 8 项，隐藏搜索和排序控件。进程开关只控制总览。
-CPU 详情按需读取型号和 hwmon 核心电压，内存详情从 udev 读取内存类型与速率。缺失的硬件字段省略。
-收起或进入设置时，扩展每 5 秒读取已启用的全局网速、GPU 使用率和磁盘总读写，展开或固定监控面板后各项每秒刷新。
-CPU 和内存复用双环读数，与上述三项一起保留最近一小时的趋势。其余曲线仅在对应页面展开期间积累。
-网络详情默认进入连接信息页。进程流量页使用 Mission Center 已配置的 NetHogs 同时统计 TCP 和 UDP，离开该页即停止。
-连接信息页读取无线和有线协商速率。磁盘详情按进程读取 I/O 计数，默认按写入速度降序。
-仅在监控页显示 CPU 卡片时读取温度、`/proc/cpuinfo` 里的各核心频率和 RAPL 封装能耗，频率取各核心均值，功率取相邻采样的能耗差除以时间差。
-等待采样或读数不可用时保留单位并显示短横线。
-监控页按需启动 `monitor.py`，负责磁盘空间、显存、温度、功耗、主板风扇、进程和详情数据。切换到设置页或收起面板会停止辅助进程。
-磁盘速率汇总物理整盘，可用空间取根文件系统。磁盘总览图按实际采样时间显示最近 60 秒。
-进程 CPU 以单核为 100%，内存取 RSS。
-结束进程须确认，按启动时间、属主和 pidfd 核对目标，只发送 SIGTERM。底部入口打开 Mission Center。
-内存按 `MemTotal - MemAvailable` 计算，流量汇总已连接的物理网卡，避免重复计算隧道流量。
-
-- 在 `nix/common/pkgs/panel-stats/` 运行 `node --test shared/stats.test.mjs linux/tests/linux.test.mjs` 和
-  `python3 -B linux/tests/test_panel_monitor.py`。仓库根目录运行 `nix build .#panel-stats --no-link`。
-- 切换系统并重新登录后，若自定义过启用列表，可用 `gnome-extensions enable panel-stats@lu5je0` 启用。
+GNOME 扩展负责顶栏双环、应用图标映射、窗口定位和淡入淡出。热更新使用构建产物中的扩展目录。
+Rust 采样服务维护历史数据，按需启动与 macOS 共用的 GPUI 弹窗。悬停不启动，关闭后等待 150 ms 淡出再退出弹窗进程。
+打开面板时左右各留 8 个逻辑像素。固定后可拖动顶部横条。切换图钉时原地保留，重新打开时再回到图标下方。
+监控面板展开时每秒采样，收起或进入设置时每 2 秒更新 CPU 和内存双环，并按卡片开关采集 CPU 封装温度、GPU 使用率和温度、总网速和磁盘总读写。最近一小时的趋势只保存在内存中。
+进程流量页按需使用 Mission Center 配置的 NetHogs。结束进程须确认，按启动时间和属主核对目标，使用 pidfd 发送 SIGTERM。
+设置位于 `$XDG_CONFIG_HOME/panel-stats.json`。构建与测试命令见 `nix/common/pkgs/panel-stats/README.md`。
 
 ## Show Desktop Corner
 
