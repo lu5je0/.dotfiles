@@ -187,8 +187,19 @@ impl History {
         ));
         trim_history(&mut self.samples, now);
     }
-    pub fn temperature(&self, card: Card, seconds: u32) -> TemperaturePlot {
+    // Hover and core animations redraw between samples. Advance every chart
+    // together only when a sample arrives, unless sampling has stalled.
+    fn window_end(&self) -> Instant {
         let now = Instant::now();
+        self.samples
+            .back()
+            .map(|(time, _)| *time)
+            .filter(|time| now.duration_since(*time) <= MAX_GAP)
+            .unwrap_or(now)
+    }
+
+    pub fn temperature(&self, card: Card, seconds: u32) -> TemperaturePlot {
+        let now = self.window_end();
         let mut peak = 100_f32;
         let mut segments: Vec<Vec<(f32, f32)>> = Vec::new();
         let index = usize::from(card == Gpu);
@@ -217,7 +228,7 @@ impl History {
     pub fn pressure(&self, seconds: u32) -> Plot {
         let mut points = Vec::new();
         chart_window(
-            Instant::now(),
+            self.window_end(),
             seconds,
             self.pressures
                 .iter()
@@ -233,7 +244,7 @@ impl History {
         }
     }
     pub fn extremes(&self, card: Card, seconds: u32) -> Option<(f32, f32)> {
-        let now = Instant::now();
+        let now = self.window_end();
         self.samples
             .iter()
             .rev()
@@ -245,7 +256,7 @@ impl History {
             .reduce(|(low, high), (v, _)| (low.min(v), high.max(v)))
     }
     fn throttle(&self, seconds: u32) -> Option<ThrottlePlot> {
-        let now = Instant::now();
+        let now = self.window_end();
         let span = Duration::from_secs(seconds.into());
         let visible = self
             .samples
@@ -315,7 +326,7 @@ impl History {
     pub fn plot(&self, card: Card, seconds: u32) -> Plot {
         let mut points = Vec::new();
         chart_window(
-            Instant::now(),
+            self.window_end(),
             seconds,
             self.samples
                 .iter()
@@ -592,6 +603,44 @@ mod tests {
         let plot = restored.detail(Cpu, 60).throttle.unwrap();
         assert_eq!(plot.peak, 0.);
         assert_eq!(plot.markers.len(), 1);
+    }
+
+    #[test]
+    fn charts_advance_together_on_samples_instead_of_repaints() {
+        let mut history = History::default();
+        let now = Instant::now();
+        let mut sample = Sample {
+            network: Some([1., 2.]),
+            ..Default::default()
+        };
+        sample.hw.pressure = Some("正常".into());
+        sample.hw.gpu_temp = Some(47.);
+        sample.hw.throttle = Some(super::Throttle::Percent(15.));
+        history.record(&sample, now - Duration::from_secs(2));
+        history.record(&sample, now - Duration::from_millis(900));
+        for span in [60, 300, 3600] {
+            let cpu = history.detail(Cpu, span);
+            assert_eq!(cpu.points[0].0, 1.);
+            assert_eq!(cpu.throttle.unwrap().segments[0][0].0, 1.);
+            assert_eq!(history.temperature(super::Gpu, span).segments[0][0].0, 1.);
+            assert_eq!(history.pressure(span).points[0].0, 1.);
+            assert_eq!(history.plot(Network, span).points[0].0, 1.);
+            assert_eq!(history.plot(Cpu, span).points, cpu.points);
+        }
+
+        sample.hw.gpu_temp = None;
+        sample.hw.pressure = None;
+        history.record(&sample, now);
+        let cpu = history.plot(Cpu, 60);
+        assert_eq!(cpu.points[0].0, 1.);
+        assert!((cpu.points[1].0 - 0.985).abs() < 1e-6);
+        // The right edge belongs to the latest sample, not the last valid
+        // sensor value. A missing reading must still leave a gap.
+        assert_eq!(
+            history.temperature(super::Gpu, 60).segments[0][0].0,
+            cpu.points[1].0
+        );
+        assert_eq!(history.pressure(60).points[0].0, cpu.points[1].0);
     }
 
     #[test]
