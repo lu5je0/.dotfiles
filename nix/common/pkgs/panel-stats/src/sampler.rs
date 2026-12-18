@@ -10,8 +10,16 @@ mod platform;
 #[path = "macos.rs"]
 mod platform;
 
+#[derive(Clone, Copy, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+pub enum Throttle {
+    Percent(f32),
+    // A counter advanced but no duration is available yet.
+    Event,
+}
+
 #[derive(Default, serde::Serialize, serde::Deserialize)]
 pub struct Hardware {
+    pub throttle: Option<Throttle>,
     pub cpu_temp: Option<f32>,
     pub cpu_package: Option<f32>,
     pub watts: Option<f32>,
@@ -59,6 +67,7 @@ pub struct Sample {
     pub cpu: f32,
     pub cores: Vec<f32>,
     pub groups: Vec<usize>,
+    pub performance_cores: Option<usize>,
     pub cpu_name: String,
     pub ghz: f32,
     pub used: u64,
@@ -171,6 +180,8 @@ impl Sampler {
         let cpus = sys.cpus();
         if self.topology.iter().map(Vec::len).sum::<usize>() != cpus.len() {
             self.topology = platform::topology(cpus.len());
+            #[cfg(target_os = "linux")]
+            self.sensors.configure_throttle(&self.topology);
         }
         let mut sample = Sample {
             cpu: sys.global_cpu_usage(),

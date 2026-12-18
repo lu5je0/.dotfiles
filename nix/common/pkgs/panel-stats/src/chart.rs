@@ -1,4 +1,7 @@
-use crate::{sampler::Sample, *};
+use crate::{
+    sampler::{Sample, Throttle},
+    *,
+};
 use std::collections::VecDeque;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -69,6 +72,8 @@ impl Card {
 struct Readings {
     values: [Option<[f32; 2]>; 6],
     celsius: [Option<f32>; 2],
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    throttle: Option<Throttle>,
 }
 
 #[derive(Default)]
@@ -177,6 +182,7 @@ impl History {
             Readings {
                 values: ALL.map(|card| card.values(s)),
                 celsius: [Cpu.temperature(s), Gpu.temperature(s)],
+                throttle: s.hw.throttle,
             },
         ));
         trim_history(&mut self.samples, now);
@@ -221,6 +227,7 @@ impl History {
         );
         Plot {
             card: Memory,
+            throttle: None,
             max: 3.,
             points,
         }
@@ -237,11 +244,63 @@ impl History {
             .map(|v| (v[0], v[0]))
             .reduce(|(low, high), (v, _)| (low.min(v), high.max(v)))
     }
+    fn throttle(&self, seconds: u32) -> Option<ThrottlePlot> {
+        let now = Instant::now();
+        let span = Duration::from_secs(seconds.into());
+        let visible = self
+            .samples
+            .iter()
+            .rev()
+            .take_while(|(t, _)| now.duration_since(*t) <= span);
+        // An expired event just outside the viewport must not keep the overlay alive.
+        let mut peak = 0_f32;
+        let mut detected = false;
+        for (_, reading) in visible.clone() {
+            match reading.throttle {
+                Some(Throttle::Percent(p)) => peak = peak.max(p),
+                Some(Throttle::Event) => detected = true,
+                None => {}
+            }
+        }
+        if !detected && peak == 0. {
+            return None;
+        }
+        let mut segments: Vec<Vec<(f32, f32)>> = Vec::new();
+        let mut markers = Vec::new();
+        let mut previous: Option<Instant> = None;
+        for (time, reading) in visible {
+            let x = (span - now.duration_since(*time)).as_secs_f32() / seconds as f32;
+            match reading.throttle {
+                Some(Throttle::Percent(p)) => {
+                    if previous.is_none_or(|t| t.duration_since(*time) > MAX_GAP) {
+                        segments.push(Vec::new());
+                    }
+                    segments.last_mut().unwrap().push((x, p / 100.));
+                    previous = Some(*time);
+                }
+                other => {
+                    if other == Some(Throttle::Event) {
+                        markers.push(x);
+                    }
+                    previous = None;
+                }
+            }
+        }
+        Some(ThrottlePlot {
+            peak,
+            segments,
+            markers,
+        })
+    }
+
     pub fn reset_scale(&self) {
         self.scale.set(None);
     }
     pub fn detail(&self, card: Card, seconds: u32) -> Plot {
         let mut plot = self.plot(card, seconds);
+        if card == Cpu {
+            plot.throttle = self.throttle(seconds);
+        }
         if let Some((max, until)) = self.scale.get()
             && plot.max < max
             && Instant::now() < until
@@ -281,7 +340,12 @@ impl History {
                 4. * power * scale
             }
         };
-        Plot { card, max, points }
+        Plot {
+            card,
+            max,
+            points,
+            throttle: None,
+        }
     }
 }
 
@@ -371,13 +435,25 @@ impl TemperaturePlot {
     }
 }
 
+pub const THERMAL_RED: u32 = 0xff8279;
+
+struct ThrottlePlot {
+    peak: f32,
+    segments: Vec<Vec<(f32, f32)>>,
+    markers: Vec<f32>,
+}
+
 pub struct Plot {
+    throttle: Option<ThrottlePlot>,
     card: Card,
     pub max: f32,
     points: Vec<(f32, [f32; 2])>,
 }
 
 impl Plot {
+    pub fn throttle_peak(&self) -> Option<f32> {
+        self.throttle.as_ref().map(|plot| plot.peak)
+    }
     pub fn draw(self, grid: bool) -> impl IntoElement {
         canvas(
             |_, _, _| (),
@@ -385,7 +461,7 @@ impl Plot {
                 if grid {
                     paint_grid(b, win);
                 }
-                if self.points.len() < 2 {
+                if self.points.len() < 2 && self.throttle.is_none() {
                     return;
                 }
                 let colors = [self.card.color(), 0x86b7ff];
@@ -403,14 +479,30 @@ impl Plot {
                         grid,
                     );
                 }
+                if let Some(throttle) = self.throttle {
+                    for points in throttle.segments {
+                        paint_series(win, b, points.into_iter(), THERMAL_RED, true);
+                    }
+                    for x in throttle.markers {
+                        paint_series(win, b, std::iter::once((x, 0.)), THERMAL_RED, true);
+                    }
+                }
             },
         )
         .size_full()
     }
 }
 
+// Keep small Apple Silicon groups centered instead of stretching eight
+// bars to fill a chart sized for desktop CPUs with many more threads.
+pub fn apple_group_width(count: usize, detail: bool) -> f32 {
+    let (bar, gap) = if detail { (13., 6.) } else { (9., 4.) };
+    (count as f32 * (bar + gap) - gap).max(0.)
+}
+
 pub fn cores(s: &Sample, old: &[f32], elapsed: f32) -> impl IntoElement {
     let groups = s.groups.clone();
+    let apple = (cfg!(target_os = "macos") || s.performance_cores.is_some()) && s.cores.len() <= 12;
     let fraction = 1. - (1. - (elapsed / 0.24).min(1.)).powi(3);
     let values: Vec<f32> = s
         .cores
@@ -430,14 +522,25 @@ pub fn cores(s: &Sample, old: &[f32], elapsed: f32) -> impl IntoElement {
             let w: f32 = b.size.width.into();
             let h: f32 = b.size.height.into();
             let n = values.len() as f32;
-            let gap = (w / n * 0.22).min(2.);
-            let major = if groups.iter().any(|g| *g > 1) {
+            let detail = h > 30.;
+            let gap = if apple {
+                if detail { 6. } else { 4. }
+            } else {
+                (w / n * 0.22).min(2.)
+            };
+            let major = if apple && groups.len() == 2 {
+                (if detail { 26. } else { 16. }) - gap
+            } else if !apple && groups.iter().any(|g| *g > 1) {
                 gap
             } else {
                 0.
             };
-            let bar = (w - gap * (n - 1.) - major * (groups.len() - 1) as f32) / n;
-            let mut x = 0.;
+            let spaces = gap * (n - 1.) + major * groups.len().saturating_sub(1) as f32;
+            let mut bar = (w - spaces) / n;
+            if apple {
+                bar = bar.min(apple_group_width(1, detail));
+            }
+            let mut x = ((w - n * bar - spaces) / 2.).max(0.);
             let mut iter = values.iter();
             for count in groups {
                 for v in iter.by_ref().take(count) {
@@ -462,6 +565,35 @@ pub fn cores(s: &Sample, old: &[f32], elapsed: f32) -> impl IntoElement {
 #[cfg(test)]
 mod tests {
     use super::{Cpu, Duration, History, Instant, Network, Sample};
+    #[test]
+    fn small_core_groups_leave_room_on_both_sides() {
+        assert_eq!(super::apple_group_width(4, false) * 2. + 16., 112.);
+        assert_eq!(super::apple_group_width(4, true) * 2. + 26., 166.);
+    }
+
+    #[test]
+    fn throttle_overlay_is_scoped_to_visible_cpu_events() {
+        use super::{Gpu, Throttle::*};
+        let mut history = History::default();
+        let now = Instant::now();
+        let mut s = Sample::default();
+        for (age, value) in [(65, Percent(32.)), (59, Percent(0.)), (2, Percent(0.))] {
+            s.hw.throttle = Some(value);
+            history.record(&s, now - Duration::from_secs(age));
+        }
+        assert_eq!(history.detail(Cpu, 60).throttle_peak(), None);
+        assert_eq!(history.detail(Cpu, 300).throttle_peak(), Some(32.));
+        assert_eq!(history.detail(Gpu, 300).throttle_peak(), None);
+        let mut restored = History::default();
+        restored.restore(&history.seed());
+        assert_eq!(restored.detail(Cpu, 300).throttle_peak(), Some(32.));
+        s.hw.throttle = Some(Event);
+        restored.record(&s, now);
+        let plot = restored.detail(Cpu, 60).throttle.unwrap();
+        assert_eq!(plot.peak, 0.);
+        assert_eq!(plot.markers.len(), 1);
+    }
+
     #[test]
     fn clip_at_the_window_edge_without_duplicating_real_samples() {
         let now = Instant::now();

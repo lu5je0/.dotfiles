@@ -1,4 +1,4 @@
-use super::{Counters, Hardware};
+use super::{Counters, Hardware, Throttle};
 use std::{
     collections::BTreeMap,
     fs,
@@ -81,14 +81,102 @@ fn nct6798_core_volts(millivolts: f32) -> f32 {
     millivolts * *MULTIPLIER / 1000.
 }
 
+struct ThermalCounter {
+    count: PathBuf,
+    millis: PathBuf,
+    previous: Option<(u64, u64)>,
+}
+
+impl ThermalCounter {
+    fn read(&mut self, elapsed_ms: f32) -> Option<Throttle> {
+        let current = text(&self.count)
+            .parse()
+            .ok()
+            .zip(text(&self.millis).parse().ok());
+        let previous = std::mem::replace(&mut self.previous, current)?;
+        throttle_delta(previous, current?, elapsed_ms)
+    }
+}
+
+fn throttle_delta(previous: (u64, u64), current: (u64, u64), elapsed_ms: f32) -> Option<Throttle> {
+    if !(1.0..=4000.).contains(&elapsed_ms) {
+        return None;
+    }
+    let events = current.0.checked_sub(previous.0)?;
+    let millis = current.1.checked_sub(previous.1)?;
+    if events > 0 && millis == 0 {
+        return Some(Throttle::Event);
+    }
+    Some(Throttle::Percent(
+        (millis as f32 * 100. / elapsed_ms).min(100.),
+    ))
+}
+
 #[derive(Default)]
 pub struct Sensors {
+    thermal: Vec<ThermalCounter>,
+    last_thermal: Option<Instant>,
     energy: Option<(Instant, u64)>,
 }
 
 impl Sensors {
+    pub fn configure_throttle(&mut self, topology: &[Vec<usize>]) {
+        self.thermal.clear();
+        self.last_thermal = None;
+        let mut packages = std::collections::BTreeSet::new();
+        for &cpu in topology.iter().filter_map(|group| group.first()) {
+            let root = PathBuf::from(format!("/sys/devices/system/cpu/cpu{cpu}"));
+            let dir = root.join("thermal_throttle");
+            if !dir.is_dir() {
+                continue;
+            }
+            // One logical CPU per core and one per package. Package events
+            // are broadcast to every CPU, so never add these counters.
+            for scope in ["core", "package"] {
+                let count = dir.join(format!("{scope}_throttle_count"));
+                let millis = dir.join(format!("{scope}_throttle_total_time_ms"));
+                if !count.exists() || !millis.exists() {
+                    continue;
+                }
+                if scope == "package"
+                    && !packages.insert(text(root.join("topology/physical_package_id")))
+                {
+                    continue;
+                }
+                self.thermal.push(ThermalCounter {
+                    count,
+                    millis,
+                    previous: None,
+                });
+            }
+        }
+    }
+
+    fn throttle(&mut self, now: Instant) -> Option<Throttle> {
+        let elapsed = self
+            .last_thermal
+            .replace(now)
+            .map_or(0., |t| (now - t).as_secs_f32() * 1000.);
+        // The busiest sensor gives a bounded time share even when several
+        // cores throttle together. Count-only events have no numeric duration.
+        self.thermal
+            .iter_mut()
+            .filter_map(|counter| counter.read(elapsed))
+            .max_by(|a, b| {
+                let rank = |v: &Throttle| match v {
+                    Throttle::Percent(p) => *p,
+                    Throttle::Event => f32::MIN_POSITIVE,
+                };
+                rank(a).total_cmp(&rank(b))
+            })
+    }
     pub fn read(&mut self, now: Instant, req: super::Request) -> Hardware {
         let mut hw = Hardware::default();
+        if req.hidden[0] {
+            self.last_thermal = None;
+        } else {
+            hw.throttle = self.throttle(now);
+        }
         if req.idle || req.hidden[0] {
             self.energy = None;
         } else if let Ok(energy) = text("/sys/class/powercap/intel-rapl:0/energy_uj").parse::<u64>()
@@ -321,6 +409,19 @@ pub fn terminate(pid: u32, start: u64) -> Result<(), String> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn throttle_is_an_interval_share_not_a_lifetime_total() {
+        use super::{Throttle::*, throttle_delta};
+        let base = (7, 600);
+        assert_eq!(throttle_delta(base, base, 1000.), Some(Percent(0.)));
+        assert_eq!(throttle_delta(base, (8, 920), 1000.), Some(Percent(32.)));
+        assert_eq!(throttle_delta(base, (8, 920), 2000.), Some(Percent(16.)));
+        assert_eq!(throttle_delta(base, (8, 600), 1000.), Some(Event));
+        assert_eq!(throttle_delta(base, (8, 2600), 1000.), Some(Percent(100.)));
+        assert_eq!(throttle_delta(base, (0, 0), 1000.), None);
+        assert_eq!(throttle_delta(base, (8, 920), 6000.), None);
+    }
+
     #[test]
     fn voltage_override_is_board_specific() {
         let board = "MS-Terminator Z790M D5";

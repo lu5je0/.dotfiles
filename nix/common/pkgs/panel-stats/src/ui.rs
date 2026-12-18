@@ -579,7 +579,45 @@ impl Panel {
         } else {
             self.metric(card)
         };
-        let ticks = chart_ticks(card, 112., max, |value| card.label(value));
+        let throttle = plot.throttle_peak().map(|peak| {
+            let percent = |v: f32| {
+                if v > 0. && v < 1. {
+                    "<1%".to_string()
+                } else {
+                    format!("{v:.0}%")
+                }
+            };
+            let current = match self.sample.hw.throttle {
+                Some(sampler::Throttle::Percent(p)) => percent(p),
+                Some(sampler::Throttle::Event) => "已触发".into(),
+                None => "–".into(),
+            };
+            row()
+                .h(px(18.))
+                .gap(px(6.))
+                .child(div().w(px(13.)).h(px(2.)).bg(rgb(BLUE)))
+                .child(label("CPU 使用率", 11., MUTED))
+                .child(
+                    div()
+                        .ml(px(6.))
+                        .w(px(13.))
+                        .h(px(2.))
+                        .bg(rgb(chart::THERMAL_RED)),
+                )
+                .child(label(format!("热降频 {current}"), 11., chart::THERMAL_RED))
+                .child(div().flex_1())
+                .child(label(
+                    if peak > 0. {
+                        format!("峰值 {}", percent(peak))
+                    } else {
+                        "检测到热降频".into()
+                    },
+                    11.,
+                    chart::THERMAL_RED,
+                ))
+        });
+        let height = if throttle.is_some() { 85. } else { 112. };
+        let ticks = chart_ticks(card, height, max, |value| card.label(value));
         card_box()
             .gap(px(9.))
             .child(
@@ -595,11 +633,12 @@ impl Panel {
                     )
                     .child(range),
             )
+            .children(throttle)
             .child(
                 row()
                     .gap(px(9.))
                     .child(ticks)
-                    .child(div().flex_1().h(px(112.)).child(plot.draw(true))),
+                    .child(div().flex_1().h(px(height)).child(plot.draw(true))),
             )
             .child(legend)
     }
@@ -644,9 +683,43 @@ impl Panel {
             .justify_between()
             .h(px(26.))
             .child(strong(model, 12.5).truncate().flex_1().min_w_0());
+        let split = s
+            .performance_cores
+            .filter(|&p| p > 0 && p < s.cores.len() && s.cores.len() <= 12);
+        if split.is_some()
+            && let Some(volts) = s.hw.volts
+        {
+            cpu = cpu.child(label(format!("{volts:.3} V"), 11., MUTED).mr(px(12.)));
+        }
         if s.ghz > 0. {
             cpu = cpu.child(label(format!("{:.2} GHz", s.ghz), 12., BLUE));
         }
+        let caption = if let Some(p) = split {
+            let e = s.cores.len() - p;
+            row()
+                .h(px(20.))
+                .justify_center()
+                .gap(px(26.))
+                .child(
+                    label(format!("{p} 个性能核"), 11., MUTED)
+                        .w(px(chart::apple_group_width(p, true)))
+                        .text_center(),
+                )
+                .child(
+                    label(format!("{e} 个能效核"), 11., MUTED)
+                        .w(px(chart::apple_group_width(e, true)))
+                        .text_center(),
+                )
+        } else {
+            row()
+                .h(px(20.))
+                .justify_between()
+                .child(label(format!("{} 个逻辑核心", s.cores.len()), 11., MUTED))
+                .children(
+                    s.hw.volts
+                        .map(|v| label(format!("核心电压  {v:.3} V"), 11., MUTED)),
+                )
+        };
         let cores = card_box()
             .flex_none()
             .child(cpu)
@@ -655,16 +728,7 @@ impl Panel {
                 &self.previous,
                 self.updated.elapsed().as_secs_f32(),
             )))
-            .child(
-                row()
-                    .h(px(20.))
-                    .justify_between()
-                    .child(label(format!("{} 个逻辑核心", s.cores.len()), 11., MUTED))
-                    .children(
-                        s.hw.volts
-                            .map(|v| label(format!("核心电压  {v:.3} V"), 11., MUTED)),
-                    ),
-            );
+            .child(caption);
 
         let rows = 6;
         let scroll = col()

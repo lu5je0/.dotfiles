@@ -153,6 +153,10 @@ impl Sensors {
         {
             let mut order: Vec<_> = (0..types.len()).collect();
             order.sort_by_key(|&i| types[i] != "P");
+            if types.iter().all(|kind| kind == "P" || kind == "E") {
+                let count = types.iter().filter(|kind| **kind == "P").count();
+                s.performance_cores = (count > 0 && count < types.len()).then_some(count);
+            }
             s.groups = order
                 .chunk_by(|&a, &b| types[a] == types[b])
                 .map(|g| g.len())
