@@ -22,6 +22,13 @@
   };
   boot.kernelPackages = pkgs.linuxPackages_latest;
 
+  # 铠侠系统盘已三次写入超时并重置控制器，先关闭 APST 排查低功耗唤醒问题。
+  # NVMe 编号会随启动变化，按 PCI 地址和型号匹配，避免影响另一块 G2。
+  # 恢复默认策略时删除此规则，重新部署并重启。
+  services.udev.extraRules = ''
+    ACTION=="add", SUBSYSTEM=="nvme", ATTR{address}=="0000:05:00.0", ATTR{model}=="KIOXIA-EXCERIA PLUS G3 SSD", ATTR{power/pm_qos_latency_tolerance_us}="0"
+  '';
+
   # 阻止 NixOS 因 fsType = "ntfs" 而安装 ntfs-3g，从而提供 /run/current-system/sw/bin/mount.ntfs。
   # util-linux 的 `mount -t ntfs` 会优先使用 mount.<type> helper 而非内核模块，结果挂成 fuseblk。
   # 压掉后才能让 /mnt/d、/mnt/e 真正走内核里的 ntfs（NTFSPLUS）模块。
