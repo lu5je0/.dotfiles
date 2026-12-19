@@ -18,7 +18,6 @@
   libgbm,
   libglvnd,
   libpulseaudio,
-  librsvg,
   libsecret,
   libx11,
   libxcb,
@@ -52,7 +51,6 @@ stdenv.mkDerivation {
     asar
     autoPatchelfHook
     dpkg
-    librsvg
     makeWrapper
     wrapGAppsHook3
   ];
@@ -104,12 +102,10 @@ stdenv.mkDerivation {
     substituteInPlace app/.vite/build/placement-*.js \
       --replace-fail 'q = Y(),' 'q = new G(),'
 
-    # 托盘使用和桌面启动项相同的图标，避免启动时传入空图像。
-    rsvg-convert -w 128 -h 128 ${../../modules/desktop-icons/icons/netease-cloud-music.svg} \
-      -o "$resources/tray.png"
+    # 上游把 file: URL 拼到目录后导致启动图像为空，直接定位同目录的原始资源。
+    test -s app/.vite/build/icon_256.png
     substituteInPlace app/.vite/build/tray-*.js \
-      --replace-fail 's.createFromPath(v)' 's.createFromPath(r(process.resourcesPath, "tray.png"))' \
-      --replace-fail 'e = T(e), x = e' 'e = C, x = e'
+      --replace-fail 'v = r(import.meta.dirname, `.''${m}`)' 'v = r(import.meta.dirname, "icon_256.png")'
     asar pack app "$resources/app.asar" --unpack '*.node'
 
     # 保留 GNOME 收藏和桌面图标覆盖使用的 ID。

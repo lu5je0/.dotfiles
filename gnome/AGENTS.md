@@ -27,6 +27,24 @@ Rust 采样服务维护历史数据，按需启动与 macOS 共用的 GPUI 弹�
 进程流量页按需使用 Mission Center 配置的 NetHogs。结束进程须确认，按启动时间和属主核对目标，使用 pidfd 发送 SIGTERM。
 设置位于 `$XDG_CONFIG_HOME/panel-stats.json`。构建与测试命令见 [独立仓库的 README](https://github.com/lu5je0/panel-stats#本地开发和验证)。
 
+## Tray Shelf
+
+`tray-shelf@lu5je0/` 是 GNOME 51 的独立托盘扩展，自己提供 `org.kde.StatusNotifierWatcher`。
+仅管理 StatusNotifierItem，不接管其他 Shell 扩展的按钮或旧式 XEmbed 图标。不要与 AppIndicator 同时启用。
+NixOS 通过 `nix/nixos/pkgs/tray-shelf/` 打包并默认启用。自定义过扩展列表时，重建系统并重新登录后执行
+`gnome-extensions enable tray-shelf@lu5je0`。
+
+- 将顶栏图标向下拖出顶栏或拖到箭头上松开即可收起，从弹层拖回顶栏固定，顶栏和收纳区内均可拖动排序。
+  收纳区没有可见图标时隐藏箭头。应用主动设置为 Passive 时暂不显示。
+  收纳区的 DBusMenu 右键菜单打开时暂时隐藏收纳面板，菜单关闭后恢复。
+- 箭头菜单的「管理托盘图标」可以按应用 ID 固定、替换或恢复图标，支持主题图标名与本地图片。
+  应用顺序和收纳状态保存在本机 GSettings 的 `layout`，同 ID 多实例共享设置。
+  `~/.dotfiles/gnome/tray-shelf@lu5je0/config.ini` 的 `[tray-shelf]` 只保存图标替换表 `icons`。
+  没有该源码目录时图标替换也使用本机 GSettings。Nix 打包排除个人配置文件。
+- `node gnome/tests/tray-shelf.test.mjs` 验证排序、拖放及图像转换。
+  `dbus-run-session -- gjs -m gnome/tests/tray-watcher.js` 在独立总线上测试注册和生命周期。
+  `nix build .#tray-shelf --no-link` 同时运行两组测试。
+
 ## Show Desktop Corner
 
 `show-desktop-corner@lu5je0/` 是支持 GNOME 51 的右下角显示桌面扩展，由
@@ -136,7 +154,7 @@ hammerspoon/kwin/gnome 共用的统一配置（JSONC，支持 `//` 与 `/* */` �
 
 ## Mark Shot
 
-Mark Shot 由 NixOS desktop 配置安装，包定义在 `nix/nixos/pkgs/mark-shot/`。首次初始化用户配置时关闭登录自启动、托盘和内置全局快捷键。GNOME 通过 `Super+Shift+S` 按需调用系统版 Mark Shot，Wayland 截图使用桌面门户和 PipeWire。
+Mark Shot 由 NixOS desktop 配置安装，包定义在 `nix/nixos/pkgs/mark-shot/`。首次初始化用户配置时启用托盘，关闭登录自启动和内置全局快捷键。GNOME 通过 `Super+Shift+S` 按需调用系统版 Mark Shot，Wayland 截图使用桌面门户和 PipeWire。
 贴图由 GNOME 扩展 `mark-shot-pin@jswysnemc` 置顶，扩展随包安装并加入默认启用列表。
 该扩展跳过截图覆盖窗口的 GNOME 窗口动画，并将其从任务栏窗口列表中隐藏，避免 Dash to Dock 临时插入图标。
 Dash to Dock 从全屏恢复显示时仅在主题变动后重建图标，避免图标容器宽度短暂变化。

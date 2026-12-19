@@ -47,6 +47,7 @@
     qrencode
     nixfmt
     nixfmt-tree
+    imagemagick
     opencc
     luajit
     yazi

@@ -1,0 +1,78 @@
+// Keep inactive apps in the order so restarting an app does not move it.
+export function move(layout, id, hidden, before = null) {
+    if (before === id)
+        return layout;
+    const result = layout.filter(([key]) => key !== id);
+    const index = result.findIndex(([key]) => key === before);
+    result.splice(index < 0 ? result.length : index, 0, [id, hidden]);
+    return result;
+}
+
+export function gridDestination(cells, id, x, y) {
+    if (!cells.length)
+        return null;
+    // Pick the row first, including the blank space after a short last row.
+    const dy = c => Math.abs(y - (c.top + c.bottom) / 2);
+    const dx = c => Math.abs(x - c.center);
+    const cell = cells.reduce((best, next) => {
+        if (dy(next) === dy(best))
+            return dx(next) < dx(best) ? next : best;
+        return dy(next) < dy(best) ? next : best;
+    });
+    const index = cells.indexOf(cell);
+    // Dropping near the center takes the target's slot, from either direction.
+    const nearCenter = dx(cell) <= (cell.right - cell.left) / 4;
+    const after = nearCenter ? index > cells.findIndex(c => c.id === id) : x > cell.center;
+    return {
+        hidden: true,
+        before: cell.id === id ? id : cells[index + Number(after)]?.id,
+        marker: {
+            x: after ? cell.right : cell.left,
+            top: cell.top,
+            height: cell.bottom - cell.top,
+        },
+    };
+}
+
+export function destination(x, arrow, pinned, id, hidden, belowPanel = false) {
+    if (!hidden && (belowPanel || (arrow && x >= arrow.left && x < arrow.right)))
+        return {hidden: true};
+    const next = pinned.find(item => item.id !== id && x < item.center);
+    return {hidden: false, before: next?.id};
+}
+
+export function endpoint(service, sender) {
+    const slash = service.indexOf('/');
+    const bus = slash < 0 ? service : service.slice(0, slash);
+    const path = slash < 0 ? '/StatusNotifierItem' : service.slice(slash);
+    return {bus: bus || sender, path};
+}
+
+// Fractional scaling can leave the theme at 1× while Clutter requests 2× textures.
+export function textureSize(iconSize, themeScale, resourceScale) {
+    return Math.ceil(iconSize * themeScale * resourceScale);
+}
+
+// SNI pixmaps contain ARGB in network byte order. Prefer downscaling to upscaling.
+export function pixmap(images, size) {
+    const valid = images.filter(([w, h, bytes]) =>
+        w > 0 && h > 0 && w <= 1024 && h <= 1024 && bytes.length === w * h * 4);
+    const weight = ([, h]) => h >= size ? h : 2048 - h;
+    const best = valid.sort((a, b) => weight(a) - weight(b))[0];
+    if (!best)
+        return null;
+
+    const [width, height, argb] = best;
+    const rgba = new Uint8Array(argb.length);
+    for (let i = 0; i < argb.length; i += 4) {
+        rgba[i] = argb[i + 1];
+        rgba[i + 1] = argb[i + 2];
+        rgba[i + 2] = argb[i + 3];
+        rgba[i + 3] = argb[i];
+    }
+    return {width, height, rgba};
+}
+
+export function menuLabel(text) {
+    return text.replace(/__|_/g, match => match === '__' ? '_' : '');
+}

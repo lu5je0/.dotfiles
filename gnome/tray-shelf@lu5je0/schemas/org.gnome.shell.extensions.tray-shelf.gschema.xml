@@ -1,0 +1,12 @@
+<schemalist>
+  <schema id="org.gnome.shell.extensions.tray-shelf" path="/org/gnome/shell/extensions/tray-shelf/">
+    <key name="layout" type="a(sb)">
+      <default>[]</default>
+      <summary>Application IDs in display order and whether they are in the popover</summary>
+    </key>
+    <key name="icons" type="a{ss}">
+      <default>{}</default>
+      <summary>Icon theme names or absolute paths by application ID</summary>
+    </key>
+  </schema>
+</schemalist>

@@ -1,0 +1,7 @@
+{
+    "uuid": "tray-shelf@lu5je0",
+    "name": "Tray Shelf",
+    "description": "Drag tray icons between the panel and a popover and choose per-app icons.",
+    "shell-version": ["51"],
+    "settings-schema": "org.gnome.shell.extensions.tray-shelf"
+}

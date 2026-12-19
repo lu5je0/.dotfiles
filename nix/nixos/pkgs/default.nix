@@ -23,6 +23,7 @@ commonPkgs
   show-desktop-corner = pkgs.callPackage ./show-desktop-corner { };
   terminal-browser = pkgs.callPackage ./terminal-browser { };
   tilewindow = pkgs.callPackage ./tilewindow { };
+  tray-shelf = pkgs.callPackage ./tray-shelf { };
   wechat = pkgs.callPackage ./wechat { };
   window-decorations = pkgs.callPackage ./window-decorations { };
   wps = pkgs.callPackage ./wps { };
