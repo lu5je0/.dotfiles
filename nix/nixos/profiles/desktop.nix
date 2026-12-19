@@ -35,6 +35,7 @@
     localPackages.kitty
     localPackages.mark-shot
     localPackages.panel-stats
+    localPackages.quickrdp
     steam-run
     wl-clipboard
     xclip

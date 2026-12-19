@@ -1,0 +1,54 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="128" height="128" viewBox="0 0 128 128">
+  <defs>
+    <path id="tile" d="M46 8h36c14 0 22 1 29.5 8.5S120 32 120 46v36c0 14-1 22-8.5 29.5S96 120 82 120H46c-14 0-22-1-29.5-8.5S8 96 8 82V46c0-14 1-22 8.5-29.5S32 8 46 8Z"/>
+    <linearGradient id="sunset" x1=".25" y1="0" x2=".8" y2="1">
+      <stop stop-color="#ffb328"/>
+      <stop offset=".43" stop-color="#ff6620"/>
+      <stop offset=".76" stop-color="#fa3543"/>
+      <stop offset="1" stop-color="#e81758"/>
+    </linearGradient>
+    <radialGradient id="glow" cx=".08" cy=".05" r=".82">
+      <stop stop-color="#fff3a0" stop-opacity=".83"/>
+      <stop offset=".65" stop-color="#ffcd4b" stop-opacity=".2"/>
+      <stop offset="1" stop-color="#ff851e" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="rim" x1=".16" y1="0" x2=".84" y2="1">
+      <stop stop-color="#fff" stop-opacity=".95"/>
+      <stop offset=".26" stop-color="#fff" stop-opacity=".28"/>
+      <stop offset=".5" stop-color="#fff" stop-opacity=".06"/>
+      <stop offset=".84" stop-color="#ffebc2" stop-opacity=".36"/>
+      <stop offset="1" stop-color="#fff" stop-opacity=".85"/>
+    </linearGradient>
+    <linearGradient id="far" x1="0" y1=".1" x2=".7" y2="1">
+      <stop stop-color="#fffbd0" stop-opacity=".75"/>
+      <stop offset=".48" stop-color="#fff3b8" stop-opacity=".32"/>
+      <stop offset="1" stop-color="#ffa245" stop-opacity=".6"/>
+    </linearGradient>
+    <linearGradient id="near" x1=".1" y1="0" x2=".8" y2="1">
+      <stop stop-color="#fff7d4" stop-opacity=".65"/>
+      <stop offset=".5" stop-color="#ffdac3" stop-opacity=".35"/>
+      <stop offset="1" stop-color="#ffb6ce" stop-opacity=".69"/>
+    </linearGradient>
+    <filter id="soft" x="-50%" y="-50%" width="200%" height="200%" color-interpolation-filters="sRGB">
+      <feGaussianBlur stdDeviation="3.4"/>
+    </filter>
+    <filter id="fine" x="-50%" y="-50%" width="200%" height="200%" color-interpolation-filters="sRGB">
+      <feGaussianBlur stdDeviation="1.3"/>
+    </filter>
+  </defs>
+
+  <use xlink:href="#tile" y="2" fill="#ac1e0b" opacity=".24" filter="url(#fine)"/>
+  <use xlink:href="#tile" fill="url(#sunset)"/>
+  <use xlink:href="#tile" fill="url(#glow)"/>
+  <use xlink:href="#tile" transform="translate(.8 .8) scale(.9875)" fill="none" stroke="url(#rim)" stroke-width="1.5"/>
+
+  <rect x="44" y="30" width="59" height="50" rx="13" fill="#b12b08" opacity=".34" filter="url(#soft)"/>
+  <rect x="44" y="26" width="59" height="50" rx="13" fill="url(#far)" stroke="url(#rim)" stroke-width="1.6"/>
+  <rect x="25" y="56" width="59" height="50" rx="13" fill="#a00120" opacity=".33" filter="url(#soft)"/>
+  <rect x="25" y="52" width="59" height="50" rx="13" fill="url(#near)" stroke="url(#rim)" stroke-width="1.6"/>
+
+  <g fill="none" stroke-linecap="round" stroke-linejoin="round" stroke-width="9">
+    <path d="M44 86 84 46M59 46h25v25" stroke="#aa1e00" opacity=".37" filter="url(#fine)"/>
+    <path d="M44 84 84 44M59 44h25v25" stroke="#fff"/>
+  </g>
+</svg>

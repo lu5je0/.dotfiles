@@ -34,10 +34,6 @@ in
       gnome-shell = prev.gnome-shell.override {
         ibus = prev.callPackage ../../pkgs/ibus { };
       };
-
-      gnome-connections = prev.gnome-connections.override {
-        gtk-frdp = prev.callPackage ../../pkgs/gtk-frdp { };
-      };
     })
   ];
 
