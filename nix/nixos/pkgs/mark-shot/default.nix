@@ -16,11 +16,11 @@
 
 stdenv.mkDerivation (finalAttrs: {
   pname = "mark-shot";
-  version = "0.2.8";
+  version = "0.2.9";
 
   src = fetchurl {
     url = "https://github.com/jswysnemc/mark-shot/releases/download/v${finalAttrs.version}/mark-shot-native-${finalAttrs.version}-linux-x86_64.tar.gz";
-    hash = "sha256-zEKUfqzjsMmyosreGs1FTuTmxDO9IBw6lJrImRjwWVM=";
+    hash = "sha256-zQkdwFqwRLDKgshX1R1DdyM+gG/M8zIyu1VeDmu69Eo=";
   };
 
   patches = [ ./skip-capture-window-animation.patch ];
