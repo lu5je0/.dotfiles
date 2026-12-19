@@ -9,6 +9,7 @@ local r = h.make_runner()
 
 local te = require('lu5je0.ext.sidebar.sources.files.fs-edit')
 local model_mod = require('lu5je0.ext.sidebar.sources.files.fs-edit.model')
+local safety = require('lu5je0.ext.sidebar.sources.files.fs-edit.safety')
 local parse_line = te._parse_line
 
 -- Build a model whose snapshot contains `entries` (ordered; ids assigned
@@ -397,6 +398,68 @@ r.run('collapsed stash entry not in buffer = no delete', function()
   r.assert_eq(#a, 0)
 end)
 
+r.run('indented edits below a folded header never replace the hidden tree', function()
+  local m = make_model('/r', {
+    { name = 'dir', abs_path = '/r/dir', type = 'directory' },
+    { name = 'old', abs_path = '/r/dir/old', type = 'file' },
+    { name = 'src', abs_path = '/r/src', type = 'file' },
+  })
+  local lines = { '-1 renamed/', '  /3 src', '  /2 duplicate', '/3 src' }
+  for _ = 1, 3 do
+    local a = compute(m, lines)
+    r.assert_eq(#a, 3)
+    r.assert_eq(action_count(a, 'delete'), 0)
+    r.assert_truthy(find_action(a, 'copy', { src = '/r/renamed/old', dst = '/r/renamed/duplicate' }))
+    r.assert_truthy(find_action(a, 'copy', { src = '/r/src', dst = '/r/renamed/src' }))
+    r.assert_eq(model_mod.check_dupes(m), {})
+  end
+  r.assert_eq(#compute(m, { '-1 dir/', '/3 src' }), 0, 'removing the pasted rows restores the stash')
+end)
+
+r.run('all sequences of up to six folds, expansions, renames and pastes preserve unrelated entries', function()
+  local initial = make_model('/r', {
+    { name = 'dir', abs_path = '/r/dir', type = 'directory' },
+    { name = 'sub', abs_path = '/r/dir/sub', type = 'directory' },
+    { name = 'old', abs_path = '/r/dir/sub/old', type = 'file' },
+    { name = 'src', abs_path = '/r/src', type = 'file' },
+  })
+  -- The reference state needs only the directory name and number of copies.
+  -- Folding either level and re-rendering must leave the same exact plan.
+  local function check(m, name, copies, trace)
+    local expected = {}
+    if name ~= 'dir' then table.insert(expected, { name = 'move', src = '/r/dir', dst = '/r/' .. name }) end
+    for i = 1, copies do
+      table.insert(expected, { name = 'copy', src = '/r/src', dst = '/r/' .. name .. '/copy' .. i })
+    end
+    local lines = model_mod.render_all(m)
+    r.assert_eq(compute(m, lines), expected, trace)
+    r.assert_eq(compute(m, lines), expected, trace .. ' (repeat)')
+    if #trace == 6 then return end
+    local keys = m.nodes[1].expanded and { 'D', 'S', 'R', 'P' } or { 'D', 'R', 'P' }
+    for _, key in ipairs(keys) do
+      local next_model = vim.deepcopy(m)
+      local next_name, next_copies = name, copies
+      if key == 'D' or key == 'S' then
+        local depth = key == 'D' and 1 or 2
+        local node = next_model.nodes[depth]
+        if node.expanded then model_mod.collapse(next_model, node) else model_mod.expand(next_model, node, depth) end
+      else
+        local edited = vim.list_extend({}, lines)
+        if key == 'R' then
+          next_name = name == 'dir' and 'new' or 'dir'
+          edited[1] = edited[1]:gsub(name .. '/$', next_name .. '/')
+        else
+          next_copies = copies + 1
+          table.insert(edited, #edited, '  /4 copy' .. next_copies)
+        end
+        model_mod.reconcile(next_model, edited)
+      end
+      check(next_model, next_name, next_copies, trace .. key)
+    end
+  end
+  check(initial, 'dir', 0, '')
+end)
+
 -- ============================================================================
 r.group('duplicate detection')
 -- ============================================================================
@@ -729,6 +792,54 @@ r.run('unresolvable cycle returns nil and execute_actions runs nothing', functio
   r.assert_truthy(vim.uv.fs_stat(tmp .. '/A/f') ~= nil, 'source tree untouched')
   r.assert_eq(vim.uv.fs_stat(tmp .. '/B'), nil, 'no partial move executed')
   vim.fn.delete(tmp, 'rf')
+end)
+
+r.group('plan verification independent of diff and sort')
+
+r.run('a later recursive delete cannot erase a retained file', function()
+  local m = make_model('/r', {
+    { name = 'A', abs_path = '/r/A', type = 'directory' },
+    { name = 'x', abs_path = '/r/A/x', type = 'file' },
+  })
+  local move = { name = 'move', src = '/r/A/x', dst = '/r/A/y' }
+  model_mod.reconcile(m, { '/2 A/y' })
+  r.assert_eq(safety.verify(m, { move }), true)
+  r.assert_eq(safety.verify(m, { move, { name = 'delete', src = '/r/A' } }), false)
+  r.assert_eq(safety.verify(m, { move, { name = 'delete', src = '/r/unrelated' } }), false)
+end)
+
+r.run('correct file names with incorrect contents fail verification', function()
+  local m = make_model('/r', {
+    { name = 'x', abs_path = '/r/x', type = 'file' },
+    { name = 'y', abs_path = '/r/y', type = 'file' },
+  })
+  model_mod.reconcile(m, { '/1 y', '/2 x' })
+  r.assert_eq(safety.verify(m, {}), false)
+end)
+
+r.run('bulk copy carries the original subtree even when a child is later removed at the source', function()
+  local m = make_model('/r', {
+    { name = 'A', abs_path = '/r/A', type = 'directory' },
+    { name = 'x', abs_path = '/r/A/x', type = 'file' },
+  })
+  model_mod.reconcile(m, { '+1 A/', '-1 B/' })
+  local copy = { name = 'copy', src = '/r/A', dst = '/r/B' }
+  local delete = { name = 'delete', src = '/r/A/x' }
+  r.assert_eq(safety.verify(m, { copy, delete }), true)
+  r.assert_eq(safety.verify(m, { delete, copy }), false)
+end)
+
+r.run('an unlisted directory can receive a subtree whose child is renamed in the same save', function()
+  local m = make_model('/r', {
+    { name = 'A', abs_path = '/r/A', type = 'directory' },
+    { name = 'B', abs_path = '/r/B', type = 'directory' },
+    { name = 'x', abs_path = '/r/B/x', type = 'file' },
+  })
+  model_mod.reconcile(m, { '-1 A/', '  +2 B/', '    /3 y' })
+  r.assert_eq(safety.verify(m, {
+    { name = 'move', src = '/r/B', dst = '/r/A/B' },
+    { name = 'move', src = '/r/A/B/x', dst = '/r/A/B/y' },
+  }), true)
 end)
 
 r.finish()

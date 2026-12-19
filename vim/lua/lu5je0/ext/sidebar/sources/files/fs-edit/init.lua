@@ -2,6 +2,7 @@ local win_mod = require('lu5je0.ext.sidebar.window')
 local fmt = require('lu5je0.ext.sidebar.sources.files.fs-edit.format')
 local model_mod = require('lu5je0.ext.sidebar.sources.files.fs-edit.model')
 local actions_mod = require('lu5je0.ext.sidebar.sources.files.fs-edit.actions')
+local safety = require('lu5je0.ext.sidebar.sources.files.fs-edit.safety')
 local te_render = require('lu5je0.ext.sidebar.sources.files.fs-edit.render')
 local confirm = require('lu5je0.ext.sidebar.sources.files.fs-edit.confirm')
 local pu = require('lu5je0.ext.sidebar.sources.files.fs-edit.path_util')
@@ -71,7 +72,7 @@ local function remove_children_lines(session, buf, line_nr, depth, header)
   local removed_ids = {}
   for _, l in ipairs(rest) do
     if l ~= '' and l:match('%S') then
-      local lid, _, d = parse_line(l)
+      local lid, _, d = parse_line(l, session.folds)
       if d <= depth then break end
       if lid then removed_ids[lid] = true end
     end
@@ -89,7 +90,7 @@ local function prune_id_order(session, removed_ids)
   if not next(removed_ids) then return end
   local surviving = {}
   for _, l in ipairs(buf_lines(session.buf)) do
-    local lid = parse_line(l)
+    local lid = parse_line(l, session.folds)
     if lid then surviving[lid] = true end
   end
   local new_order = {}
@@ -128,14 +129,12 @@ local function on_enter(session)
   if elem.type == 'directory' and elem.id and (elem.kind == 'entity' or elem.kind == 'copy') then
     local indent = line:match('^(%s*)') or ''
     if elem.expanded then
-      elem.expanded = false
-      local header = format_line(indent, elem.id, elem.name .. '/', false)
+      local fold_id = model_mod.collapse(session, elem)
+      local header = format_line(indent, fold_id, elem.name .. '/', false)
       local removed_ids = remove_children_lines(session, session.buf, line_nr, depth, header)
       prune_id_order(session, removed_ids)
     else
-      elem.expanded = true
-      model_mod.ensure_loaded(session, elem)
-      local child_lines, new_ids = model_mod.render_children_lines(session, elem, depth + 1)
+      local child_lines, new_ids = model_mod.expand(session, elem, depth + 1)
       table.insert(child_lines, 1, format_line(indent, elem.id, elem.name .. '/', true))
       vim.api.nvim_buf_set_lines(session.buf, line_nr - 1, line_nr, false, child_lines)
       id_order_insert_after(session, elem.id, new_ids)
@@ -162,7 +161,7 @@ local function replace_snapshot_lines(session, lines)
 end
 
 local function post_save_reset(session, acts)
-  local expanded = model_mod.expanded_paths(session)
+  local expanded, ids = model_mod.expanded_paths(session)
   local function expand_ancestors(p)
     pu.iter_ancestors(p, session.root_dir, function(parent)
       expanded[parent] = true
@@ -182,7 +181,7 @@ local function post_save_reset(session, acts)
       if a.dst then expand_ancestors(pu.strip_slash(a.dst)) end
     end
   end
-  model_mod.rebuild(session, expanded)
+  model_mod.rebuild(session, expanded, ids)
   local lines = model_mod.render_all(session)
   replace_snapshot_lines(session, lines)
   refresh(session)
@@ -205,7 +204,8 @@ local function mutate(session)
 
   confirm.show(acts, dupes, session.root_dir, function(confirmed)
     if not confirmed then return end
-    if not actions_mod.execute_actions(acts) then return end
+    local function verify(ordered) return safety.verify(session, ordered) end
+    if not actions_mod.execute_actions(acts, verify) then return end
     post_save_reset(session, acts)
 
     local sidebar_state = require('lu5je0.ext.sidebar.state')
@@ -374,7 +374,7 @@ function M.open(node, opts)
     local cur_line = vim.api.nvim_get_current_line()
     local _, _, cur_depth, cur_is_dir = parse_line(cur_line)
     local cur_row = vim.api.nvim_win_get_cursor(0)[1]
-    local target_depth = (cur_is_dir and is_expanded_at(cur_row)) and (cur_depth + 1) or cur_depth
+    local target_depth = (put_cmd == 'p' and cur_is_dir and is_expanded_at(cur_row)) and (cur_depth + 1) or cur_depth
 
     local before = vim.api.nvim_buf_line_count(buf)
     vim.cmd('normal! ' .. put_cmd)
@@ -529,6 +529,9 @@ function M.open(node, opts)
     if cursor_elem and cursor_elem.kind == 'entity' and cursor_elem.type == 'directory'
       and not cursor_elem.expanded and cursor_elem.loaded then
       model_mod.reset_children(session, cursor_elem)
+      local indent = all_lines[cursor_row]:match('^%s*')
+      local header = format_line(indent, cursor_elem.id, cursor_elem.name .. '/', false)
+      vim.api.nvim_buf_set_lines(buf, cursor_row - 1, cursor_row, false, { header })
       refresh(session)
       return
     end
@@ -560,9 +563,10 @@ function M.open(node, opts)
       if target_row then
         local cnode = rec.by_line[target_row]
         local _, _, pd = parse_line(all_lines[target_row])
-        cnode.expanded = false
         cnode.loaded = false
         cnode.children = {}
+        cnode.expanded = false
+        cnode.fold_id, cnode.folded_children, cnode.initial_items = nil, nil, nil
         local indent = all_lines[target_row]:match('^(%s*)') or ''
         local header = format_line(indent, cnode.id, cnode.name .. '/', false)
         local removed_ids = remove_children_lines(session, buf, target_row, pd, header)
@@ -593,11 +597,11 @@ function M.open(node, opts)
     if #dupes > 0 then
       local id_counts = {}
       for _, l in ipairs(all_lines) do
-        local lid = parse_line(l)
+        local lid = parse_line(l, session.folds)
         if lid then id_counts[lid] = (id_counts[lid] or 0) + 1 end
       end
       for i, l in ipairs(all_lines) do
-        local lid = parse_line(l)
+        local lid = parse_line(l, session.folds)
         if lid and id_counts[lid] > 1 then
           changed_set[i] = true
         end
@@ -641,12 +645,12 @@ function M.open(node, opts)
 
       local ids_before_hunk = {}
       for i = 1, hunk_start - 1 do
-        local lid = parse_line(all_lines[i])
+        local lid = parse_line(all_lines[i], session.folds)
         if lid then ids_before_hunk[lid] = true end
       end
 
       for i = hunk_end, hunk_start, -1 do
-        local id = parse_line(all_lines[i])
+        local id = parse_line(all_lines[i], session.folds)
         if not id then
           vim.api.nvim_buf_set_lines(buf, i - 1, i, false, {})
         elseif ids_before_hunk[id] then
@@ -700,6 +704,14 @@ function M.open(node, opts)
 
   vim.keymap.set('n', 'p', function() smart_paste('p') end, { buffer = buf, nowait = true })
   vim.keymap.set('n', 'P', function() smart_paste('P') end, { buffer = buf, nowait = true })
+
+  -- Keep the concealed identity when replacing a single name. Native cc
+  -- removes it, turning a rename into a delete followed by an empty create.
+  vim.keymap.set('n', 'cc', function()
+    local line = vim.api.nvim_get_current_line()
+    if vim.v.count1 > 1 or not parse_line(line) then return 'cc' end
+    return '0' .. name_start_col(line) .. 'lC'
+  end, { buffer = buf, nowait = true, expr = true })
 
   vim.keymap.set('n', 'o', function() open_new_line('o') end, { buffer = buf, nowait = true })
   vim.keymap.set('n', 'O', function() open_new_line('O') end, { buffer = buf, nowait = true })

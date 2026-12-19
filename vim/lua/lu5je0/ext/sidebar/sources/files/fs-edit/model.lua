@@ -9,8 +9,8 @@
 --   reconcile(lines): parse the buffer and merge it into the working tree.
 --     * a line with a known id claims its node (name/position update);
 --       duplicated ids become transient copy elements (yy+p before <CR>).
---     * collapsed dirs keep their previously loaded children untouched --
---       "folding is not deleting" is structural here, not a convention.
+--     * a folded header selects an immutable list of hidden items. Undo
+--       restores the selected version along with the visible text.
 --   diff(): snapshot vs working tree -> create/delete/move/copy actions.
 --
 -- Nodes persist across reconciles (undo re-claims them together with their
@@ -30,6 +30,7 @@ function M.new(root_dir)
     disk = {},     -- id -> { path, name, type, tracked }
     by_path = {},  -- disk path -> id
     nodes = {},    -- id -> persistent node (entity or copy); survives detach for undo
+    folds = {},    -- header id -> { id = directory id, items = hidden rows }
     root = { kind = 'root', type = 'directory', name = '', expanded = true, loaded = false, children = {} },
     id_order = {}, -- ids in last known render order (delete-sign anchoring)
   }
@@ -47,8 +48,9 @@ end
 function M.mint_disk(model, path, name, entry_type)
   local id = model.by_path[path]
   if id then return id end
-  id = alloc(model)
-  model.disk[id] = { path = path, name = name, type = entry_type, tracked = false }
+  id = model.saved_ids and model.saved_ids[path] or alloc(model)
+  local parent = model.by_path[vim.fs.dirname(path)]
+  model.disk[id] = { path = path, name = name, type = entry_type, parent = parent, tracked = false }
   model.by_path[path] = id
   return id
 end
@@ -58,14 +60,42 @@ function M.origin_of(node)
   return node.id
 end
 
+-- Store only the rows this fold removes. Nested folds reference earlier
+-- versions, and disk children loaded later come from their original listing.
+-- Names and membership must not alias mutable working nodes.
+local empty = {}
+local function snapshot(children, first)
+  if (first or 1) > #children then return empty end
+  local items = {}
+  for i = first or 1, #children do
+    local c = children[i]
+    local skip = c.expanded == false and #(c.folded_children or c.children) or 0
+    items[#items + 1] = {
+      claims = c.id, copy_of = c.src_id, ghost = c.kind == 'ghost',
+      name = c.name, is_dir = c.type == 'directory',
+      expanded = c.expanded, fold_id = c.fold_id,
+      children = snapshot(c.children, skip + 1),
+    }
+  end
+  return items
+end
+
+local function hidden_items(model, node, item)
+  if item.fold_id then return model.folds[item.fold_id].items end
+  if node.loaded and not node.initial_items then node.initial_items = snapshot(node.children) end
+  return node.initial_items or empty
+end
+
 -- Scan a directory from disk into entity child nodes. `node` must be the
 -- root or an entity dir node; children replace any previous (unloaded) state.
-function M.scan_children(model, node)
+function M.scan_children(model, node, entries)
   local dir_path = node.kind == 'root' and model.root_dir or model.disk[node.id].path
+  node.fold_id, node.folded_children, node.initial_items = nil, nil, nil
   node.children = {}
-  for _, entry in ipairs(tree.scan_dir(dir_path)) do
+  for _, entry in ipairs(entries or tree.scan_dir(dir_path)) do
     local id = M.mint_disk(model, entry.abs_path, entry.name, entry.type)
     model.disk[id].tracked = true
+    model.disk[id].is_symlink = entry.is_symlink
     local child = {
       kind = 'entity', id = id, name = entry.name, type = entry.type,
       expanded = false, loaded = false, children = {},
@@ -74,6 +104,7 @@ function M.scan_children(model, node)
     node.children[#node.children + 1] = child
   end
   node.loaded = true
+  if node.kind ~= 'root' then node.initial_items = snapshot(node.children) end
   return node.children
 end
 
@@ -96,7 +127,6 @@ end
 -- Materialized subtrees are copied structurally (preserving pending edits);
 -- self-references (a copy of X pasted inside X) are skipped like before.
 function M.mint_copy(model, src, name)
-  local self_origin = M.origin_of(src)
   local function clone(from, new_name)
     local origin = from.kind == 'create' and nil or M.origin_of(from)
     local node
@@ -110,15 +140,20 @@ function M.mint_copy(model, src, name)
       }
       model.nodes[node.id] = node
     end
-    if from.type == 'directory' and from.loaded then
-      for _, c in ipairs(from.children) do
-        local corigin = c.kind ~= 'create' and M.origin_of(c) or nil
-        local self_ref = c.type == 'directory' and corigin ~= nil and corigin == self_origin
-        if not self_ref then
+    if from.type == 'directory' and (from.loaded or #from.children > 0) then
+      -- A never-opened folder can already have indented additions. Load
+      -- the disk entries into the copy before appending those edits.
+      local children = from.children
+      if node.kind == 'copy' and not from.loaded then M.ensure_loaded(model, node) end
+      for _, c in ipairs(children) do
+        -- An independent copy can contain the original. Only the pasted
+        -- reference to this very node would reproduce itself recursively.
+        if c ~= src and c.src_id ~= src.id then
           node.children[#node.children + 1] = clone(c, c.name)
         end
       end
       node.loaded = true
+      node.initial_items = snapshot(node.children)
     end
     return node
   end
@@ -134,10 +169,21 @@ function M.ensure_loaded(model, node)
     return
   end
   -- copy dir never expanded: materialize children as copy nodes from disk
+  node.fold_id, node.folded_children, node.initial_items = nil, nil, nil
   node.children = {}
   local src_dk = model.disk[node.origin]
   if src_dk then
-    for _, entry in ipairs(tree.scan_dir(src_dk.path)) do
+    local entries = tree.scan_dir(src_dk.path)
+    local original = model.nodes[node.origin]
+    if original and not original.loaded then
+      -- The original and copy must start from the same listing, including
+      -- when the user later puts the edited copy back at the original path.
+      local additions = original.children
+      M.scan_children(model, original, entries)
+      original.folded_children = original.children
+      original.children = vim.list_extend(vim.list_extend({}, original.children), additions)
+    end
+    for _, entry in ipairs(entries) do
       local child_origin = M.mint_disk(model, entry.abs_path, entry.name, entry.type)
       local child = {
         kind = 'copy', id = alloc(model), origin = child_origin,
@@ -149,6 +195,7 @@ function M.ensure_loaded(model, node)
     end
   end
   node.loaded = true
+  node.initial_items = snapshot(node.children)
 end
 
 -- ---------------------------------------------------------------------------
@@ -163,7 +210,7 @@ local function parse_items(model, lines)
   local occurrences = {}
   for lnum, line in ipairs(lines) do
     if line ~= '' and line:match('%S') then
-      local id, name, depth, is_dir, expanded = parse_line(line)
+      local id, name, depth, is_dir, expanded, fold_id = parse_line(line, model.folds)
       if id or name ~= '' then
         while #stack > 1 and stack[#stack].depth >= depth do
           table.remove(stack)
@@ -172,7 +219,7 @@ local function parse_items(model, lines)
         if id then
           local item = {
             line_nr = lnum, id = id, depth = depth, is_dir = is_dir,
-            expanded = expanded,
+            expanded = expanded, fold_id = fold_id,
             name = is_dir and name:sub(1, -2) or name,
             parent = parent, children = {},
           }
@@ -220,85 +267,73 @@ local function annotate_item_paths(root_item, root_dir)
   walk(root_item, root_dir)
 end
 
--- For each duplicated id decide which occurrence keeps the identity (move)
--- and which are copies: an occurrence sitting at the original disk path wins,
--- otherwise the last one does (matches yy+p+rename semantics).
---
--- Stash rule: a node hidden inside a collapsed dir keeps living there while
--- the dir stays collapsed; occurrences of its id outside that dir are copies
--- (pasting a hidden file elsewhere must not rip it out of the stash).
--- Occurrences nested under the container's own item mean the collapse was
--- undone, so they claim normally.
+-- Keep the original in place when possible. When a renamed directory
+-- header is duplicated, keep its visible children with the original.
+local function original_item(model, node, items, occurrences)
+  if #items == 1 then return items[1] end
+  local dk = model.disk[node.id]
+  if dk then
+    local parent_id = dk.parent
+    local carried, sibling
+    for _, it in ipairs(items) do
+      if it.wpath == dk.path then return it end
+      local same_parent = parent_id and it.parent.id == parent_id and #occurrences[parent_id] == 1
+      if same_parent or (not parent_id and it.parent.depth == -1) then
+        if it.name == dk.name then carried = it end
+        -- Prefer the local rename in a sibling swap over a copy elsewhere.
+        local parent_path = parent_id and model.disk[parent_id].path or model.root_dir
+        if model.by_path[parent_path .. '/' .. it.name] then sibling = it end
+      end
+    end
+    if carried or sibling then return carried or sibling end
+  end
+  if node.type == 'directory' then
+    local populated
+    for _, it in ipairs(items) do
+      if #it.children > 0 then
+        if populated then populated = nil break end
+        populated = it
+      end
+    end
+    if populated then return populated end
+  end
+  if node.kind == 'copy' or node.type == 'directory' then return items[1] end
+  return items[#items]
+end
+
 local function resolve_occurrences(model, occurrences)
-  -- node -> outermost collapsed dir node currently hiding it
-  local hidden = {}
-  local function mark_hidden(elem, container)
-    for _, c in ipairs(elem.children) do
-      if container then hidden[c] = container end
-      local next_container = container
-      if c.type == 'directory' and c.id and not c.expanded then
-        next_container = container or c
+  -- Decide visibility from the incoming headers, not the previous render.
+  -- A folded header owns its hidden subtree even if its IDs are pasted
+  -- elsewhere or the enclosing folder is being reopened in this edit.
+  local originals, hidden = {}, {}
+  local function reserve(items)
+    for _, item in ipairs(items) do
+      local id = item.claims
+      if id and not hidden[id] then
+        hidden[id] = true
+        if item.is_dir and item.expanded == false then reserve(hidden_items(model, model.nodes[id], item)) end
       end
-      mark_hidden(c, next_container)
+      if #item.children > 0 then reserve(item.children) end
     end
   end
-  mark_hidden(model.root, nil)
-
-  local function under_item(item, ancestor_item)
-    local p = item.parent
-    while p do
-      if p == ancestor_item then return true end
-      p = p.parent
-    end
-    return false
-  end
-
-  for id, occ in pairs(occurrences) do
+  for id, items in pairs(occurrences) do
     local node = model.nodes[id]
-    if not node then
-      for _, it in ipairs(occ) do it.ghost = true end
-    else
-      local claimable = occ
-      local container = hidden[node]
-      if container and container.id then
-        local cocc = occurrences[container.id]
-        local citem = cocc and cocc[1]
-        if citem and #citem.children == 0 then
-          -- container line present and still collapsed: only occurrences
-          -- inside it (undo case) may claim; the rest are copies
-          claimable = {}
-          for _, it in ipairs(occ) do
-            if under_item(it, citem) then
-              claimable[#claimable + 1] = it
-            else
-              it.copy_of = node
-            end
-          end
-        end
-      end
-      if #claimable == 0 then
-        -- node stays in its stash; every occurrence is a copy
-      elseif #claimable == 1 then
-        claimable[1].claims = node
+    if node then
+      local item = original_item(model, node, items, occurrences)
+      originals[id] = item
+      local folded = item.expanded == false or (item.expanded == nil and not node.expanded and #item.children == 0)
+      if node.type == 'directory' and folded then reserve(hidden_items(model, node, item)) end
+    end
+  end
+  for id, items in pairs(occurrences) do
+    local node = model.nodes[id]
+    for _, it in ipairs(items) do
+      if not node then
+        it.ghost = true
+      elseif not hidden[id] and it == originals[id] then
+        it.claims = id
       else
-        local chosen
-        if node.kind == 'copy' then
-          -- a duplicated copy line: the first occurrence is where the node's
-          -- subtree lines live; later duplicates are copies-of-the-copy
-          chosen = claimable[1]
-        else
-          local dk = model.disk[id]
-          if dk then
-            for _, it in ipairs(claimable) do
-              if it.wpath == dk.path then chosen = it break end
-            end
-          end
-          chosen = chosen or claimable[#claimable]
-        end
-        chosen.claims = node
-        for _, it in ipairs(claimable) do
-          if it ~= chosen then it.copy_of = node end
-        end
+        it.copy_of = id
       end
     end
   end
@@ -314,11 +349,25 @@ function M.reconcile(model, lines)
     for _, it in ipairs(items) do
       local elem
       if it.claims then
-        local node = it.claims
+        local node = model.nodes[it.claims]
         node.name = it.name
         if node.type == 'directory' then
-          if it.expanded ~= nil then node.expanded = it.expanded end
-          if #it.children > 0 then
+          if it.expanded ~= nil then
+            node.expanded = it.expanded
+            node.fold_id = it.fold_id
+          end
+          if it.expanded == false then
+            -- A '-' header only exposes newly indented rows. Start each
+            -- reconcile from the same hidden list, never the previous merge.
+            local stash = {}
+            build(hidden_items(model, node, it), stash)
+            node.folded_children = stash
+            node.children = stash
+            if #it.children > 0 then
+              node.children = vim.list_extend({}, node.folded_children)
+              build(it.children, node.children)
+            end
+          elseif #it.children > 0 then
             node.expanded = true
             node.loaded = true
             local newc = {}
@@ -328,13 +377,13 @@ function M.reconcile(model, lines)
             -- expanded but no child lines: everything under it was deleted
             node.children = {}
           end
-          -- collapsed: keep node.children (the stash) untouched
         end
         elem = node
       elseif it.copy_of then
+        local src = model.nodes[it.copy_of]
         elem = {
-          kind = 'copy', src_id = it.copy_of.id, origin = M.origin_of(it.copy_of),
-          name = it.name, type = it.copy_of.type, children = {},
+          kind = 'copy', src_id = src.id, origin = M.origin_of(src),
+          name = it.name, type = src.type, children = {},
         }
         build(it.children, elem.children)
       elseif it.ghost then
@@ -382,6 +431,7 @@ function M.diff(model)
   local reachable = {}
   local positions = {}     -- entity node -> ordered list of distinct wpaths
   local annotated = {}
+  local needed_parents = {}
 
   local function walk1(elem, ppath)
     local wpath = ppath .. '/' .. elem.name
@@ -390,6 +440,12 @@ function M.diff(model)
       elem.wpath = wpath
     end
     reachable[elem] = true
+    local source = model.disk[elem.origin or elem.id]
+    local parent = source and source.parent
+    while parent and not needed_parents[parent] do
+      needed_parents[parent] = true
+      parent = model.disk[parent].parent
+    end
     if elem.kind == 'entity' then
       local plist = positions[elem]
       if not plist then plist = {}; positions[elem] = plist end
@@ -403,57 +459,99 @@ function M.diff(model)
   end
   for _, c in ipairs(model.root.children) do walk1(c, model.root_dir) end
 
-  -- entity resolution: keep-original / move target per node
-  local move_target = {}  -- node -> wpath (last position; only when a
-                          -- position at the disk path does NOT exist)
-  local movers = {}
+  local move_target, dir_targets = {}, {}
   for node, plist in pairs(positions) do
     local dk = model.disk[node.id]
     if dk then
-      local keep = false
+      local target = plist[#plist]
       for _, p in ipairs(plist) do
-        if p == dk.path then keep = true break end
+        if p == dk.path then target = p break end
       end
-      if not keep then
-        move_target[node] = plist[#plist]
-        if node.type == 'directory' then
-          movers[#movers + 1] = { old = dk.path, new = plist[#plist] }
-        end
+      move_target[node] = target
+      if node.type == 'directory' then
+        dir_targets[dk.path] = target
       end
     end
   end
 
-  table.sort(movers, function(a, b) return #a.old > #b.old end)
-  local function rewrite(path)
-    for _, am in ipairs(movers) do
-      if vim.startswith(path, am.old .. '/') then
-        return am.new .. path:sub(#am.old + 1)
-      end
+  -- If B replaces A while rows from the old A are still needed, both
+  -- versions may contain "A/x". Give the outgoing tree a distinct path
+  -- until its readers finish. Never stage a surviving directory twice.
+  local displaced = {}
+  for node, target in pairs(move_target) do
+    local id = model.by_path[target]
+    local dk = model.disk[id]
+    if needed_parents[id] and dk.tracked and not dk.is_symlink and not move_target[model.nodes[id]]
+      and dk.parent == model.disk[node.id].parent and node.type == 'directory' then
+      local tmp = target .. '.fs-edit-swap-dir-' .. id
+      local stage = { name = 'move', src = target, dst = tmp, _provides_tmp = tmp }
+      displaced[id], dir_targets[target] = stage, tmp
+      acts[#acts + 1] = stage
     end
-    return path
-  end
-  local function implied(old, new)
-    for _, am in ipairs(movers) do
-      if old ~= am.old and vim.startswith(old, am.old .. '/')
-        and am.new .. old:sub(#am.old + 1) == new then
-        return true
-      end
-    end
-    return false
   end
 
-  local copy_emitted = {}
+  -- Read from the location established by the closest surviving original
+  -- parent. This also covers children that keep their spelling while two
+  -- ancestor directories trade names.
+  local function project_source(dk)
+    local parent_id = dk.parent
+    while parent_id do
+      local parent = model.disk[parent_id]
+      local target = dir_targets[parent.path]
+      if target == parent.path then break end
+      if displaced[parent_id] then return target .. dk.path:sub(#parent.path + 1) end
+      if target then return target .. dk.path:sub(#parent.path + 1), target end
+      parent_id = parent.parent
+    end
+    return dk.path
+  end
+
+  -- Skipping a same-path write also requires retaining its source and any
+  -- enclosing directories that would otherwise be deleted recursively.
+  local function retain(id)
+    while id do
+      local node = model.nodes[id]
+      if node and reachable[node] then break end
+      if node then reachable[node] = true end
+      id = model.disk[id].parent
+    end
+  end
+
+  local keep_sources = {}
+  local function keep_bulk(id)
+    local node = model.nodes[id]
+    if not node then return end
+    reachable[node] = true
+    for _, item in ipairs(node.initial_items or empty) do keep_bulk(item.claims) end
+  end
+
+  local function emit(name, dk, dst)
+    local src, moved_parent = project_source(dk)
+    if src == dst then
+      retain(dk.parent)
+      if name == 'copy' then
+        keep_sources[src] = true
+        keep_bulk(model.by_path[dk.path])
+      end
+    else
+      acts[#acts + 1] = { name = name, src = src, dst = dst, _moved_parent = moved_parent }
+    end
+  end
+
+  local copy_emitted, implicit_dirs = {}, {}
   local function walk2(elem, ppath)
     local wpath = ppath .. '/' .. elem.name
+    -- An existing row can spell "A/y" without a separate row for A.
+    -- Those components are still directories in the requested tree.
+    if elem.name:find('/', 1, true) then
+      for i in elem.name:gmatch('()/') do
+        implicit_dirs[ppath .. '/' .. elem.name:sub(1, i - 1)] = true
+      end
+    end
     if elem.kind == 'entity' then
       local dk = model.disk[elem.id]
-      if dk and wpath ~= dk.path and not implied(dk.path, wpath) then
-        if move_target[elem] == wpath then
-          acts[#acts + 1] = { name = 'move', src = rewrite(dk.path), dst = wpath }
-          move_target[elem] = nil -- emit the move only once
-        else
-          acts[#acts + 1] = { name = 'copy', src = dk.path, dst = wpath }
-        end
+      if dk then
+        emit(move_target[elem] == wpath and 'move' or 'copy', dk, wpath)
       end
     elseif elem.kind == 'copy' then
       if elem.id and copy_emitted[elem] then
@@ -462,18 +560,31 @@ function M.diff(model)
         if elem.id then copy_emitted[elem] = true end
         local src_dk = elem.origin and model.disk[elem.origin]
         if elem.type == 'directory' and elem.loaded then
-          -- materialized subtree: create the dir, children emit their own actions
-          acts[#acts + 1] = { name = 'create', dst = wpath .. '/' }
-        elseif src_dk then
-          if wpath ~= src_dk.path then
-            acts[#acts + 1] = { name = 'copy', src = src_dk.path, dst = wpath }
+          local original = model.nodes[elem.origin]
+          if src_dk and not move_target[original] and project_source(src_dk) == wpath then
+            retain(elem.origin)
+          else
+            acts[#acts + 1] = { name = 'create', dst = wpath .. '/' }
           end
+        elseif src_dk then
+          emit('copy', src_dk, wpath)
         else
           acts[#acts + 1] = { name = 'create',
             dst = elem.type == 'directory' and (wpath .. '/') or wpath }
         end
       end
     elseif elem.kind == 'create' then
+      -- Re-entering a loaded directory's name without its ID still gives
+      -- a complete child list. Reconcile those children in place so their
+      -- sources survive. Never apply this rule through a directory link.
+      if elem.type == 'directory' then
+        local id = model.by_path[wpath]
+        local old = model.nodes[id]
+        if old and old.loaded and not move_target[old] and not model.disk[id].is_symlink
+          and project_source(model.disk[id]) == wpath then
+          retain(id)
+        end
+      end
       acts[#acts + 1] = { name = 'create',
         dst = elem.type == 'directory' and (wpath .. '/') or wpath }
     end
@@ -481,11 +592,31 @@ function M.diff(model)
   end
   for _, c in ipairs(model.root.children) do walk2(c, model.root_dir) end
 
+  for _, action in ipairs(acts) do
+    if action.name == 'move' and keep_sources[action.src] then action.name = 'copy' end
+  end
+
+  if next(implicit_dirs) then
+    for id, dk in pairs(model.disk) do
+      if dk.type == 'directory' and dk.tracked and not dir_targets[dk.path] and implicit_dirs[project_source(dk)] then
+        retain(id)
+      end
+    end
+  end
+
   for id, node in pairs(model.nodes) do
     if node.kind == 'entity' and not reachable[node] then
       local dk = model.disk[id]
       if dk and dk.tracked then
-        acts[#acts + 1] = { name = 'delete', src = rewrite(dk.path) }
+        -- Delete only the topmost missing entry. Descending through a
+        -- directory symlink here would delete files in its target.
+        local parent = model.nodes[dk.parent]
+        if displaced[id] then
+          local stage = displaced[id]
+          acts[#acts + 1] = { name = 'delete', src = stage.dst, _after_action = stage }
+        elseif not parent or reachable[parent] then
+          emit('delete', dk)
+        end
       end
     end
   end
@@ -493,7 +624,7 @@ function M.diff(model)
   local seen = {}
   local deduped = {}
   for _, a in ipairs(acts) do
-    local key = a.name .. '|' .. (a.src or '') .. '|' .. (a.dst or '')
+    local key = a.name .. '\0' .. (a.src or '') .. '\0' .. (a.dst or '')
     if not seen[key] then
       seen[key] = true
       deduped[#deduped + 1] = a
@@ -552,33 +683,56 @@ end
 local function element_line(elem, depth)
   local indent = string.rep('  ', depth)
   local name = elem.name .. (elem.type == 'directory' and '/' or '')
-  if elem.id then
+  local id = elem.fold_id or elem.id or elem.src_id
+  if id then
     local expanded
     if elem.type == 'directory' then expanded = elem.expanded == true end
-    return format_line(indent, elem.id, name, expanded)
+    return format_line(indent, id, name, expanded)
   end
   return indent .. name
 end
 
--- Lines for a node's children subtree (expanded descendants included).
-function M.render_children_lines(model, node, depth)
+-- Visible rows below a header, including edits indented below folded children.
+local function render_children_lines(children, depth)
   local lines, ids = {}, {}
-  local function walk(elem, d)
-    for _, c in ipairs(elem.children) do
+  local function walk(children, d, first)
+    for i = first or 1, #children do
+      local c = children[i]
       lines[#lines + 1] = element_line(c, d)
       if c.id then ids[#ids + 1] = c.id end
-      if c.type == 'directory' and c.expanded then
-        walk(c, d + 1)
+      if c.type == 'directory' then
+        if c.expanded then
+          walk(c.children, d + 1)
+        elseif c.folded_children then
+          walk(c.children, d + 1, #c.folded_children + 1)
+        end
       end
     end
   end
-  walk(node, depth)
+  walk(children, depth)
   return lines, ids
+end
+
+function M.collapse(model, node)
+  node.fold_id = alloc(model)
+  model.folds[node.fold_id] = { id = node.id, items = snapshot(node.children) }
+  node.folded_children = node.children
+  node.expanded = false
+  return node.fold_id
+end
+
+function M.expand(model, node, depth)
+  M.ensure_loaded(model, node)
+  node.folded_children = node.folded_children or node.children
+  node.fold_id = nil
+  node.expanded = true
+  -- Insert only the missing rows. Any indented additions are already visible.
+  return render_children_lines(node.folded_children, depth)
 end
 
 -- Full buffer render; rebuilds id_order from the visible walk.
 function M.render_all(model)
-  local lines, ids = M.render_children_lines(model, model.root, 0)
+  local lines, ids = render_children_lines(model.root.children, 0)
   model.id_order = ids
   return lines
 end
@@ -589,11 +743,14 @@ end
 
 -- Fresh snapshot of the root dir, expanding every dir whose path is in
 -- `expanded_paths` (recursively).
-function M.rebuild(model, expanded_paths)
-  model.next_id = 1
+function M.rebuild(model, expanded_paths, saved_ids)
+  -- Registers outlive the undo history. Only a verified survivor may
+  -- reuse its old ID. New entries and fold versions keep counting up.
+  model.saved_ids = saved_ids
   model.disk = {}
   model.by_path = {}
   model.nodes = {}
+  model.folds = {}
   model.root = { kind = 'root', type = 'directory', name = '', expanded = true, loaded = false, children = {} }
   model.id_order = {}
   M.scan_children(model, model.root)
@@ -612,16 +769,17 @@ end
 -- Paths of currently expanded, reachable entity dirs (post-save these are the
 -- new disk paths).
 function M.expanded_paths(model)
-  local out = {}
+  local out, ids = {}, {}
   local function walk(elem, ppath)
     local wpath = ppath .. '/' .. elem.name
+    if elem.id and elem.wpath == wpath then ids[wpath] = elem.id end
     if elem.type == 'directory' and elem.expanded then
       out[wpath] = true
     end
     for _, c in ipairs(elem.children) do walk(c, wpath) end
   end
   for _, c in ipairs(model.root.children) do walk(c, model.root_dir) end
-  return out
+  return out, ids
 end
 
 -- Anchoring info for deleted entries: each { id, path, row, before }.

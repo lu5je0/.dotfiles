@@ -11,6 +11,7 @@ local r = h.make_runner()
 local fs_edit = require('lu5je0.ext.sidebar.sources.files.fs-edit')
 local actions_mod = require('lu5je0.ext.sidebar.sources.files.fs-edit.actions')
 local model_mod = require('lu5je0.ext.sidebar.sources.files.fs-edit.model')
+local safety = require('lu5je0.ext.sidebar.sources.files.fs-edit.safety')
 local parse_line = actions_mod.parse_line
 
 -- ============================================================================
@@ -54,7 +55,7 @@ local function open_and_helpers(dir_path)
     local actions = model_mod.diff(session)
     if #actions == 0 then return end
     actions_mod.add_implicit_creates(actions, session.root_dir)
-    actions_mod.execute_actions(actions)
+    actions_mod.execute_actions(actions, function(ordered) return safety.verify(session, ordered) end)
     model_mod.rebuild(session, {})
   end
 
@@ -1507,7 +1508,7 @@ r.run('expand then collapse leaves no spurious diff sign on directory', function
   -- Assertions on the session state.
   r.assert_eq(vim.bo[buf].modified, false, 'buffer not modified after expand+collapse (no edits)')
 
-  local src_id = parse_line(buf_lines(buf)[src_line])
+  local src_id = parse_line(buf_lines(buf)[src_line], session.folds)
   r.assert_truthy(src_id, 'src/ has id')
   local src_node = session.nodes[src_id]
   r.assert_truthy(src_node.loaded and #src_node.children > 0,
@@ -1574,7 +1575,7 @@ r.run('edit inside expanded dir then collapse keeps diff sign', function()
   -- Collapse src/ (edits get stashed)
   do_enter(src_line)
 
-  local src_id = parse_line(buf_lines(buf)[src_line])
+  local src_id = parse_line(buf_lines(buf)[src_line], session.folds)
   r.assert_truthy(src_id, 'src/ has id')
   local src_node = session.nodes[src_id]
   r.assert_truthy(src_node.loaded and #src_node.children > 0, 'children stashed on collapse')
@@ -2067,6 +2068,134 @@ local function break_undo_block()
   vim.api.nvim_feedkeys(keys, 'nx', false)
 end
 
+r.group('e2e: pasting and renaming must preserve directory contents')
+
+for _, mode in ipairs({ 'expanded', 'save first', 'fold', 'reopen', 'indent', 'indent then expand', 'never opened' }) do
+  r.run('paste then rename: ' .. mode, function()
+    with_write_fixture(function(t)
+      mkdir(t.dir .. '/dir/nested')
+      writefile(t.dir .. '/dir/nested/leaf', { 'leaf' })
+      writefile(t.dir .. '/dir/old', { 'old' })
+      writefile(t.dir .. '/source', { 'payload' })
+      local buf = t.open()
+      if mode ~= 'never opened' then
+        t.do_enter(1)
+        t.do_enter(2)
+        if mode:find('indent') then t.do_enter(1) end
+      end
+      vim.api.nvim_feedkeys('Gyyggp', 'mx', false)
+      if mode:find('indent') or mode == 'never opened' then vim.cmd('normal! >>') end
+      if mode == 'save first' then assert(t.do_save()) end
+      if mode == 'fold' or mode == 'reopen' then t.do_enter(1) end
+      if mode == 'reopen' or mode == 'indent then expand' then
+        t.do_enter(1)
+        r.assert_truthy(find_line(buf, 'old'), 'expansion reveals the original children')
+      end
+      vim.api.nvim_buf_set_lines(buf, 0, 1, false, { gsub(buf_lines(buf)[1], 'dir/', 'renamed/') })
+      model_mod.reconcile(t.session, buf_lines(buf))
+      for _, action in ipairs(model_mod.diff(t.session)) do
+        r.assert_truthy(action.name ~= 'delete', 'unexpected delete: ' .. tostring(action.src))
+      end
+      assert(t.do_save())
+      r.assert_eq(readfile(t.dir .. '/renamed/old'), 'old')
+      r.assert_eq(readfile(t.dir .. '/renamed/nested/leaf'), 'leaf')
+      r.assert_eq(readfile(t.dir .. '/renamed/source'), 'payload')
+      r.assert_eq(readfile(t.dir .. '/source'), 'payload')
+      r.assert_eq(vim.bo[buf].modified, false)
+    end)
+  end)
+end
+
+r.run('cc renames a folded directory without discarding its identity or pending edits', function()
+  with_write_fixture(function(t)
+    mkdir(t.dir .. '/dir')
+    writefile(t.dir .. '/dir/old', { 'keep' })
+    writefile(t.dir .. '/src', { 'source' })
+    t.open()
+    t.do_enter(1)
+    vim.api.nvim_feedkeys('Gyyggp', 'mx', false)
+    t.do_enter(1)
+    vim.api.nvim_feedkeys('ggccrenamed/' .. string.char(27), 'mx', false)
+    assert(t.do_save())
+    r.assert_eq(readfile(t.dir .. '/renamed/old'), 'keep')
+    r.assert_eq(readfile(t.dir .. '/renamed/src'), 'source')
+  end)
+end)
+
+r.run('P above an expanded directory pastes a sibling outside the preceding folded tree', function()
+  with_write_fixture(function(t)
+    mkdir(t.dir .. '/a')
+    mkdir(t.dir .. '/b')
+    writefile(t.dir .. '/a/old', { 'keep' })
+    writefile(t.dir .. '/src', { 'source' })
+    t.open()
+    t.do_enter(1)
+    t.do_enter(1)
+    t.do_enter(2)
+    vim.api.nvim_feedkeys('Gyy2ggP', 'mx', false)
+    vim.cmd('normal! A2')
+    assert(t.do_save())
+    r.assert_eq(readfile(t.dir .. '/a/old'), 'keep')
+    r.assert_eq(readfile(t.dir .. '/src2'), 'source')
+  end)
+end)
+
+for _, operation in ipairs({ 'duplicate', 'reuse vacated name' }) do
+  r.run('rename parent and ' .. operation, function()
+    with_write_fixture(function(t)
+      mkdir(t.dir .. '/dir')
+      writefile(t.dir .. '/dir/f', { 'original' })
+      local buf = t.open()
+      t.do_enter(1)
+      local lines = buf_lines(buf)
+      local original = operation == 'duplicate' and lines[2] or '  f'
+      vim.api.nvim_buf_set_lines(buf, 0, -1, false, {
+        gsub(lines[1], 'dir/', 'renamed/'), original, gsub(lines[2], ' f$', ' other'),
+      })
+      assert(t.do_save())
+      r.assert_eq(readfile(t.dir .. '/renamed/other'), 'original')
+      r.assert_eq(readfile(t.dir .. '/renamed/f'), operation == 'duplicate' and 'original' or '')
+    end)
+  end)
+end
+
+r.run('execute rechecks a previously clear plan before moving the parent', function()
+  with_write_fixture(function(t)
+    mkdir(t.dir .. '/dir')
+    writefile(t.dir .. '/src', { 'payload' })
+    local plan = {
+      { name = 'move', src = t.dir .. '/dir', dst = t.dir .. '/renamed' },
+      { name = 'copy', src = t.dir .. '/src', dst = t.dir .. '/renamed/f' },
+    }
+    local conflicts = actions_mod.detect_conflicts(plan)
+    r.assert_eq(conflicts, {})
+    writefile(t.dir .. '/dir/f', { 'created during preview' })
+    r.assert_eq(actions_mod.execute_actions(plan), false)
+    r.assert_eq(readfile(t.dir .. '/dir/f'), 'created during preview')
+    r.assert_truthy(not exists(t.dir .. '/renamed'))
+  end)
+end)
+
+for _, operation in ipairs({ 'move', 'copy', 'create' }) do
+  r.run('a hidden destination conflict aborts the entire batch: ' .. operation, function()
+    with_write_fixture(function(t)
+      mkdir(t.dir .. '/dir')
+      writefile(t.dir .. '/dir/f', { 'keep' })
+      writefile(t.dir .. '/f', { 'source' })
+      local buf = t.open()
+      local lines = buf_lines(buf)
+      local edited = { gsub(lines[1], 'dir/', 'renamed/'), operation == 'create' and '  f' or '  ' .. lines[2] }
+      if operation ~= 'move' then table.insert(edited, lines[2]) end
+      vim.api.nvim_buf_set_lines(buf, 0, -1, false, edited)
+      t.do_save()
+      r.assert_truthy(not exists(t.dir .. '/renamed'), 'even the parent move must be blocked')
+      r.assert_eq(readfile(t.dir .. '/dir/f'), 'keep')
+      r.assert_eq(readfile(t.dir .. '/f'), 'source')
+      r.assert_eq(vim.bo[buf].modified, true)
+    end)
+  end)
+end
+
 -- ============================================================================
 r.group('e2e: failed writes preserve sources and pending edits')
 -- ============================================================================
@@ -2123,6 +2252,37 @@ end)
 
 -- ============================================================================
 r.group('e2e: rename conflicts preserve externally created targets')
+
+for _, op in ipairs({ 'move', 'copy', 'create' }) do
+  r.run(op .. ' cannot overwrite an entry arriving after the last lstat', function()
+    with_write_fixture(function(t)
+      local src, dst = t.dir .. '/src', t.dir .. '/dst'
+      writefile(src, { 'original' })
+      local action = { name = op, dst = dst }
+      if op ~= 'create' then action.src = src end
+      local lstat, probes, inserted = vim.uv.fs_lstat, 0, false
+      vim.uv.fs_lstat = function(path)
+        local stat = lstat(path)
+        if path == dst then
+          probes = probes + 1
+          if probes == (op == 'create' and 1 or 2) then
+            writefile(dst, { 'external' })
+            inserted = true
+          end
+        end
+        return stat
+      end
+      local ok, result = pcall(actions_mod.execute_actions, { action })
+      vim.uv.fs_lstat = lstat
+      assert(ok, result)
+      r.assert_truthy(inserted)
+      r.assert_eq(readfile(dst), 'external')
+      r.assert_eq(readfile(src), 'original')
+      r.assert_eq(result, false)
+      r.assert_eq(vim.fn.readdir(t.dir), { 'dst', 'src' })
+    end)
+  end)
+end
 -- ============================================================================
 
 for _, names in ipairs({ { 'foo', 'fo' }, { 'a', 'A' } }) do
@@ -2217,6 +2377,23 @@ r.run('undo after save never exchanges an unrelated file with the renamed file',
   end)
 end)
 
+r.run('a yanked row still refers to the renamed file after saving changes the sort order', function()
+  with_write_fixture(function(t)
+    writefile(t.dir .. '/a', { 'AAA' })
+    writefile(t.dir .. '/b', { 'BBB' })
+    local buf = t.open()
+    local a = buf_lines(buf)[1]
+    vim.api.nvim_buf_set_lines(buf, 0, 1, false, { gsub(a, ' a$', ' z') })
+    assert(t.do_save())
+    vim.api.nvim_buf_set_lines(buf, -1, -1, false, { a })
+    assert(t.do_save())
+    r.assert_eq(readfile(t.dir .. '/a'), 'AAA')
+    r.assert_eq(readfile(t.dir .. '/z'), 'AAA')
+    r.assert_eq(readfile(t.dir .. '/b'), 'BBB')
+    r.assert_eq(vim.bo[buf].modified, false)
+  end)
+end)
+
 r.run('undoing expansion then saving another edit preserves the hidden child', function()
   with_write_fixture(function(t)
     mkdir(t.dir .. '/dir')
@@ -2277,6 +2454,82 @@ end
 
 r.group('e2e: directory view edits remain undoable without blocking real deletes')
 
+r.run('undo past a second fold restores the first fold and its exact file contents', function()
+  with_write_fixture(function(t)
+    mkdir(t.dir .. '/dir/sub')
+    writefile(t.dir .. '/dir/sub/old', { 'must survive' })
+    writefile(t.dir .. '/src', { 'payload' })
+    local buf = t.open()
+    t.do_enter(1)
+    t.do_enter(2)
+    vim.api.nvim_feedkeys('Gyyggp', 'mx', false)
+    t.do_enter(1)
+    break_undo_block()
+    t.do_enter(1)
+    break_undo_block()
+    local row = find_line(buf, 'old')
+    vim.api.nvim_buf_set_lines(buf, row - 1, row, false, {})
+    break_undo_block()
+    t.do_enter(1)
+    break_undo_block()
+    for _ = 1, 3 do vim.cmd('silent undo') end
+    vim.api.nvim_buf_set_lines(buf, 0, 1, false, { gsub(buf_lines(buf)[1], 'dir/', 'renamed/') })
+    assert(t.do_save())
+    r.assert_eq(readfile(t.dir .. '/renamed/sub/old'), 'must survive')
+    r.assert_eq(readfile(t.dir .. '/renamed/src'), 'payload')
+    r.assert_eq(readfile(t.dir .. '/src'), 'payload')
+  end)
+end)
+
+for _, relocate in ipairs({ true, false }) do
+  r.run('edit through a relative link after ' .. (relocate and 'moving' or 'renaming') .. ' its parent', function()
+    with_write_fixture(function(t)
+      mkdir(t.dir .. '/A')
+      mkdir(t.dir .. '/B/real')
+      mkdir(t.dir .. '/real')
+      assert(vim.uv.fs_symlink('../real', t.dir .. '/A/ref'))
+      writefile(t.dir .. '/real/x', { 'selected' })
+      writefile(t.dir .. '/B/real/x', { 'unrelated' })
+      local buf = t.open()
+      t.do_enter(1)
+      t.do_enter(2)
+      local l = buf_lines(buf)
+      -- Omit x under A/ref. Only a change of depth redirects ../real.
+      local edited = relocate and { l[4], '  ' .. l[1], '  ' .. l[2], l[5] }
+        or { gsub(l[1], 'A/', 'renamed/'), l[2], l[4], l[5] }
+      vim.api.nvim_buf_set_lines(buf, 0, -1, false, edited)
+      assert(t.do_save())
+      r.assert_eq(readfile(t.dir .. '/B/real/x'), 'unrelated')
+      r.assert_eq(vim.bo[buf].modified, relocate)
+      if relocate then
+        r.assert_truthy(isdir(t.dir .. '/A'))
+        r.assert_truthy(not exists(t.dir .. '/B/A'))
+        r.assert_eq(readfile(t.dir .. '/real/x'), 'selected')
+      else
+        r.assert_truthy(isdir(t.dir .. '/renamed'))
+        r.assert_truthy(not exists(t.dir .. '/real/x'))
+      end
+    end)
+  end)
+end
+
+r.run('deleting an expanded and folded directory symlink only unlinks the symlink', function()
+  with_write_fixture(function(t)
+    local target = vim.fs.dirname(t.dir) .. '/target'
+    mkdir(target .. '/sub')
+    writefile(target .. '/sub/protected', { 'keep' })
+    assert(vim.uv.fs_symlink(target, t.dir .. '/link'))
+    local buf = t.open()
+    t.do_enter(1)
+    t.do_enter(2)
+    t.do_enter(1)
+    vim.api.nvim_buf_set_lines(buf, 0, 1, false, {})
+    assert(t.do_save())
+    r.assert_truthy(not vim.uv.fs_lstat(t.dir .. '/link'))
+    r.assert_eq(readfile(target .. '/sub/protected'), 'keep')
+  end)
+end)
+
 r.run('redo expansion then delete all children still deletes the files', function()
   with_write_fixture(function(t)
     mkdir(t.dir .. '/dir')
@@ -2319,6 +2572,142 @@ r.run('undo collapse preserves an edited child through save', function()
     r.assert_truthy(not exists(t.dir .. '/dir/file.txt'), 'rename is applied once')
   end)
 end)
+
+r.group('e2e: directory identity across copies, replacement and swaps')
+
+r.run('replacing a directory keeps selected children from both versions', function()
+  with_write_fixture(function(t)
+    for _, dir in ipairs({ 'A', 'B' }) do
+      mkdir(t.dir .. '/' .. dir)
+      writefile(t.dir .. '/' .. dir .. '/x', { dir .. 'x' })
+      writefile(t.dir .. '/' .. dir .. '/y', { dir .. 'y' })
+    end
+    local buf = t.open()
+    t.do_enter(2)
+    t.do_enter(1)
+    local l = buf_lines(buf)
+    -- B replaces A. Keep the old A/x under the same name, and give
+    -- B/x a new name in the re-created B. Retain both copies of A/y.
+    vim.api.nvim_buf_set_lines(buf, 0, -1, false, {
+      gsub(l[4], 'B/', 'A/'), l[2], l[3], 'B/', gsub(l[5], ' x$', ' z'), l[3],
+    })
+    assert(t.do_save())
+    r.assert_eq(readfile(t.dir .. '/A/x'), 'Ax')
+    r.assert_eq(readfile(t.dir .. '/A/y'), 'Ay')
+    r.assert_eq(readfile(t.dir .. '/B/z'), 'Bx')
+    r.assert_eq(readfile(t.dir .. '/B/y'), 'Ay')
+    r.assert_eq(vim.fn.readdir(t.dir), { 'A', 'B' })
+    r.assert_eq(vim.bo[buf].modified, false)
+  end)
+end)
+
+r.run('retyping a loaded directory header can still rename a retained child', function()
+  with_write_fixture(function(t)
+    mkdir(t.dir .. '/A')
+    writefile(t.dir .. '/A/x', { 'keep' })
+    writefile(t.dir .. '/A/y', { 'removed' })
+    local buf = t.open()
+    t.do_enter(1)
+    vim.api.nvim_buf_set_lines(buf, 0, -1, false, { 'A/', gsub(buf_lines(buf)[2], ' x$', ' z') })
+    assert(t.do_save())
+    r.assert_eq(readfile(t.dir .. '/A/z'), 'keep')
+    r.assert_eq(vim.fn.readdir(t.dir .. '/A'), { 'z' })
+    r.assert_eq(vim.bo[buf].modified, false)
+  end)
+end)
+
+for _, nested in ipairs({ false, true }) do
+  r.run('a compact path keeps its implicit parent' .. (nested and ' after an ancestor moves' or ''), function()
+    with_write_fixture(function(t)
+      local dir = nested and '/before/A' or '/A'
+      mkdir(t.dir .. dir)
+      writefile(t.dir .. dir .. '/x', { 'keep' })
+      writefile(t.dir .. dir .. '/gone', { 'explicitly removed' })
+      local buf = t.open()
+      t.do_enter(1)
+      if nested then t.do_enter(2) end
+      local lines = buf_lines(buf)
+      local keep = lines[find_line(buf, 'x')]:gsub('^  ', ''):gsub(' x$', ' A/y')
+      local edited = nested and { gsub(lines[1], 'before/', 'after/'), keep } or { keep }
+      vim.api.nvim_buf_set_lines(buf, 0, -1, false, edited)
+      assert(t.do_save())
+      local moved = t.dir .. (nested and '/after/A' or '/A')
+      r.assert_eq(readfile(moved .. '/y'), 'keep')
+      r.assert_truthy(not exists(moved .. '/gone'))
+      r.assert_truthy(not exists(moved .. '/x'))
+      r.assert_eq(vim.bo[buf].modified, false)
+    end)
+  end)
+end
+
+r.run('indenting a new file under a duplicate preserves both trees', function()
+  with_write_fixture(function(t)
+    mkdir(t.dir .. '/src')
+    writefile(t.dir .. '/src/old', { 'old' })
+    local buf = t.open()
+    local src = buf_lines(buf)[1]
+    vim.api.nvim_buf_set_lines(buf, 1, 1, false, { gsub(src, 'src/', 'dst/'), '  new' })
+    assert(t.do_save())
+    r.assert_eq(readfile(t.dir .. '/src/old'), 'old')
+    r.assert_eq(readfile(t.dir .. '/dst/old'), 'old')
+    r.assert_truthy(isfile(t.dir .. '/dst/new'))
+    r.assert_truthy(not exists(t.dir .. '/src/new'))
+  end)
+end)
+
+r.run('a materialized copy replacing its original retains unchanged children and applies edits', function()
+  with_write_fixture(function(t)
+    mkdir(t.dir .. '/src/sub')
+    writefile(t.dir .. '/src/sub/hidden', { 'nested' })
+    writefile(t.dir .. '/src/keep', { 'keep' })
+    writefile(t.dir .. '/src/gone', { 'explicitly removed' })
+    local buf = t.open()
+    vim.api.nvim_buf_set_lines(buf, 1, 1, false, { gsub(buf_lines(buf)[1], 'src/', 'dst/') })
+    t.do_enter(2)
+    -- Load descendants of the original after the copy took its snapshot.
+    t.do_enter(1)
+    t.do_enter(2)
+    t.do_enter(1)
+    local lines = buf_lines(buf)
+    table.remove(lines, find_line(buf, 'gone'))
+    table.remove(lines, 1)
+    lines[1] = gsub(lines[1], 'dst/', 'src/')
+    vim.api.nvim_buf_set_lines(buf, 0, -1, false, lines)
+    assert(t.do_save())
+    r.assert_eq(readfile(t.dir .. '/src/keep'), 'keep')
+    r.assert_eq(readfile(t.dir .. '/src/sub/hidden'), 'nested')
+    r.assert_truthy(not exists(t.dir .. '/src/gone'))
+    r.assert_truthy(not exists(t.dir .. '/dst'))
+  end)
+end)
+
+r.run('swapping directories and editing the incoming children preserves their payloads', function()
+  with_write_fixture(function(t)
+    for _, name in ipairs({ 'A', 'B' }) do
+      mkdir(t.dir .. '/' .. name)
+      writefile(t.dir .. '/' .. name .. '/x', { name .. 'x' })
+      writefile(t.dir .. '/' .. name .. '/y', { name .. 'y' })
+    end
+    local buf = t.open()
+    t.do_enter(2)
+    t.do_enter(1)
+    local l = buf_lines(buf)
+    vim.api.nvim_buf_set_lines(buf, 0, -1, false, {
+      gsub(l[1], 'A/', 'B/'), gsub(l[2], 'x$', 'y'), gsub(l[3], 'y$', 'x'),
+      gsub(l[4], 'B/', 'A/'), l[5], l[6], gsub(l[2], 'x$', 'other'),
+    })
+    assert(t.do_save())
+    r.assert_eq(readfile(t.dir .. '/B/y'), 'Ax')
+    r.assert_eq(readfile(t.dir .. '/B/x'), 'Ay')
+    r.assert_eq(readfile(t.dir .. '/A/x'), 'Bx')
+    r.assert_eq(readfile(t.dir .. '/A/y'), 'By')
+    r.assert_eq(readfile(t.dir .. '/A/other'), 'Ax')
+  end)
+end)
+
+r.group('e2e: seeded filesystem comparisons')
+local random_tests = dofile(vim.fn.fnamemodify(debug.getinfo(1, 'S').source:sub(2), ':p:h') .. '/fs_edit_random.lua')
+random_tests(r, with_write_fixture)
 
 r.finish()
 
