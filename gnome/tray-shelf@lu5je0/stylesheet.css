@@ -6,15 +6,26 @@
     padding: 0 6px;
     border-radius: 7px;
 }
+/* PanelMenu replaces inline styles on both open and close. */
+.popup-menu.tray-shelf-popup {
+    min-width: 0;
+}
+.tray-shelf-scroll {
+    /* Three 28px cells plus two 2px gaps and the grid padding. */
+    width: 104px;
+    height: 98px;
+}
 .tray-shelf-grid {
-    padding: 4px 12px;
-    spacing: 4px;
+    padding: 5px 8px;
+}
+.tray-shelf-grid, .tray-shelf-row {
+    spacing: 2px;
 }
 .tray-shelf-grid .tray-shelf-icon {
-    width: 38px;
-    height: 38px;
+    width: 28px;
+    height: 28px;
     padding: 0;
-    border-radius: 10px;
+    border-radius: 7px;
 }
 .tray-shelf-icon:hover, .tray-shelf-icon:focus {
     background-color: rgba(150, 160, 175, 0.26);
@@ -24,9 +35,4 @@
 }
 .tray-shelf-icon:attention {
     box-shadow: inset 0 -2px #ffb557;
-}
-.tray-shelf-caption {
-    font-size: 0.88em;
-    padding: 4px 16px 8px;
-    color: rgba(165, 170, 177, 1);
 }

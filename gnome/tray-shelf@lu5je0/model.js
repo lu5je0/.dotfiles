@@ -8,13 +8,14 @@ export function move(layout, id, hidden, before = null) {
     return result;
 }
 
-export function gridDestination(cells, id, x, y) {
-    if (!cells.length)
+export function gridDestination(cells, id, x, y, top = -Infinity, bottom = Infinity) {
+    const visible = cells.filter(c => c.bottom > top && c.top < bottom);
+    if (!visible.length)
         return null;
     // Pick the row first, including the blank space after a short last row.
     const dy = c => Math.abs(y - (c.top + c.bottom) / 2);
     const dx = c => Math.abs(x - c.center);
-    const cell = cells.reduce((best, next) => {
+    const cell = visible.reduce((best, next) => {
         if (dy(next) === dy(best))
             return dx(next) < dx(best) ? next : best;
         return dy(next) < dy(best) ? next : best;
@@ -28,8 +29,8 @@ export function gridDestination(cells, id, x, y) {
         before: cell.id === id ? id : cells[index + Number(after)]?.id,
         marker: {
             x: after ? cell.right : cell.left,
-            top: cell.top,
-            height: cell.bottom - cell.top,
+            top: Math.max(top, cell.top),
+            height: Math.min(bottom, cell.bottom) - Math.max(top, cell.top),
         },
     };
 }

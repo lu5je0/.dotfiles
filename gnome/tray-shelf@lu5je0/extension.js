@@ -16,8 +16,7 @@ import {traySettings} from './settings.js';
 import {destination, gridDestination, move, textureSize, wineMenuPosition} from './model.js';
 
 const ICON_SIZE = 16;
-const COLUMNS = 5;
-const PIN_HINT = '拖到顶栏即可固定';
+const COLUMNS = 3;
 
 function bounds(actor) {
     const [left] = actor.get_transformed_position();
@@ -35,6 +34,7 @@ export default class TrayShelf extends Extension {
         const chevron = new St.Icon({icon_size: ICON_SIZE,
             icon_name: 'pan-down-symbolic'});
         this._arrow.add_child(chevron);
+        this._arrow.menu.actor.add_style_class_name('tray-shelf-popup');
         this._arrow.menu.connect('open-state-changed', (_menu, open) => {
             chevron.icon_name = open ? 'pan-up-symbolic' : 'pan-down-symbolic';
             if (!open && this._appMenu?.parentMenu)
@@ -45,14 +45,26 @@ export default class TrayShelf extends Extension {
         this._arrow.container.get_parent().insert_child_above(this._strip, this._arrow.container);
         this._manager = new PopupMenu.PopupMenuManager(this._arrow);
         this._grid = new St.BoxLayout({orientation: Clutter.Orientation.VERTICAL,
-            style_class: 'tray-shelf-grid', x_align: Clutter.ActorAlign.CENTER});
-        this._caption = new St.Label({style_class: 'tray-shelf-caption',
-            x_align: Clutter.ActorAlign.CENTER});
-        this._arrow.menu.box.add_child(this._grid);
-        this._arrow.menu.box.add_child(this._caption);
-        this._arrow.menu.addMenuItem(new PopupMenu.PopupSeparatorMenuItem());
-        this._arrow.menu.addAction('管理托盘图标', () => this.openPreferences(),
+            style_class: 'tray-shelf-grid'});
+        this._scroll = new St.ScrollView({child: this._grid, reactive: true,
+            style_class: 'tray-shelf-scroll', overlay_scrollbars: true,
+            hscrollbar_policy: St.PolicyType.NEVER, vscrollbar_policy: St.PolicyType.AUTOMATIC});
+        this._arrow.menu.box.add_child(this._scroll);
+
+        // PanelMenu.Button accepts every mouse button by default.
+        this._arrow._clickGesture.set_required_button(Clutter.BUTTON_PRIMARY);
+        this._contextMenu = new PopupMenu.PopupMenu(this._arrow, 0.5, St.Side.TOP);
+        this._contextMenu.actor.add_style_class_name('panel-menu');
+        Main.uiGroup.add_child(this._contextMenu.actor);
+        this._contextMenu.actor.hide();
+        // App menus can share the arrow anchor. Keep hover switching separate.
+        this._contextManager = new PopupMenu.PopupMenuManager(this._arrow);
+        this._contextManager.addMenu(this._contextMenu);
+        this._contextMenu.addAction('管理托盘图标', () => this.openPreferences(),
             'preferences-system-symbolic');
+        const secondary = new Clutter.ClickGesture({required_button: Clutter.BUTTON_SECONDARY});
+        secondary.connect('recognize', () => this._contextMenu.toggle());
+        this._arrow.add_action(secondary);
         this._settings.layout.connectObject('changed::layout', () => this._arrange(), this._arrow);
         this._settings.icons.connectObject('changed::icons', () => {
             for (const entry of this._entries.values())
@@ -120,11 +132,9 @@ export default class TrayShelf extends Extension {
         St.ThemeContext.get_for_stage(global.stage).connectObject(
             'notify::scale-factor', () => this._paint(entry), icon);
         button.connect('clicked', (_actor, mouse) => this._click(entry, mouse));
-        button.connect('notify::hover', () => {
-            if (entry.hidden)
-                this._caption.text = button.hover ? button.accessible_name : PIN_HINT;
-        });
         button.connect('scroll-event', (_actor, event) => {
+            if (entry.hidden && this._scroll.vscrollbar_visible)
+                return Clutter.EVENT_PROPAGATE;
             if (event.get_scroll_direction() === Clutter.ScrollDirection.SMOOTH) {
                 const [dx, dy] = event.get_scroll_delta();
                 const vertical = Math.abs(dy) >= Math.abs(dx);
@@ -216,12 +226,13 @@ export default class TrayShelf extends Extension {
         this._grid.destroy_all_children();
         hidden.forEach(({button}, index) => {
             if (index % COLUMNS === 0)
-                this._grid.add_child(new St.BoxLayout({style: 'spacing: 4px;'}));
+                this._grid.add_child(new St.BoxLayout({style_class: 'tray-shelf-row'}));
             this._grid.get_last_child().add_child(button);
         });
-        this._caption.text = PIN_HINT;
-        if (!hidden.length)
+        if (!hidden.length) {
             this._arrow.menu.close({animate: false});
+            this._contextMenu.close({animate: false});
+        }
         this._arrow.container.visible = hidden.length > 0;
     }
 
@@ -235,17 +246,22 @@ export default class TrayShelf extends Extension {
         Main.uiGroup.add_child(this._target);
         const arrow = this._arrow.container.visible ? bounds(this._arrow) : null;
         const pinned = this._pinned.map(({id, button}) => ({id, ...bounds(button)}));
-        const cells = entry.hidden ? this._hidden.map(({id, button}) => {
-            const [, top] = button.get_transformed_position();
-            const [, h] = button.get_transformed_size();
-            return {id, ...bounds(button), top, bottom: top + h};
-        }) : [];
+        let edge = 0;
         const where = (localX, localY) => {
+            edge = 0;
             if (entry.hidden && localY >= height) {
-                const [inside, gx, gy] = this._grid.transform_stage_point(localX + x, localY + y);
-                if (!inside || gx < 0 || gx >= this._grid.width || gy < 0 || gy >= this._grid.height)
+                const [inside, gx, gy] = this._scroll.transform_stage_point(localX + x, localY + y);
+                const {width: w, height: h} = this._scroll;
+                if (!inside || gx < 0 || gx >= w || gy < 0 || gy >= h)
                     return null;
-                return gridDestination(cells, entry.id, localX + x, localY + y);
+                edge = gy < h / 10 ? -1 : gy > h * 0.9 ? 1 : 0;
+                const cells = this._hidden.map(({id, button}) => {
+                    const [, top] = button.get_transformed_position();
+                    const [, size] = button.get_transformed_size();
+                    return {id, ...bounds(button), top, bottom: top + size};
+                });
+                const [, top] = this._scroll.get_transformed_position();
+                return gridDestination(cells, entry.id, localX + x, localY + y, top, top + h);
             }
             return destination(localX + x, arrow, pinned, entry.id, entry.hidden, localY >= height);
         };
@@ -253,6 +269,18 @@ export default class TrayShelf extends Extension {
             height: height - 6, y: 3});
         this._target.add_child(line);
         line.hide();
+        if (entry.hidden && this._scroll.vscrollbar_visible) {
+            const adjustment = this._scroll.vadjustment;
+            const rowHeight = this._grid.get_child_at_index(1).y - this._grid.get_first_child().y;
+            this._dragScroll = GLib.timeout_add(GLib.PRIORITY_DEFAULT, 250, () => {
+                if (edge) {
+                    adjustment.value += edge * rowHeight;
+                    const [px, py] = global.get_pointer();
+                    this._target._delegate.handleDragOver(null, null, px - x, py - y);
+                }
+                return GLib.SOURCE_CONTINUE;
+            });
+        }
         this._target._delegate = {
             handleDragOver: (_source, _actor, localX, localY) => {
                 const drop = where(localX, localY);
@@ -287,6 +315,10 @@ export default class TrayShelf extends Extension {
     }
 
     _endDrag() {
+        if (this._dragScroll) {
+            GLib.Source.remove(this._dragScroll);
+            this._dragScroll = 0;
+        }
         this._arrow?.remove_style_pseudo_class('drop');
         this._target?.destroy();
         this._target = null;
@@ -313,10 +345,12 @@ export default class TrayShelf extends Extension {
         this._watcher?.destroy();
         this._endDrag();
         this._appMenu?.destroy();
+        this._contextMenu?.destroy();
+        this._contextMenu = this._contextManager = null;
         this._strip?.destroy();
         this._arrow?.destroy();
         this._entries.clear();
         this._watcher = this._arrow = this._strip = this._settings = null;
-        this._appMenu = this._manager = this._grid = this._caption = this._pinned = this._hidden = null;
+        this._appMenu = this._manager = this._scroll = this._grid = this._pinned = this._hidden = null;
     }
 }

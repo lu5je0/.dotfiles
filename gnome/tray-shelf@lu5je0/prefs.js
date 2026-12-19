@@ -89,9 +89,7 @@ export default class Preferences extends ExtensionPreferences {
         const rows = new Map();
         const sync = () => {
             const layout = settings.layout.get_value('layout').deepUnpack();
-            group.description = layout.length
-                ? '展开应用可固定图标或更换图案。同一应用 ID 的图标共用设置。'
-                : '应用首次显示托盘图标后会出现在这里。';
+            group.description = layout.length ? '' : '暂无托盘图标';
             for (const [id, hidden] of layout) {
                 if (!rows.has(id)) {
                     const entry = iconRow(window, settings, id, hidden);

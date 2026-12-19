@@ -56,6 +56,21 @@ test('tray drops work both ways and across rows without changing pin states', ()
     assert.equal(gridDestination([], 'a', 10, 10), null);
 });
 
+test('scrolling clips the drag marker but preserves the full tray order', () => {
+    const cells = Array.from({length: 13}, (_, id) => {
+        const left = id % 3 * 42;
+        const top = Math.floor(id / 3) * 42 - 54;
+        return {id, left, center: left + 19, right: left + 38, top, bottom: top + 38};
+    });
+    const first = gridDestination(cells, 12, 19, 4, 0, 122);
+    assert.equal(first.before, 3);
+    assert.deepEqual(first.marker, {x: 0, top: 0, height: 26});
+    const last = gridDestination(cells, 0, 103, 92, 0, 122);
+    assert.equal(last.before, 12);
+    const partial = gridDestination(cells, 0, 19, 120, 0, 122);
+    assert.deepEqual(partial.marker, {x: 38, top: 114, height: 8});
+});
+
 test('dragging below the panel hides the first icon without an arrow', () => {
     const pinned = [{id: 'a', center: 40}, {id: 'b', center: 60}];
     assert.deepEqual(destination(40, null, pinned, 'a', false, true), {hidden: true});
