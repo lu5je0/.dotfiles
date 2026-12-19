@@ -19,6 +19,9 @@ end
 local function source_keymaps(source)
   local maps = folds.keymaps(source.folds)
   if source.keymaps then vim.list_extend(maps, source.keymaps()) end
+  if source.file_keys then
+    vim.list_extend(maps, require('lu5je0.ext.sidebar.actions.file_ops').keymaps(source.file_keys))
+  end
   if source.preview_kind then
     local preview = require('lu5je0.ext.sidebar.actions.preview')
     vim.list_extend(maps, {

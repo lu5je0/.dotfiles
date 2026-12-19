@@ -73,8 +73,8 @@ function M.open_tab(idx, opts)
   end
 end
 
-function M.locate_in_tab(idx)
-  local target = {
+function M.locate_in_tab(idx, target)
+  target = target or {
     path = vim.fn.expand('%:p'),
     buf = vim.api.nvim_get_current_buf(),
     source_win = vim.api.nvim_get_current_win(),

@@ -78,6 +78,7 @@ Git 操作由 `ext/git/common/git-ops.lua` 管理日志、撤销和重做，`ind
 - 新增 source：在 `sources/` 下新增模块，导出 `render()` 与 `keymaps()`，在 `config.tabs` 表注册。可选接口为 `enter(ctx, opts)`、`leave(ctx)`、`locate(ctx, target)`、`dispose(ctx)`；未声明 `enter` 时回退到 `render()`。定位前需要校验或转换目标时提供 `prepare_locate(target)`，返回 false 中止；`init.locate_in_tab` 只分派接口，不包含具体 source 分支。
 - `enter(ctx, opts)` 负责让当前页就绪，同页 `focus()` 与 `open_tab(..., { no_toggle = true })` 也会调用；同一次访问复用 ctx，直到 `leave` 才失效。hook 必须支持重复调用，可刷新数据，但应取消或复用已有任务，避免重复持有资源；`enter` 与 `leave` 的调用次数不必一一对应。
 - 快捷键区分共享（`keymaps.apply_shared`）和 per-tab（source `keymaps()`）。树页签通过 `source.folds` 提供 `open` / `close` / `open_recursive` / `close_subtree` / `expand_all` / `collapse_all`，可选 `cancel` 供 `Esc` 调用。`folds.lua` 统一为这些操作生成按键和帮助，`source_base` 与 `view` 负责通用的折叠操作，来源负责加载、存储折叠状态及确定渲染范围。`zo` 只打开折叠，文件和符号跳转走 `l` 等导航键。
+- 共享文件操作在 `actions/file_ops.lua` 定义。各 source 用 `M.file_keys` 声明支持的按键，`keymaps.lua` 将其加入当前页映射和帮助。独立窗口用 `file_ops.bind(buf, keys, resolve)`，按键时由 `resolve()` 返回绝对路径及是否为目录。定位走 `locate_in_tab(idx, target)`，省略目标时使用当前编辑窗口。
 - source 快捷键只绑定当前页，切页时先移除全部 source 映射，再绑定当前页；不能把非当前页按键保留成空操作，避免 Files 的 `dd` / `cd` 使 Git Changes 的 `d` / `c` 等待后续输入。同页存在短键和长键前缀时，先注册长键、后注册短键，使短键的 `nowait` 优先匹配；覆盖已有映射不会改变查找顺序，必须先移除再注册，单空格预览不能等待双空格映射超时。
 - git 工具统一用 `actions/git_ops.lua` → `ext/git/common/git-ops.lua`。
 - 页面异步入口通过 `lifecycle.capture()` 或 hook 参数取得 `ctx`（state、tabpage、idx、generation）；回调读写 `ctx.state`，更新页面前检查 `lifecycle.is_current(ctx)`。离开页面、切 Neovim tab、关闭与切目录会使旧 context 失效，离开后再回到同页也不能接收旧结果。后台 Git 状态刷新保留独立的 tabpage 和 generation 检查，不依赖当前页面。
@@ -95,12 +96,13 @@ Git 操作由 `ext/git/common/git-ops.lua` 管理日志、撤销和重做，`ind
 
 - Files 用 `mm` 切换当前项的勾选，Visual 下用 `mm` 追加一段，整段已勾选时取消该段。`U` 清空勾选，折叠或筛选后只保留可见项。普通模式 `yy`、`dd`、`D` 优先操作勾选项，无勾选时操作当前项。Visual 下 `y`、`d`、`D` 只操作选区。父目录与子项同时选中时只处理父目录。`yy` / `dd` 将勾选转为剪贴板标记，按 `p` 执行复制或移动。
 - Files 粘贴前校验整批来源与目标，禁止向目录自身或后代粘贴。单项重名时手动改名，批量重名时自动避让，批量剪切回原目录时中止。写入复用 `fs-edit/publish.lua`，不覆盖已存在的路径。执行失败时停止，已完成项不回滚，只保留失败及未执行项供重试。
-- Files 和 Changes 在目录行按 `t` 打开终端并进入该目录，在文件行进入文件所在目录。无路径的行不执行操作。
 - Files 用 `[c` / `]c` 或 `[g` / `]g` 跳到上一处 / 下一处 Git 变更，跳过被 Git 忽略的文件和目录。
-- History 展开提交后，在文件或目录行按 `yn` 复制名称，按 `yp` 复制绝对路径。合并显示的目录行取末级目录。
+- Files、Changes、History 和 Buffers 共用 `yn` / `yp` / `yP` 复制名称、绝对路径和相对路径，`t` 在目录或文件所在目录打开终端，`gx` 交给系统打开。合并目录取末级目录。历史路径已经删除时仍可复制。无路径的行不执行这些操作。
+- 这四页在文件行按 `<leader>gL` 或 `<leader>fs`，先在编辑窗口打开或聚焦工作区文件，再查看文件历史或符号。Files、Changes 和 History 的 `<leader>fb` 按完整路径定位已列出的 buffer，未打开时提示并留在原页。目录或无路径的行仍可直接切到 Buffers。
+- Changes、History 和 Buffers 用 `<leader>fe` 定位到 Files，路径不存在时提示并留在原页。Symbols 和 Undo 的 `<leader>fe` / `<leader>gs` 取关联编辑文件。进入 Sidebar diff 浮窗后可用 `<leader>fe`、`<leader>gs` 和 `<leader>gL` 操作当前预览的工作区路径。
 - `<leader>gs` 切到 Git Changes，优先定位 Sidebar 光标下的文件或编辑窗口的当前文件。按仓库相对路径匹配 Changes，命中时展开分组和沿途目录。未命中时不添加临时条目，仅每个 tabpage 首次定位时回退到第一个变更文件。
 - `<leader>fu` 打开或聚焦 Undo。分支图复用 History 的 Tig 字形和配色，当前版本号用亮色加粗，淡色相对时间和 `S/s` 保存标记在右侧对齐。`Enter` 或 `l` 切到选中节点，`J` / `K` 用 `:earlier` / `:later` 按时间顺序切换，`Space` 在临时 buffer 重放选中节点及其父版本，显示该节点引入的改动。Undo 在切换编辑窗口、编辑和保存后刷新。
-- Files 和 History 的 `f` 在首行打开筛选浮窗。打开和取消时只更新筛选行，回车应用或清除空查询，`Esc` 保留之前的筛选。Files 按文件名匹配正则，也可用 `F` 清除筛选。
+- Files 和 History 的 `f` 在首行打开筛选浮窗。打开和取消时只更新筛选行，回车应用或清除空查询，`Esc` 保留之前的筛选。Files 按文件名匹配正则，History 按作者筛选，两页都可用 `F` 清除筛选。
 
 - Files、Changes、Symbols、History 支持 `zo` 展开一层、`zc` 折叠最近一层、`zO` 递归展开、`zC` 递归折叠当前节点及其子折叠，以及 `zR` / `zM`。叶子行上的 `zC` 使用最近的可折叠父节点，保留其外层和旁支的开合状态。在 Files 根标题上按 `zC` 收起标题下所有目录。文件树和符号树的 `zR` 展开整棵树。Files 递归展开分批扫描和渲染，遵循隐藏目录设置并跳过符号链接。`Esc` 保留已显示的内容并停止后续批次，切页、换目录或关闭 Sidebar 也会取消任务。
 - Changes 的 `zR` 展开当前分组。Stashes 按需加载，异步结果按当前子折叠设置显示。History 的 `zO` 展开当前提交、parent 或目录，`zR` 展开光标所在提交的全部折叠，`zM` 收起全部提交。对单个提交操作时，只重绘该提交的行。

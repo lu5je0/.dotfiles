@@ -1,6 +1,5 @@
 -- Git Changes source (Changes / Staged / Unstaged / Untracked).
 local state = require('lu5je0.ext.sidebar.state')
-local config = require('lu5je0.ext.sidebar.config')
 local lifecycle = require('lu5je0.ext.sidebar.lifecycle')
 local tabs = require('lu5je0.ext.sidebar.tabs')
 local folds = require('lu5je0.ext.sidebar.folds')
@@ -471,10 +470,9 @@ end
 -- ── locate ──────────────────────────────────────────────
 
 function M.prepare_locate(target)
-  if target.source_win ~= state.win then return end
-  local source = state[config.tabs[state.active_tab_idx].id]
-  local item = view.current_item(source.display_items)
-  target.path = item and item.type == 'file' and item.node.abs_path or nil
+  if not target.source_win or target.source_win ~= state.win then return end
+  local path, directory = require('lu5je0.ext.sidebar.actions.file_ops').current_path()
+  target.path = not directory and path or nil
 end
 
 function M.locate(ctx, target)
@@ -616,15 +614,15 @@ end
 
 -- ── keymaps ─────────────────────────────────────────────
 
+M.file_keys = { '<leader>fe', '<leader>fb', '<leader>fs', '<leader>gL', 'yn', 'yp', 'yP', 't', 'gx' }
+
 function M.keymaps()
   local preview = require('lu5je0.ext.sidebar.actions.preview')
   local git_ops = require('lu5je0.ext.sidebar.actions.git_ops')
-  local file_ops = require('lu5je0.ext.sidebar.actions.file_ops')
   return {
     { 'l', M.open_node, desc = 'Open node' },
     { '<cr>', M.open_node, desc = 'Open node' },
     { 'h', M.close_node, desc = 'Close node' },
-    { 't', file_ops.open_terminal, desc = 'Open terminal' },
     { 'a', git_ops.stage_item, desc = 'Stage file or directory' },
     { 'A', git_ops.stage_section, desc = 'Stage section' },
     { 'u', git_ops.undo_last_action, desc = 'Undo' },
@@ -639,45 +637,9 @@ function M.keymaps()
       end
     end, desc = 'Discard / Drop stash' },
     { 'X', git_ops.discard_section, desc = 'Discard section' },
-    { '<leader>fe', function()
-      local line = vim.api.nvim_win_get_cursor(state.win)[1]
-      local item = state.git_changes.display_items[line]
-      local path = item and item.node and item.node.abs_path
-      if not path then return end
-      if not vim.uv.fs_stat(path) then
-        vim.notify('File deleted', vim.log.levels.WARN)
-        return
-      end
-      tabs.switch_to(tabs.index_of('files'))
-      local files = require('lu5je0.ext.sidebar.sources.files')
-      files.find_file(path)
-      vim.cmd('normal! zz')
-    end, desc = 'Locate in files' },
     { 'r', function() M.refresh() end, desc = 'Refresh' },
     { 'd', preview.toggle_diff_mode, desc = 'Toggle diff mode (single/dual)' },
     { 'c', preview.toggle_changes_only, desc = 'Toggle changes-only' },
-    { 'yn', function()
-      local line = vim.api.nvim_win_get_cursor(state.win)[1]
-      local item = state.git_changes.display_items[line]
-      if not item or not item.node or not item.node.name then return end
-      require('lu5je0.core.clipboard').set(item.node.name)
-      print('Copied: ' .. item.node.name)
-    end, desc = 'Copy name' },
-    { 'yp', function()
-      local line = vim.api.nvim_win_get_cursor(state.win)[1]
-      local item = state.git_changes.display_items[line]
-      if not item or not item.node or not item.node.abs_path then return end
-      require('lu5je0.core.clipboard').set(item.node.abs_path)
-      print('Copied: ' .. item.node.abs_path)
-    end, desc = 'Copy absolute path' },
-    { 'yP', function()
-      local line = vim.api.nvim_win_get_cursor(state.win)[1]
-      local item = state.git_changes.display_items[line]
-      if not item or not item.node or not item.node.abs_path then return end
-      local rel = vim.fn.fnamemodify(item.node.abs_path, ':~:.')
-      require('lu5je0.core.clipboard').set(rel)
-      print('Copied: ' .. rel)
-    end, desc = 'Copy relative path' },
   }
 end
 

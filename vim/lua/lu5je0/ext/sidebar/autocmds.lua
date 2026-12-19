@@ -89,10 +89,14 @@ function M.setup(group)
       if not state:is_open() then return end
       if state.active_tab_idx ~= tabs.index_of('symbols') then return end
       if args.buf == state.buf then return end
-      local cur_buf = vim.api.nvim_get_current_buf()
-      if cur_buf == state.symbols.target_buf then return end
-      local ctx = lifecycle.capture()
       local source_win = vim.api.nvim_get_current_win()
+      if args.event == 'LspAttach' then
+        if args.buf ~= state.symbols.target_buf then return end
+        source_win = vim.fn.bufwinid(args.buf)
+      elseif args.buf == state.symbols.target_buf then
+        return
+      end
+      local ctx = lifecycle.capture()
       vim.schedule(function()
         if lifecycle.is_current(ctx) then
           require('lu5je0.ext.sidebar.sources.symbols').request_symbols({ source_win = source_win }, ctx)

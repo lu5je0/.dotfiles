@@ -117,6 +117,19 @@ function M.open(opts)
   end
 
   setup_buffer(state.log_buf, 'git')
+  vim.bo[state.log_buf].buflisted = false
+  if opts.repo_root then
+    local file_keys = { '<leader>fe', '<leader>gs', '<leader>gL', 'yn', 'yp', 'yP', 't', 'gx' }
+    require('lu5je0.ext.sidebar.actions.file_ops').bind(state.log_buf, file_keys, function()
+      local item = tree.item_under_cursor(state)
+      if not item then return end
+      if item.type == 'dir' then return vim.fs.joinpath(opts.repo_root, item.dir_path), true end
+      if item.type == 'file' then
+        local file = state.commits[item.commit_idx].files[item.file_idx]
+        return vim.fs.joinpath(opts.repo_root, file.path)
+      end
+    end)
+  end
   vim.w[state.log_win].git_selected_diff_tree = true
   vim.wo[state.log_win].cursorline = true
   vim.wo[state.log_win].cursorlineopt = 'both'

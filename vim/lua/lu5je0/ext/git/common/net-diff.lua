@@ -30,7 +30,7 @@ end
 function M.project(commits, repo_root)
   local temp = vim.fn.tempname() .. '-selected-net-diff'
   local git_dir = temp .. '/repo.git'
-  local opts = { commit_count = #commits, net_diff = true }
+  local opts = { commit_count = #commits, net_diff = true, repo_root = repo_root }
   opts.cleanup = function()
     vim.fn.delete(temp, 'rf')
   end

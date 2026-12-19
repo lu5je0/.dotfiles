@@ -340,6 +340,10 @@ local function load_revisions()
   end)
 end
 
+function M.show_file()
+  M.show({ start_line = 1, end_line = vim.api.nvim_buf_line_count(0) })
+end
+
 function M.show(opts)
   local start_line, end_line
   if opts and opts.start_line and opts.end_line then

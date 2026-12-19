@@ -317,9 +317,9 @@ function M.request_symbols(opts, ctx)
       end
     end
   end
+  ts.symbols.target_buf = target_buf
   if not target_buf then
     ts.symbols.nodes = {}
-    ts.symbols.target_buf = nil
     if vim.api.nvim_get_current_tabpage() == tabpage then M.render() end
     return
   end
@@ -339,7 +339,6 @@ function M.request_symbols(opts, ctx)
   end
 
   if has_provider then
-    ts.symbols.target_buf = target_buf
     local params = { textDocument = vim.lsp.util.make_text_document_params(target_buf) }
     local _, cancel = vim.lsp.buf_request(target_buf, 'textDocument/documentSymbol', params, function(err, result)
       if not current() then return end
@@ -369,7 +368,6 @@ function M.request_symbols(opts, ctx)
   local ft = vim.bo[target_buf].filetype
   if vim.tbl_contains(config.symbols.treesitter_filetypes, ft) then
     ts.symbols.nodes = treesitter_symbols_to_tree(target_buf, ft, ts.symbols.nodes)
-    ts.symbols.target_buf = target_buf
     if vim.api.nvim_get_current_tabpage() == tabpage then
       if ts.active_tab_idx == tabs.index_of('symbols') then
         M.render()
@@ -383,7 +381,6 @@ function M.request_symbols(opts, ctx)
 
   -- No provider available.
   ts.symbols.nodes = {}
-  ts.symbols.target_buf = nil
   if vim.api.nvim_get_current_tabpage() == tabpage then M.render() end
 end
 
@@ -592,6 +589,8 @@ M.folds = {
   expand_all = function() set_all_folds(true) end,
   collapse_all = function() set_all_folds(false) end,
 }
+
+M.file_keys = { '<leader>fe', '<leader>gs' }
 
 function M.keymaps()
   return {

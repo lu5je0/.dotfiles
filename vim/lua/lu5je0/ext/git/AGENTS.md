@@ -41,6 +41,8 @@
 5. 在 log 窗口 Visual 选中多个 commit 会自动显示连续范围的聚合 diff；Visual 模式按 `<CR>` 在新 tab 合并选区内改动，按文件查看净变化，合并冲突时提示
 6. 关闭 log 窗口会同时关闭右侧 diff 窗口，并清除源文件中的选区高亮。
 
+行历史和文件历史的提交列表用 `<leader>fe` / `<leader>gs` 定位源文件。
+
 ### Project Log (`<leader>gl` normal 模式)
 
 1. 普通模式 `<leader>gl` 打开 Sidebar History，提交树使用与 Changes 相同的渲染、缩进、展开箭头、文件图标和状态颜色。提交行显示短 hash 与标题，`K` 查看 hash、作者、时间与完整标题。
@@ -65,6 +67,8 @@
 - 新 tab 中 `c` 切换 changes-only，`d` 切换 single / dual，切换布局保留上下文偏好；`]f` / `[f` 切换净变化文件；`q` 关闭并返回原日志，保留勾选。dual 的 `]c` / `[c` 保留 Neovim 原生 diff hunk 跳转
 - 左侧将所选 commit 的变更文件按完整路径合并为一棵树，同一路径只显示一次，不同目录下的同名文件各自保留；树根显示所选提交总数。目录默认展开，复用项目日志的图标、高亮、连续目录链压缩和 `l` / `<CR>` / `h` / `H` 展开折叠操作；文件行移动光标即可更新右侧预览，`<CR>` 强制刷新
 - 右侧 single 显示当前文件的一份净变化 unified patch，dual 并排显示合并前/后的内容；两种模式均保留左侧文件树。合并后完全无变化时显示 `No net changes`，不创建 diff 窗口；关闭、失败时清理临时数据，切换文件时取消过期读取
+
+净变化文件树通过 Sidebar 的 `file_ops.bind` 绑定 `yn`、`yp`、`yP`、`t`、`gx`、`<leader>fe`、`<leader>gs` 和 `<leader>gL`。路径相对源仓库根目录解析，合并显示的目录取末级目录。
 
 ### Changes (`<leader>gs`)
 
@@ -162,7 +166,7 @@ Git Changes tab 由 `lua/lu5je0/ext/sidebar/` 提供。`<leader>gs` 打开/定�
 | n (project log buf) | `h` on child node | 折叠父节点 |
 | n (History) | `<Space>` | 打开历史 diff 预览，再按进入浮窗 |
 | n (History) | `K` | 查看完整提交信息 |
-| n (History) | `f` | 在第一行按作者姓名或邮箱筛选，`Tab` 补全 |
+| n (History) | `f` | 在第一行按作者姓名或邮箱筛选，`Tab` 补全，`F` 清空筛选 |
 | n (History) | `gG` | 切换 Tig 提交关系图 |
 | n (History) | `<CR>` on file | 打开工作区文件；有勾选时查看所选净变化 |
 | n (log buf) | `c` | 切换 changes-only；single 压缩上下文，dual 折叠未变化区域 |

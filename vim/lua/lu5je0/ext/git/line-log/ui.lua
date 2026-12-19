@@ -24,6 +24,8 @@ local function show_help()
     '  c       Toggle changes-only',
     '  d       Toggle diff mode: single / dual',
     '  Z       Toggle window height',
+    '  <leader>fe  Locate source in Files',
+    '  <leader>gs  Locate source in Changes',
     '  ?       Show this help',
     '  q/<Esc> Close this help',
     '',
@@ -483,6 +485,9 @@ end
 function M.setup_log_buffer_keymaps(state, toggle_diff_mode, toggle_diff_changes_only)
   local buf = state.log_buf
   local opts = { buffer = buf, nowait = true }
+  require('lu5je0.ext.sidebar.actions.file_ops').bind(buf, { '<leader>fe', '<leader>gs' }, function()
+    return vim.fs.joinpath(state.repo_root, state.rel_file)
+  end)
 
   local function item_key(item)
     if not item then
@@ -531,6 +536,7 @@ function M.setup_log_buffer_keymaps(state, toggle_diff_mode, toggle_diff_changes
       }
     end
     local selected_opts = require('lu5je0.ext.git.common.net-diff').blocks(entries)
+    selected_opts.repo_root = state.repo_root
     selected_opts.mode, selected_opts.changes_only = state.diff_mode, state.diff_changes_only
     selected_diff.open(selected_opts)
     return true

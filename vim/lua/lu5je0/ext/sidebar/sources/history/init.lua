@@ -22,14 +22,6 @@ local function current_item()
   local item = view.current_item(state.history.display_items)
   return item and item.node and item
 end
-local function copy_path_field(field)
-  local item = current_item()
-  if item and item.node.abs_path then
-    local value = item.node[field]
-    require('lu5je0.core.clipboard').set(value)
-    print('Copied: ' .. value)
-  end
-end
 local function item_key(item)
   return item and item.node and item.node.commit.hash
 end
@@ -662,6 +654,19 @@ local function show_selected(visual)
   return true
 end
 
+local function apply_author_filter(query)
+  local h = state.history
+  query = vim.trim(query:gsub('[%z\r\n]', ' '))
+  local filter = query ~= '' and query or nil
+  if filter == h.author_filter then return false end
+  h.author_filter = filter
+  h.pending_jump_sha, h.pending_jump_file = nil, nil
+  load()
+  return true
+end
+
+M.file_keys = { '<leader>fe', '<leader>gs', '<leader>fb', '<leader>fs', '<leader>gL', 'yn', 'yp', 'yP', 't', 'gx' }
+
 function M.keymaps()
   local preview = require('lu5je0.ext.sidebar.actions.preview')
   local diff_preview = require('lu5je0.ext.sidebar.actions.diff_preview')
@@ -673,19 +678,11 @@ function M.keymaps()
         local ctx = lifecycle.capture()
         local h = ctx.state.history
         if not h.repo_root then return end
-        filter_prompt.open(ctx, spec, h.author_filter, function(query)
-          query = vim.trim(query:gsub('[%z\r\n]', ' '))
-          local filter = query ~= '' and query or nil
-          if filter ~= h.author_filter then
-            h.author_filter = filter
-            h.pending_jump_sha, h.pending_jump_file = nil, nil
-            load()
-            return true
-          end
-        end, author_filter.setup_completion)
+        filter_prompt.open(ctx, spec, h.author_filter, apply_author_filter, author_filter.setup_completion)
       end,
       desc = 'Filter by author name or email',
     },
+    { 'F', function() apply_author_filter('') end, desc = 'Clear filter' },
     { 'l', M.open_node, desc = 'Open node' },
     {
       '<cr>',
@@ -697,8 +694,6 @@ function M.keymaps()
       desc = 'Open / view selected commits',
     },
     { 'h', M.close_node, desc = 'Close node' },
-    { 'yn', function() copy_path_field('name') end, desc = 'Copy name' },
-    { 'yp', function() copy_path_field('abs_path') end, desc = 'Copy absolute path' },
     { 'gG', M.toggle_graph, desc = 'Toggle Tig commit graph' },
     {
       'd',

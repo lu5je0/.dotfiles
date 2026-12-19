@@ -285,7 +285,7 @@ function M.preview_item(item, ctx)
   end
   local name = api.nvim_buf_get_name(buf)
   return {
-    node = { abs_path = name ~= '' and name or '[No Name]' },
+    node = { abs_path = name },
     diff_targets = {
       left = { kind = 'lines', lines = pair.left },
       right = { kind = 'lines', lines = pair.right },
@@ -294,6 +294,8 @@ function M.preview_item(item, ctx)
     },
   }
 end
+
+M.file_keys = { '<leader>fe', '<leader>gs' }
 
 function M.keymaps()
   local preview = require('lu5je0.ext.sidebar.actions.preview')

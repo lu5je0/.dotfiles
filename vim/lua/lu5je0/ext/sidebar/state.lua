@@ -192,6 +192,7 @@ local function new_tab_state(tabpage)
 
     -- diff_preview floating windows (dual mode uses left/right, single mode uses win_single)
     diff_preview = {
+      path = nil,
       generation = 0,
       timer = nil,
       win_left = nil,

@@ -143,6 +143,77 @@ run('source locate dispatch preserves Files, Buffers and Symbols targets', funct
   r.assert_eq(state.symbols.nodes[1].name, 'located')
 end)
 
+run('file keys follow the selected path across Files, Buffers and Symbols', function(source_win)
+  local files = require('lu5je0.ext.sidebar.sources.files')
+  local path = fixture .. '/two names/demo.txt'
+  vim.fn.mkdir(vim.fs.dirname(path), 'p')
+  vim.fn.writefile({ 'another demo' }, path)
+  open('files')
+  files.find_file(path)
+  vim.cmd([[normal \fb]])
+  r.assert_eq(state.active_tab_idx, tabs.index_of('files'))
+  r.assert_eq(vim.fn.bufnr(path), -1)
+
+  local buf = vim.fn.bufadd(path)
+  vim.bo[buf].buflisted = true
+  vim.fn.bufload(buf)
+  vim.cmd([[normal \fb]])
+  r.assert_eq(state.active_tab_idx, tabs.index_of('buffers'))
+  r.assert_eq(state.buffers.display_items[vim.fn.line('.')].node.buf, buf)
+  for _, case in ipairs { { 'yn', 'demo.txt' }, { 'yp', path }, { 'yP', 'two names/demo.txt' } } do
+    copied_text = nil
+    vim.cmd.normal(case[1])
+    r.assert_eq(copied_text, case[2])
+  end
+  vim.cmd([[normal \fe]])
+  r.assert_eq(state.files.display_items[vim.fn.line('.')].node.abs_path, path)
+  local get_clients = vim.lsp.get_clients
+  vim.lsp.get_clients = function() return {} end
+  vim.cmd([[normal \fs]])
+  vim.lsp.get_clients = get_clients
+  r.assert_eq(state.active_tab_idx, tabs.index_of('symbols'))
+  r.assert_eq(vim.api.nvim_win_get_buf(source_win), buf)
+  r.assert_eq(state.symbols.target_buf, buf)
+  r.assert_eq(#requests, 0)
+  vim.api.nvim_exec_autocmds('LspAttach', { group = 'sidebar', buffer = buf })
+  drain()
+  r.assert_eq(requests[#requests].buf, buf)
+  requests[#requests].callback(nil, result('demo'))
+  drain()
+  r.assert_eq(vim.fn.maparg('gx', 'n', false, true).buffer == 1, false)
+  vim.cmd([[normal \fe]])
+  r.assert_eq(state.active_tab_idx, tabs.index_of('files'))
+  r.assert_eq(state.files.display_items[vim.fn.line('.')].node.abs_path, path)
+end)
+
+run('Buffers ignores unnamed entries and gx passes a single path to the system opener', function()
+  local empty = vim.api.nvim_create_buf(true, false)
+  open('buffers')
+  local buffers = require('lu5je0.ext.sidebar.sources.buffers')
+  buffers.locate_buffer(empty)
+  copied_text = nil
+  vim.cmd([[normal ynypyP\fe]])
+  r.assert_eq(copied_text, nil)
+  r.assert_eq(state.active_tab_idx, tabs.index_of('buffers'))
+  buffers.locate_buffer(vim.fn.bufnr(fixture .. '/demo.txt'))
+  local system, opened = vim.system
+  vim.system = function(args, opts) opened = { args[2], #args, opts.detach } end
+  vim.cmd.normal('gx')
+  vim.system = system
+  r.assert_eq(opened, { fixture .. '/demo.txt', 2, true })
+  vim.api.nvim_buf_delete(empty, { force = true })
+end)
+
+run('Undo locates its source in Changes and Files', function(source_win)
+  open('undo', { source_win = source_win })
+  require('lu5je0.ext.sidebar.sources.git_changes').update_sections_from_stdout(state.git_changes, ' M a.txt\0 M demo.txt\0')
+  vim.cmd([[normal \gs]])
+  r.assert_eq(state.git_changes.display_items[vim.fn.line('.')].node.rel_path, 'demo.txt')
+  open('undo', { source_win = source_win })
+  vim.cmd([[normal \fe]])
+  r.assert_eq(state.files.display_items[vim.fn.line('.')].node.abs_path, fixture .. '/demo.txt')
+end)
+
 run('newer Symbols requests win when responses arrive in reverse order', function(source_win)
   open('symbols', { source_win = source_win })
   local older = requests[#requests]
@@ -306,6 +377,7 @@ run('t opens a terminal in the selected Changes directory or file parent and ign
   open('git_changes')
   drain()
   local changes = require('lu5je0.ext.sidebar.sources.git_changes')
+  vim.fn.mkdir(fixture .. '/src dir', 'p')
   changes.update_sections_from_stdout(state.git_changes, ' M src dir/demo.txt\0')
   changes.render()
   vim.api.nvim_set_current_win(state.win)

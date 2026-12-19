@@ -35,16 +35,9 @@ function M.apply_clipboard_mark()
   end
 end
 
-local function get_current_node()
-  if not state:is_open() then
-    return nil
-  end
-  local line = vim.api.nvim_win_get_cursor(state.win)[1]
-  local item = state.files.display_items[line]
-  if not item or not item.node then
-    return nil
-  end
-  return item.node
+local function get_current_node(source)
+  local item = view.current_item((source or state.files).display_items)
+  return item and item.node
 end
 
 local function row_nodes(first, last, selected)
@@ -384,57 +377,140 @@ function M.paste()
   run()
 end
 
-function M.copy_name()
-  local node = get_current_node()
-  if not node then
-    return
-  end
-  clipboard.set(node.name)
-  print('Copied: ' .. node.name)
-end
-
-function M.copy_absolute_path()
-  local node = get_current_node()
-  if not node then
-    return
-  end
-  clipboard.set(node.abs_path)
-  print('Copied: ' .. node.abs_path)
-end
-
-function M.copy_relative_path()
-  local node = get_current_node()
-  if not node then
-    return
-  end
-  local rel = tree.rel_to_cwd(node.abs_path)
-  clipboard.set(rel)
-  print('Copied: ' .. rel)
-end
-
-function M.open_terminal()
+-- Sidebar trees expose a path on the row. Symbols and Undo track an editor buffer.
+function M.current_path()
   local source = state[config.tabs[state.active_tab_idx].id]
-  local item = view.current_item(source.display_items)
-  local node = item and item.node
-  if not node or not node.abs_path then return end
-  local dir = node.type == 'directory' and node.abs_path or vim.fs.dirname(node.abs_path)
+  if source.target_buf and vim.api.nvim_buf_is_valid(source.target_buf) then
+    return vim.api.nvim_buf_get_name(source.target_buf)
+  end
+  local node = get_current_node(source)
+  if not node then return end
+  if node.buf and (not vim.api.nvim_buf_is_valid(node.buf) or vim.bo[node.buf].buftype ~= '') then return end
+  return node.abs_path, node.type == 'directory'
+end
+
+local function copy(value)
+  clipboard.set(value)
+  print('Copied: ' .. value)
+end
+
+local function locate(id, target)
+  local tabs = require('lu5je0.ext.sidebar.tabs')
+  require('lu5je0.ext.sidebar').locate_in_tab(tabs.index_of(id), target)
+end
+
+local function locate_buffer(path, directory)
+  if not path or path == '' or directory then return locate('buffers') end
+  for _, buf in ipairs(core_buffers.valid_buffers()) do
+    if vim.api.nvim_buf_get_name(buf) == path then
+      locate('buffers', { buf = buf })
+      return
+    end
+  end
+  vim.notify('Buffer not open: ' .. path, vim.log.levels.WARN)
+end
+
+local function exists(path)
+  if vim.uv.fs_stat(path) then return true end
+  vim.notify('Path not found: ' .. path, vim.log.levels.WARN)
+  return false
+end
+
+local function open_source(path, directory)
+  if directory or not exists(path) or vim.fn.filereadable(path) ~= 1 then return end
+  return require('lu5je0.ext.sidebar.window').open_file(path)
+end
+
+local function system_open(path)
+  if not exists(path) then return end
+  local cmd = 'xdg-open'
+  if vim.fn.has('mac') == 1 then
+    cmd = 'open'
+  elseif vim.fn.has('wsl') == 1 then
+    cmd = 'wslview'
+  end
+  vim.system({ cmd, path }, { detach = true })
+end
+
+local function open_terminal(path, directory)
+  local dir = directory and path or vim.fs.dirname(path)
+  if vim.fn.isdirectory(dir) ~= 1 then return vim.notify('Directory not found: ' .. dir, vim.log.levels.WARN) end
   require('lu5je0.ext.terminal').send_to_terminal('cd ' .. vim.fn.shellescape(dir), { go_back = 0 })
 end
 
-function M.system_open()
-  local node = get_current_node()
-  if not node then
-    return
+local actions = {
+  yn = {
+    'Copy name',
+    function(path)
+      copy(vim.fs.basename(path))
+    end,
+  },
+  yp = { 'Copy absolute path', copy },
+  yP = {
+    'Copy relative path',
+    function(path)
+      copy(vim.fn.fnamemodify(path, ':~:.'))
+    end,
+  },
+  t = { 'Open terminal', open_terminal },
+  gx = { 'System open', system_open },
+  ['<leader>fe'] = {
+    'Locate in files',
+    function(path)
+      if exists(path) then
+        locate('files', { path = path })
+      end
+    end,
+  },
+  ['<leader>fb'] = { 'Locate in buffers', locate_buffer, allow_empty = true },
+  ['<leader>gs'] = {
+    'Locate in changes',
+    function(path, directory)
+      locate('git_changes', { path = not directory and path or nil })
+    end,
+    allow_empty = true,
+  },
+  ['<leader>fs'] = {
+    'Show file symbols',
+    function(path, directory)
+      if open_source(path, directory) then
+        locate('symbols')
+      end
+    end,
+  },
+  ['<leader>gL'] = {
+    'Show file history',
+    function(path, directory)
+      if open_source(path, directory) then
+        require('lu5je0.ext.git.line-log').show_file()
+      end
+    end,
+  },
+}
+
+function M.keymaps(keys, resolve)
+  resolve = resolve or M.current_path
+  local maps = {}
+  for _, lhs in ipairs(keys) do
+    local action = assert(actions[lhs], 'Unknown file action: ' .. lhs)
+    local desc, handler = unpack(action)
+    local function run()
+      local path, directory = resolve()
+      -- Buffers and Changes also work as tab switches from headings.
+      if (not path or path == '') and not action.allow_empty then
+        return
+      end
+      handler(path, directory)
+    end
+    maps[#maps + 1] = { lhs, run, desc = desc }
   end
-  local cmd
-  if vim.fn.has('mac') == 1 then
-    cmd = { 'open', node.abs_path }
-  elseif vim.fn.has('wsl') == 1 then
-    cmd = { 'wslview', node.abs_path }
-  else
-    cmd = { 'xdg-open', node.abs_path }
+  return maps
+end
+
+function M.bind(buf, keys, resolve)
+  for _, km in ipairs(M.keymaps(keys, resolve)) do
+    vim.keymap.set('n', km[1], km[2], { buffer = buf, nowait = true, silent = true, desc = km.desc })
   end
-  vim.system(cmd, { detach = true })
 end
 
 return M

@@ -222,7 +222,7 @@ function M.open_file(filepath)
   for _, win in ipairs(vim.api.nvim_tabpage_list_wins(tabpage)) do
     if vim.api.nvim_buf_get_name(vim.api.nvim_win_get_buf(win)) == filepath then
       vim.api.nvim_set_current_win(win)
-      return
+      return win
     end
   end
 
@@ -234,6 +234,7 @@ function M.open_file(filepath)
     vim.api.nvim_set_current_win(target)
   end
   vim.cmd('edit ' .. vim.fn.fnameescape(filepath))
+  return vim.api.nvim_get_current_win()
 end
 
 function M.toggle(opts)

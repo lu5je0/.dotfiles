@@ -122,6 +122,8 @@ function M.locate(_ctx, target)
   M.locate_buffer(target.buf)
 end
 
+M.file_keys = { '<leader>fe', '<leader>gs', '<leader>fs', '<leader>gL', 'yn', 'yp', 'yP', 't', 'gx' }
+
 function M.keymaps()
   return {
     { 'l', M.open_buffer, desc = 'Open buffer' },

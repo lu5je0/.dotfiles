@@ -245,6 +245,7 @@ local function close_for(ts)
   d.buf_right = nil
   d.win_single = nil
   d.buf_single = nil
+  d.path = nil
   d.refresh = nil
   d.check_worktree = nil
   for _, win in pairs(windows) do
@@ -389,11 +390,20 @@ function M.show(item, on_state_change)
     vim.notify('Changes only: ' .. (changes_only and 'on' or 'off'), vim.log.levels.INFO)
   end
 
+  local function bind_file_keys(buf)
+    require('lu5je0.ext.sidebar.actions.file_ops').bind(buf, { '<leader>fe', '<leader>gs', '<leader>gL' }, function()
+      local path = d.path
+      if ts.win and vim.api.nvim_win_is_valid(ts.win) then vim.api.nvim_set_current_win(ts.win) end
+      require('lu5je0.ext.sidebar.actions.preview').stop_for(ts)
+      return path
+    end)
+  end
+
   local function set_title(win, label)
     local width = vim.api.nvim_win_get_width(win)
     local suffix = ' │' .. label
     if width - vim.fn.strdisplaywidth(suffix) < 6 then suffix = ' ' end
-    local name = shorten_name(vim.fs.basename(node.abs_path), width - vim.fn.strdisplaywidth(suffix) - 1)
+    local name = shorten_name(node.abs_path ~= '' and vim.fs.basename(node.abs_path) or '[No Name]', width - vim.fn.strdisplaywidth(suffix) - 1)
     vim.api.nvim_win_set_config(win, { title = ' ' .. name .. suffix, title_pos = 'center' })
   end
 
@@ -432,6 +442,7 @@ function M.show(item, on_state_change)
     end
 
     for _, buf in ipairs({ d.buf_left, d.buf_right }) do
+      bind_file_keys(buf)
       vim.b[buf].lu5je0_foldtext_async = true
       local bopts = { buffer = buf, nowait = true, silent = true }
       vim.keymap.set('n', 'q', close_and_return, bopts)
@@ -499,6 +510,7 @@ function M.show(item, on_state_change)
     local col = math.floor((vim.o.columns - width) / 2)
 
     local buf = create_preview_buffer()
+    bind_file_keys(buf)
     d.buf_single = buf
     d.win_single = vim.api.nvim_open_win(buf, false, {
       relative = 'editor',
@@ -606,6 +618,7 @@ function M.show(item, on_state_change)
       end
     end
     if not content_shown then
+      d.path = node.abs_path
       if single then
         set_title(d.win_single, left_title .. '→' .. targets.right_title)
       else

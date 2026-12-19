@@ -151,7 +151,7 @@ local function locate_path(path)
 end
 
 function M.prepare_locate(target)
-  if vim.fn.filereadable(target.path) ~= 1 then
+  if target.buf and vim.fn.filereadable(target.path) ~= 1 then
     local fs_edit = require('lu5je0.ext.sidebar.sources.files.fs-edit')
     local session = fs_edit._sessions and fs_edit._sessions[target.buf]
     target.path = session and session.root_dir or nil
@@ -604,6 +604,8 @@ end
 
 -- ── keymaps ─────────────────────────────────────────────
 
+M.file_keys = { '<leader>gs', '<leader>fb', '<leader>fs', '<leader>gL', 'yn', 'yp', 'yP', 't', 'gx' }
+
 function M.keymaps()
   local nav = require('lu5je0.ext.sidebar.actions.navigation')
   local file_ops = require('lu5je0.ext.sidebar.actions.file_ops')
@@ -635,11 +637,7 @@ function M.keymaps()
     { 'd', file_ops.cut_visual, mode = 'x', desc = 'Cut (visual)' },
     { 'y', file_ops.copy_visual, mode = 'x', desc = 'Copy (visual)' },
     { 'p', file_ops.paste, desc = 'Paste' },
-    { 'yn', file_ops.copy_name, desc = 'Copy name' },
-    { 'yp', file_ops.copy_absolute_path, desc = 'Copy absolute path' },
-    { 'yP', file_ops.copy_relative_path, desc = 'Copy relative path' },
     { 'K', M.show_file_info, desc = 'File info' },
-    { 'gx', file_ops.system_open, desc = 'System open' },
     { ']g', M.next_git_file, desc = 'Next git change' },
     { '[g', M.prev_git_file, desc = 'Prev git change' },
     { ']c', M.next_git_file, desc = 'Next git change (same as ]g)' },
@@ -651,7 +649,6 @@ function M.keymaps()
       if not item or not item.node then return end
       require('lu5je0.ext.sidebar.sources.files.fs-edit').open(item.node)
     end, desc = 'Tree edit' },
-    { 't', file_ops.open_terminal, desc = 'Open terminal' },
   }
 end
 
