@@ -13,6 +13,7 @@
     ../modules/gnome
     ../modules/keyd.nix
     ../pkgs/mission-center/module.nix
+    ../pkgs/wine/module.nix
   ];
 
   programs.arcglyph = {
@@ -48,7 +49,6 @@
     })
     telegram-desktop
     mpv
-    localPackages.wine
     peazip
   ];
 

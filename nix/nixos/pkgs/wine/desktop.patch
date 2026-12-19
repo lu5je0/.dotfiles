@@ -167,7 +167,33 @@
      get_dword_entry( (union sysparam_all_entry *)&entry_DPISCALINGVER, 0, &dpi_scaling, 0 );
 --- a/dlls/win32u/font.c
 +++ b/dlls/win32u/font.c
-@@ -4778,6 +4778,11 @@
+@@ -447,7 +447,7 @@
+     /* Chinese Simplified */
+     { 936, 936, "vga936.fon", "svgafix.fon", "svgasys.fon",
+       "coure.fon", "serife.fon", "smalle.fon", "sserife.fon", "sseriff.fon",
+-      "SimSun", "NSimSun"
++      "Microsoft YaHei", "NSimSun"
+     },
+     /* Korean */
+     { 949, 949, "vga949.fon", "hvgafix.fon", "hvgasys.fon",
+@@ -2029,6 +2029,16 @@
+     static const WCHAR ms_shell_dlgW[] = {'M','S',' ','S','h','e','l','l',' ','D','l','g',0};
+     static const WCHAR systemW[] = {'S','y','s','t','e','m',0};
+     static const WCHAR tahoma_ttfW[] = {'t','a','h','o','m','a','.','t','t','f',0};
++
++    /* Use the installed YaHei family for missing UI glyphs before locale-specific
++     * SystemLink entries. Wine rebuilds those entries when the codepage changes. */
++    static const WCHAR * const ui_fallback[] = { u"Microsoft YaHei", NULL };
++    if (ansi_cp.CodePage != 932 && ansi_cp.CodePage != 949 && ansi_cp.CodePage != 950)
++    {
++        populate_system_links( tahomaW, ui_fallback );
++        populate_system_links( microsoft_sans_serifW, ui_fallback );
++        populate_system_links( lucida_sans_unicodeW, ui_fallback );
++    }
+
+     if ((hkey = reg_open_key( NULL, system_link_keyW, sizeof(system_link_keyW) )))
+     {
+@@ -4778,6 +4788,11 @@
          NtClose( key );
      }
      if (!dpi) dpi = 96;
@@ -179,7 +205,7 @@
 
      font_gamma_ramp.gamma = gamma;
      TRACE( "gamma %d screen dpi %u\n", font_gamma_ramp.gamma, dpi );
-@@ -6774,6 +6779,14 @@
+@@ -6774,6 +6789,14 @@
      reorder_font_list();
      load_gdi_font_subst();
      load_gdi_font_replacements();

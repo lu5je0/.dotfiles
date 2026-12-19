@@ -95,6 +95,16 @@ symlinkJoin {
     substitute "${wine}/$launcher" "$out/$launcher" \
       --replace-fail 'Exec=wine start' "Exec=$out/bin/wine start" \
       --replace-fail 'MimeType=' 'MimeType=application/vnd.microsoft.portable-executable;application/x-msdownload;'
+
+    # GIO 只在扩展名的候选类型中按内容匹配。保留 Windows 默认类型，让脚本能按 shebang 识别。
+    mkdir -p "$out/share/mime/packages"
+    cat > "$out/share/mime/packages/wine-launchers.xml" <<'EOF'
+    <mime-info xmlns="http://www.freedesktop.org/standards/shared-mime-info">
+      <mime-type type="text/x-shellscript"><glob pattern="*.exe" weight="45"/></mime-type>
+      <mime-type type="text/x-python"><glob pattern="*.exe" weight="45"/></mime-type>
+      <mime-type type="text/x-python3"><glob pattern="*.exe" weight="45"/></mime-type>
+    </mime-info>
+    EOF
   '';
   passthru = { inherit desktop tray; };
   inherit (wine) meta;
