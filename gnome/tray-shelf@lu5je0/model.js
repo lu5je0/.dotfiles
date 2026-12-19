@@ -48,6 +48,19 @@ export function endpoint(service, sender) {
     return {bus: bus || sender, path};
 }
 
+// XWayland may report a stale pointer while the pointer is over the Shell panel.
+export function wineMenuPosition(anchor, wmClass, frame) {
+    if (anchor.app !== wmClass?.toLowerCase())
+        return null;
+    const {area, x, y} = anchor;
+    if (frame.width <= 0 || frame.height <= 0 || frame.width > area.width || frame.height > area.height)
+        return null;
+    return {
+        x: Math.max(area.x, Math.min(Math.round(x - frame.width / 2), area.x + area.width - frame.width)),
+        y: Math.max(area.y, Math.min(y, area.y + area.height - frame.height)),
+    };
+}
+
 // Fractional scaling can leave the theme at 1× while Clutter requests 2× textures.
 export function textureSize(iconSize, themeScale, resourceScale) {
     return Math.ceil(iconSize * themeScale * resourceScale);

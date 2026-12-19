@@ -48,7 +48,7 @@
     })
     telegram-desktop
     mpv
-    wineWow64Packages.stable
+    localPackages.wine
     peazip
   ];
 

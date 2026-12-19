@@ -5,8 +5,19 @@ import {pathToFileURL} from 'node:url';
 const src = process.env.EXTENSION_DIR
     ? pathToFileURL(process.env.EXTENSION_DIR + '/')
     : new URL('../tray-shelf@lu5je0/', import.meta.url);
-const {destination, endpoint, gridDestination, menuLabel, move, pixmap, textureSize} =
+const {destination, endpoint, gridDestination, menuLabel, move, pixmap, textureSize, wineMenuPosition} =
     await import(new URL('model.js', src));
+
+test('Wine tray menus use stage coordinates and stay inside the work area', () => {
+    const area = {x: 0, y: 32, width: 2304, height: 1264};
+    const anchor = {app: 'adrive.exe', x: 2119, y: 32, area};
+    const menu = {width: 201, height: 372};
+    assert.deepEqual(wineMenuPosition(anchor, 'aDrive.exe', menu), {x: 2019, y: 32});
+    assert.equal(wineMenuPosition(anchor, 'other.exe', menu), null);
+    assert.equal(wineMenuPosition(anchor, 'adrive.exe', {width: 0, height: 0}), null);
+    const edge = {...anchor, x: -20, y: 900, area: {x: -1280, y: 32, width: 1280, height: 992}};
+    assert.deepEqual(wineMenuPosition(edge, 'adrive.exe', menu), {x: -201, y: 652});
+});
 
 test('service names and object paths resolve to distinct SNI endpoints', () => {
     assert.deepEqual(endpoint('org.example.Test', ':1.2'),

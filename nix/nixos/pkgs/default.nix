@@ -26,6 +26,7 @@ commonPkgs
   tray-shelf = pkgs.callPackage ./tray-shelf { };
   wechat = pkgs.callPackage ./wechat { };
   window-decorations = pkgs.callPackage ./window-decorations { };
+  wine = pkgs.callPackage ./wine { };
   wps = pkgs.callPackage ./wps { };
   yahei = pkgs.vista-fonts-chs;
 }

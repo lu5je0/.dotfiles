@@ -31,6 +31,8 @@ Rust 采样服务维护历史数据，按需启动与 macOS 共用的 GPUI 弹�
 
 `tray-shelf@lu5je0/` 是 GNOME 51 的独立托盘扩展，自己提供 `org.kde.StatusNotifierWatcher`。
 仅管理 StatusNotifierItem，不接管其他 Shell 扩展的按钮或旧式 XEmbed 图标。不要与 AppIndicator 同时启用。
+本地 Wine 包将 Windows 托盘图标发布为带 `XWine` 标记的 StatusNotifierItem。
+右键后 800 毫秒内，扩展将同名应用新映射的无边框、不可调整大小、跳过任务栏的 X11 普通窗口定位到图标下方。
 NixOS 通过 `nix/nixos/pkgs/tray-shelf/` 打包并默认启用。自定义过扩展列表时，重建系统并重新登录后执行
 `gnome-extensions enable tray-shelf@lu5je0`。
 
@@ -41,7 +43,7 @@ NixOS 通过 `nix/nixos/pkgs/tray-shelf/` 打包并默认启用。自定义过�
   应用顺序和收纳状态保存在本机 GSettings 的 `layout`，同 ID 多实例共享设置。
   `~/.dotfiles/gnome/tray-shelf@lu5je0/config.ini` 的 `[tray-shelf]` 只保存图标替换表 `icons`。
   没有该源码目录时图标替换也使用本机 GSettings。Nix 打包排除个人配置文件。
-- `node gnome/tests/tray-shelf.test.mjs` 验证排序、拖放及图像转换。
+- `node gnome/tests/tray-shelf.test.mjs` 验证排序、拖放、菜单定位及图像转换。
   `dbus-run-session -- gjs -m gnome/tests/tray-watcher.js` 在独立总线上测试注册和生命周期。
   `nix build .#tray-shelf --no-link` 同时运行两组测试。
 

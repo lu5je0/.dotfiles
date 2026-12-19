@@ -1,5 +1,6 @@
 import Clutter from 'gi://Clutter';
 import GLib from 'gi://GLib';
+import Meta from 'gi://Meta';
 import St from 'gi://St';
 
 import {Extension} from 'resource:///org/gnome/shell/extensions/extension.js';
@@ -12,7 +13,7 @@ import {Watcher} from './watcher.js';
 import {AppMenu} from './menu.js';
 import {trayIcon} from './icons.js';
 import {traySettings} from './settings.js';
-import {destination, gridDestination, move, textureSize} from './model.js';
+import {destination, gridDestination, move, textureSize, wineMenuPosition} from './model.js';
 
 const ICON_SIZE = 16;
 const COLUMNS = 5;
@@ -56,6 +57,21 @@ export default class TrayShelf extends Extension {
         this._settings.icons.connectObject('changed::icons', () => {
             for (const entry of this._entries.values())
                 this._paint(entry);
+        }, this._arrow);
+        global.window_manager.connectObject('map', (_wm, actor) => {
+            const anchor = this._wineMenu;
+            if (!anchor || GLib.get_monotonic_time() > anchor.until)
+                return;
+            const win = actor.get_meta_window();
+            if (win.get_client_type() !== Meta.WindowClientType.X11 ||
+                win.get_window_type() !== Meta.WindowType.NORMAL || !win.is_skip_taskbar() ||
+                win.decorated || win.allows_resize() || !win.allows_move())
+                return;
+            const pos = wineMenuPosition(anchor, win.get_wm_class(), win.get_frame_rect());
+            if (pos) {
+                this._wineMenu = null;
+                win.move_frame(false, pos.x, pos.y);
+            }
         }, this._arrow);
         this._arrange();
     }
@@ -134,7 +150,18 @@ export default class TrayShelf extends Extension {
         const {item, button, hidden} = entry;
         const [x, y] = global.get_pointer();
         const coords = new GLib.Variant('(ii)', [x, y]);
-        const parentMenu = hidden && mouse === Clutter.BUTTON_SECONDARY ? this._arrow.menu : null;
+        this._wineMenu = null;
+        if (mouse === Clutter.BUTTON_SECONDARY && item.props.XWine && !item.props.Menu) {
+            const [left, top] = button.get_transformed_position();
+            const [width, height] = button.get_transformed_size();
+            this._wineMenu = {
+                app: entry.id.toLowerCase(), until: GLib.get_monotonic_time() + 800000,
+                area: Main.layoutManager.getWorkAreaForMonitor(Main.layoutManager.primaryIndex),
+                x: Math.round(left + width / 2), y: Math.round(top + height),
+            };
+        }
+        const parentMenu = hidden && mouse === Clutter.BUTTON_SECONDARY && !this._wineMenu
+            ? this._arrow.menu : null;
         if (!parentMenu)
             this._arrow.menu.close({animate: false});
         this._appMenu?.destroy();
@@ -282,6 +309,7 @@ export default class TrayShelf extends Extension {
     }
 
     disable() {
+        this._wineMenu = null;
         this._watcher?.destroy();
         this._endDrag();
         this._appMenu?.destroy();

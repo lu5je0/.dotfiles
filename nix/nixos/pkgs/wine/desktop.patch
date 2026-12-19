@@ -1,0 +1,234 @@
+--- a/programs/explorer/desktop.c
++++ b/programs/explorer/desktop.c
+@@ -40,7 +40,7 @@
+ #define DESKTOP_CLASS_ATOM ((LPCWSTR)MAKEINTATOM(32769))
+ #define DESKTOP_ALL_ACCESS 0x01ff
+
+-static const WCHAR default_driver[] = L"mac,x11,wayland";
++static const WCHAR default_driver[] = L"x11";
+
+ static BOOL using_root = TRUE;
+
+--- a/programs/explorer/systray.c
++++ b/programs/explorer/systray.c
+@@ -27,6 +27,8 @@
+
+ #include <wine/debug.h>
+ #include <wine/list.h>
++#include <wine/unixlib.h>
++#include "tray.h"
+
+ #include "explorer_private.h"
+ #include "resource.h"
+@@ -385,6 +387,49 @@
+     if (balloon_icon == icon) set_balloon_position( icon );
+ }
+
++static BOOL use_sni;
++
++static DWORD WINAPI tray_events( void *param )
++{
++    struct tray_click click;
++
++    while (!WINE_UNIX_CALL( TRAY_WAIT, &click ))
++    {
++        HWND window = ULongToHandle( click.window );
++        POINT pt = {click.x, click.y};
++        GetCursorPos( &pt );
++        ScreenToClient( window, &pt );
++        PostMessageW( window, click.message, 0, MAKELPARAM( pt.x, pt.y ) );
++        PostMessageW( window, click.message + 1, 0, MAKELPARAM( pt.x, pt.y ) );
++    }
++    return 0;
++}
++
++static void publish_icon( struct icon *icon, const DWORD *pixels )
++{
++    struct tray_update data = { .window = HandleToULong(icon->window) };
++    DWORD pid, len = MAX_PATH;
++    HANDLE process;
++    WCHAR path[MAX_PATH], *name;
++    int x, y;
++
++    GetWindowThreadProcessId( icon->owner, &pid );
++    if ((process = OpenProcess( PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid )))
++    {
++        if (QueryFullProcessImageNameW( process, 0, path, &len ))
++        {
++            name = wcsrchr( path, '\\' );
++            WideCharToMultiByte( CP_UTF8, 0, name ? name + 1 : path, -1, data.app, sizeof(data.app), NULL, NULL );
++        }
++        CloseHandle( process );
++    }
++    WideCharToMultiByte( CP_UTF8, 0, icon->tiptext, -1, data.title, sizeof(data.title), NULL, NULL );
++    for (y = 0; y < TRAY_SIZE; y++)
++        for (x = 0; x < TRAY_SIZE; x++)
++            data.pixels[y * TRAY_SIZE + x] = pixels[(TRAY_SIZE - 1 - y) * TRAY_SIZE + x];
++    WINE_UNIX_CALL( TRAY_UPDATE, &data );
++}
++
+ static void paint_layered_icon( struct icon *icon )
+ {
+     BLENDFUNCTION blend = {AC_SRC_OVER, 0, 255, AC_SRC_ALPHA};
+@@ -404,6 +449,7 @@
+     GetWindowRect( icon->window, &rc );
+     size.cx = rc.right - rc.left;
+     size.cy = rc.bottom - rc.top;
++    if (use_sni) width = height = size.cx = size.cy = TRAY_SIZE;
+     pos.x = (size.cx - width) / 2;
+     pos.y = (size.cy - height) / 2;
+
+@@ -452,7 +498,8 @@
+         DeleteObject( mask );
+     }
+
+-    UpdateLayeredWindow( icon->window, 0, NULL, NULL, hdc, NULL, 0, &blend, ULW_ALPHA );
++    if (use_sni) publish_icon( icon, color_bits );
++    else UpdateLayeredWindow( icon->window, 0, NULL, NULL, hdc, NULL, 0, &blend, ULW_ALPHA );
+ done:
+     free( info );
+     if (hdc) DeleteDC( hdc );
+@@ -640,6 +687,14 @@
+
+     if (icon->display != ICON_DISPLAY_HIDDEN) return;  /* already displayed */
+
++    if (use_sni)
++    {
++        icon->display = ICON_DISPLAY_DOCKED;
++        icon->layered = TRUE;
++        paint_layered_icon( icon );
++        return;
++    }
++
+     if (enable_dock)
+     {
+         DWORD old_exstyle = GetWindowLongW( icon->window, GWL_EXSTYLE );
+@@ -671,6 +726,14 @@
+
+     if (icon->display == ICON_DISPLAY_HIDDEN) return;  /* already hidden */
+
++    if (use_sni)
++    {
++        UINT window = HandleToULong( icon->window );
++        WINE_UNIX_CALL( TRAY_REMOVE, &window );
++        icon->layered = FALSE;
++        icon->display = ICON_DISPLAY_HIDDEN;
++        return;
++    }
+     if (enable_dock && NtUserMessageCall( icon->window, WINE_SYSTRAY_DOCK_REMOVE, 0, 0,
+                                           NULL, NtUserSystemTrayCall, FALSE ))
+     {
+@@ -724,6 +787,7 @@
+     {
+         lstrcpynW( icon->tiptext, nid->szTip, ARRAY_SIZE( icon->tiptext ));
+         update_tooltip_text( icon );
++        if (use_sni && icon->layered) paint_layered_icon( icon );
+     }
+     if (nid->uFlags & NIF_INFO && nid->cbSize >= NOTIFYICONDATAA_V2_SIZE)
+     {
+@@ -1255,7 +1319,15 @@
+         SIZE size = get_window_size();
+         tray_window = CreateWindowExW( 0, shell_traywnd_class.lpszClassName, L"", WS_CAPTION | WS_SYSMENU,
+                                        CW_USEDEFAULT, CW_USEDEFAULT, size.cx, size.cy, 0, 0, 0, 0 );
+-        NtUserMessageCall( tray_window, WINE_SYSTRAY_DOCK_INIT, 0, 0, NULL, NtUserSystemTrayCall, FALSE );
++        if (enable_dock && !__wine_init_unix_call() && !WINE_UNIX_CALL( TRAY_INIT, NULL ))
++        {
++            HANDLE thread = CreateThread( NULL, 0, tray_events, NULL, 0, NULL );
++            if (thread)
++            {
++                CloseHandle( thread );
++                use_sni = TRUE;
++            }
++        }
+     }
+
+     if (!tray_window)
+--- a/dlls/win32u/sysparams.c
++++ b/dlls/win32u/sysparams.c
+@@ -25,6 +25,7 @@
+ #endif
+
+ #include <pthread.h>
++#include <stdlib.h>
+ #include <assert.h>
+
+ #include "ntstatus.h"
+@@ -5890,6 +5891,11 @@
+         }
+     }
+     if (!system_dpi) system_dpi = USER_DEFAULT_SCREEN_DPI;
++    if (getenv( "WINE_X11_DPI" ))
++    {
++        int dpi = atoi( getenv( "WINE_X11_DPI" ));
++        if (dpi >= 48 && dpi <= 480) system_dpi = dpi;
++    }
+
+     /* FIXME: what do the DpiScalingVer flags mean? */
+     get_dword_entry( (union sysparam_all_entry *)&entry_DPISCALINGVER, 0, &dpi_scaling, 0 );
+--- a/dlls/win32u/font.c
++++ b/dlls/win32u/font.c
+@@ -4778,6 +4778,11 @@
+         NtClose( key );
+     }
+     if (!dpi) dpi = 96;
++    if (getenv( "WINE_X11_DPI" ))
++    {
++        int value = atoi( getenv( "WINE_X11_DPI" ));
++        if (value >= 48 && value <= 480) dpi = value;
++    }
+
+     font_gamma_ramp.gamma = gamma;
+     TRACE( "gamma %d screen dpi %u\n", font_gamma_ramp.gamma, dpi );
+@@ -6774,6 +6779,14 @@
+     reorder_font_list();
+     load_gdi_font_subst();
+     load_gdi_font_replacements();
++    if (!find_family_from_any_name( u"Noto Sans CJK SC" ))
++        add_family_replacement( u"Noto Sans CJK SC", u"Microsoft YaHei" );
++    if (!find_family_from_any_name( u"Microsoft YaHei UI" ))
++        add_family_replacement( u"Microsoft YaHei UI", u"Microsoft YaHei" );
++    if (!find_family_from_any_name( u"PingFang SC" ))
++        add_family_replacement( u"PingFang SC", u"Microsoft YaHei" );
++    if (!find_family_from_any_name( u"SimSun" ))
++        add_family_replacement( u"SimSun", u"Microsoft YaHei" );
+     load_system_links();
+     dump_gdi_font_list();
+     dump_gdi_font_subst();
+--- a/dlls/win32u/freetype.c
++++ b/dlls/win32u/freetype.c
+@@ -1024,6 +1024,8 @@
+     int ret;
+
+     if (num_faces) *num_faces = 0;
++    /* Wine loads only the Thin instance of this variable collection. */
++    if (unix_name && strstr( unix_name, "/NotoSansCJK-VF.otf.ttc" )) return 0;
+
+     if (!(unix_face = unix_face_create( unix_name, data_ptr, data_size, face_index, flags )))
+         return 0;
+--- a/dlls/dwrite/font.c
++++ b/dlls/dwrite/font.c
+@@ -3343,7 +3343,9 @@
+
+     TRACE("%p, %s, %p, %p.\n", iface, debugstr_w(name), index, exists);
+
+-    *index = collection_find_family(collection, name);
++    /* Chromium also asks for a family directly, bypassing GDI. */
++    *index = !wcsicmp(name, L"Noto Sans CJK SC") ? collection_find_family(collection, L"Microsoft YaHei") : ~0u;
++    if (*index == ~0u) *index = collection_find_family(collection, name);
+     *exists = *index != ~0u;
+     return S_OK;
+ }
+@@ -4842,7 +4844,13 @@
+     }
+
+     if (set->is_system)
++    {
++        static const WCHAR * const aliases[] = {L"PingFang SC", L"Microsoft YaHei UI", L"SimSun"};
+         fontcollection_add_replacements(collection);
++        for (i = 0; i < ARRAY_SIZE(aliases); ++i)
++            if (collection_find_family(collection, aliases[i]) == ~0u)
++                fontcollection_add_replacement(collection, aliases[i], L"Microsoft YaHei");
++    }
+
+     hr = IDWriteFontCollection3_QueryInterface(&collection->IDWriteFontCollection3_iface, riid, ret);
+     IDWriteFontCollection3_Release(&collection->IDWriteFontCollection3_iface);
