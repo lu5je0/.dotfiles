@@ -17,8 +17,9 @@ function M.format_line(indent, id, name, expanded)
   return line
 end
 
--- Returns id (or nil), name, depth, is_dir, expanded (nil for legacy lines).
-function M.parse_line(line)
+-- A fold version occupies the same fixed-width slot as an ordinary id.
+-- Pass the session's fold table when the caller needs the underlying id.
+function M.parse_line(line, folds)
   local indent = line:match('^(%s*)')
   local depth = math.floor(#indent / 2)
   local rest = line:sub(#indent + 1)
@@ -38,7 +39,8 @@ function M.parse_line(line)
   local expanded
   if marker == '+' then expanded = true end
   if marker == '-' then expanded = false end
-  return id, name, depth, is_dir, expanded
+  local fold = folds and folds[id]
+  return fold and fold.id or id, name, depth, is_dir, expanded, fold and id or nil
 end
 
 return M

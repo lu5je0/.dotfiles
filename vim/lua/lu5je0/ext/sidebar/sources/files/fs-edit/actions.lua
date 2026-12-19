@@ -2,6 +2,8 @@
 -- (execute_actions) for the create/delete/move/copy lists produced by
 -- model.diff(). Knows nothing about buffers or the working tree.
 local fmt = require('lu5je0.ext.sidebar.sources.files.fs-edit.format')
+local safety = require('lu5je0.ext.sidebar.sources.files.fs-edit.safety')
+local publish = require('lu5je0.ext.sidebar.sources.files.fs-edit.publish')
 local core_buffers = require('lu5je0.core.buffers')
 
 local M = {}
@@ -42,6 +44,8 @@ function M.add_implicit_creates(actions, root_dir)
   for _, a in ipairs(actions) do
     if a.name == 'create' and vim.endswith(a.dst, '/') then
       existing_dirs[a.dst:sub(1, -2)] = true
+    elseif a.name == 'move' or a.name == 'copy' then
+      existing_dirs[a.dst] = true
     end
   end
   local added = {}
@@ -67,70 +71,41 @@ local function strip_trailing_slash(p)
   return p
 end
 
-local function do_rename(src, dst)
-  local ok, err, name = vim.uv.fs_rename(src, dst)
-  if ok then return true end
-  if name == 'EXDEV' then
-    local res = vim.fn.system({ 'cp', '-a', src, dst })
-    if vim.v.shell_error ~= 0 then
-      return false, res
-    end
-    if vim.fn.delete(src, 'rf') ~= 0 then
-      return false, 'could not remove source after copying: ' .. src
-    end
-    return true
-  end
-  return false, err
-end
-
 function M.plan_actions(actions)
   local function strip(p) return strip_trailing_slash(p) end
-  local expanded = {}
-  do
-    local move_by_src = {}
-    for _, a in ipairs(actions) do
-      if a.name == 'move' and a.src then
-        move_by_src[strip(a.src)] = a
+  -- Each destination has one writer. Follow those edges backwards through
+  -- consumed names. A swap may include a copy when its source also moves
+  -- to a third location. Stage that source once for both reads.
+  local writer, mover, visited, staged = {}, {}, {}, {}
+  for _, a in ipairs(actions) do
+    if a.name == 'move' or a.name == 'copy' then writer[strip(a.dst)] = a end
+    if a.name == 'move' then mover[strip(a.src)] = a end
+  end
+  for i, a in ipairs(actions) do
+    if (a.name == 'move' or a.name == 'copy') and not visited[a] then
+      local edge = a
+      while edge and not visited[edge] do
+        visited[edge] = i
+        local src = strip(edge.src)
+        edge = mover[src] and writer[src]
+      end
+      if edge and visited[edge] == i and strip(edge.src) ~= strip(edge.dst) then
+        local src = strip(edge.src)
+        local move = mover[src]
+        local tmp = src .. '.fs-edit-swap-' .. i
+        local stage = { name = 'move', src = src, dst = tmp, _provides_tmp = tmp, _moved_parent = move._moved_parent }
+        staged[move], staged[edge] = stage, stage
       end
     end
-    local handled = {}
-    for i, a in ipairs(actions) do
-      if a.name == 'move' and a.src and not handled[a] then
-        -- Follow the dst->src chain; if it loops back to `a` we have a move
-        -- cycle (A<->B swap is the length-2 case). Break it by staging a.src
-        -- through a temp name: stage1 frees a.src, the rest of the cycle can
-        -- then proceed, and stage2 fills the last vacated dst.
-        local chain = { a }
-        local in_chain = { [a] = true }
-        local cur = a
-        while true do
-          local nxt = move_by_src[strip(cur.dst)]
-          if not nxt or in_chain[nxt] then break end
-          chain[#chain + 1] = nxt
-          in_chain[nxt] = true
-          cur = nxt
-        end
-        if move_by_src[strip(cur.dst)] == a and #chain > 1 then
-          local tmp = strip(a.src) .. '.fs-edit-swap-' .. i
-          local stage1 = { name = 'move', src = a.src, dst = tmp }
-          stage1._provides_tmp = tmp
-          local stage2 = { name = 'move', src = tmp, dst = a.dst }
-          stage2._after_action = chain[#chain]
-          expanded[#expanded + 1] = stage1
-          for k = 2, #chain do
-            expanded[#expanded + 1] = chain[k]
-            handled[chain[k]] = true
-          end
-          expanded[#expanded + 1] = stage2
-          handled[a] = true
-        else
-          expanded[#expanded + 1] = a
-          handled[a] = true
-        end
-      elseif not handled[a] then
-        expanded[#expanded + 1] = a
-        handled[a] = true
-      end
+  end
+  local expanded = {}
+  for _, a in ipairs(actions) do
+    local stage = staged[a]
+    if stage then
+      if a.name == 'move' then expanded[#expanded + 1] = stage end
+      expanded[#expanded + 1] = { name = a.name, src = stage.dst, dst = a.dst, _after_action = stage, _moved_parent = a._moved_parent }
+    else
+      expanded[#expanded + 1] = a
     end
   end
 
@@ -178,7 +153,13 @@ function M.plan_actions(actions)
     for j = 1, n do
       if i ~= j then
         local a, b = nodes[i], nodes[j]
-        if a.reads and b.consumes and covers(b.consumes, a.reads) then
+        -- During a directory swap a child reads the incoming directory,
+        -- not the one that is vacating the same path.
+        if covers(b.consumes, a.reads) and not covers(b.consumes, a.action._moved_parent) then
+          add_edge(i, j)
+        end
+        -- A bulk copy reads the original subtree, before any edits inside it.
+        if a.action.name == 'copy' and (strict_ancestor(a.reads, b.writes) or strict_ancestor(a.reads, b.consumes)) then
           add_edge(i, j)
         end
         if a.writes and b.writes and strict_ancestor(a.writes, b.writes) then
@@ -230,11 +211,75 @@ function M.plan_actions(actions)
   return ordered
 end
 
-function M.execute_actions(actions)
+local function same_entry(a, b)
+  return a and b and a.ino and a.dev == b.dev and a.ino == b.ino
+end
+
+-- A moved relative symlink may now point at an unrelated tree. Check
+-- ancestors of affected reads and writes, never dereference the leaf.
+local function redirected(ordered, i, path)
+  for parent in vim.fs.parents(path) do
+    local old = safety.before(ordered, i, parent, true)
+    if not old or old == parent then break end
+    local link = vim.uv.fs_readlink(old)
+    if link then
+      local target = link:sub(1, 1) == '/' and link or vim.fs.dirname(parent) .. '/' .. link
+      local original = safety.before(ordered, i, vim.fs.normalize(target, { expand_env = false }), true)
+      if not original or not same_entry(vim.uv.fs_stat(old), vim.uv.fs_stat(original)) then return true end
+    end
+  end
+  return false
+end
+
+local function stat_before(ordered, i, path)
+  local origin, kind = safety.before(ordered, i, path)
+  if kind then return { type = kind } end
+  if origin then return vim.uv.fs_lstat(origin), origin ~= path and redirected(ordered, i, path) end
+end
+
+local function case_rename(action, src, dst)
+  return action.name == 'move' and action.src:lower() == action.dst:lower()
+    and same_entry(src, dst)
+end
+
+function M.detect_conflicts(ordered)
+  local conflicts, missing = {}, {}
+  for i, action in ipairs(ordered) do
+    local src, changed
+    if action.src then
+      src, changed = stat_before(ordered, i, action.src)
+      if changed or not src then conflicts[action] = true end
+      if not src then missing[action] = true end
+    end
+    if action.dst then
+      local path = strip_trailing_slash(action.dst)
+      local dst, redirected_dst = stat_before(ordered, i, path)
+      local mkdir = action.name == 'create' and vim.endswith(action.dst, '/')
+      if redirected_dst or (dst and not (mkdir and dst.type == 'directory') and not case_rename(action, src, dst)) then
+        conflicts[action] = true
+      end
+    end
+  end
+  return conflicts, missing
+end
+
+function M.execute_actions(actions, verify)
   local ordered, plan_err = M.plan_actions(actions)
   if not ordered then
     vim.notify('fs-edit: save aborted: ' .. plan_err .. '. Split the operation into smaller saves.', vim.log.levels.ERROR)
     return false
+  end
+  local conflicts = M.detect_conflicts(ordered)
+  if next(conflicts) then
+    vim.notify('fs-edit: save aborted: destination exists, source missing or symlink target changed', vim.log.levels.ERROR)
+    return false
+  end
+  if verify then
+    local ok, err = verify(ordered)
+    if not ok then
+      vim.notify('fs-edit: save aborted: ' .. err, vim.log.levels.ERROR)
+      return false
+    end
   end
   local function strip(p) return strip_trailing_slash(p) end
 
@@ -242,6 +287,13 @@ function M.execute_actions(actions)
   local n = #ordered
   while i <= n do
     local action = ordered[i]
+    if action.name == 'move' or action.name == 'copy' then
+      local dst = vim.uv.fs_lstat(action.dst)
+      if dst and not case_rename(action, vim.uv.fs_lstat(action.src), dst) then
+        vim.notify('fs-edit: destination exists: ' .. action.dst, vim.log.levels.ERROR)
+        return false
+      end
+    end
     if action.name == 'create' then
       if vim.endswith(action.dst, '/') then
         if vim.fn.mkdir(action.dst:sub(1, -2), 'p') == 0 then
@@ -251,7 +303,7 @@ function M.execute_actions(actions)
       else
         local parent = vim.fs.dirname(action.dst)
         vim.fn.mkdir(parent, 'p')
-        local fd = vim.uv.fs_open(action.dst, 'w', 420)
+        local fd = vim.uv.fs_open(action.dst, 'wx', 420)
         if fd then
           vim.uv.fs_close(fd)
         else
@@ -292,7 +344,7 @@ function M.execute_actions(actions)
       if not vim.uv.fs_stat(new_parent) then
         vim.fn.mkdir(new_parent, 'p')
       end
-      local ok, err = do_rename(src, dst)
+      local ok, err = publish.move(src, dst)
       if ok then
         rename_bufs(src, dst)
       else
@@ -307,9 +359,9 @@ function M.execute_actions(actions)
       if not vim.uv.fs_stat(new_parent) then
         vim.fn.mkdir(new_parent, 'p')
       end
-      local res = vim.fn.system({ 'cp', '-a', src, dst })
-      if vim.v.shell_error ~= 0 then
-        vim.notify('fs-edit: copy failed: ' .. tostring(res), vim.log.levels.ERROR)
+      local ok, err = publish.copy(src, dst)
+      if not ok then
+        vim.notify('fs-edit: copy failed: ' .. tostring(err), vim.log.levels.ERROR)
         return false
       end
       i = i + 1
