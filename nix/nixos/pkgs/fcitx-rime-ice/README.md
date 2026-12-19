@@ -1,4 +1,4 @@
-# Fcitx5 Rime
+# fcitx-rime-ice
 
 独立的 Rime 插件包，包含雾凇拼音的方案、词库、Lua、OpenCC 数据，
 以及 `ime/rime/` 中的 Linux 个人配置和 `ime/themes/` 的微信主题。
@@ -8,7 +8,7 @@ Fcitx5、librime（含 Lua 插件）与雾凇拼音均由根 flake 锁定的 Nix
 安装到用户 profile：
 
 ```sh
-nix profile add path:$HOME/.dotfiles#fcitx5-rime
+nix profile add path:$HOME/.dotfiles#fcitx-rime-ice
 ```
 
 安装后重新登录，让会话的 `XDG_DATA_DIRS` 包含用户 profile 的 `share`，
@@ -19,7 +19,7 @@ nix profile add path:$HOME/.dotfiles#fcitx5-rime
 
 ```nix
 i18n.inputMethod.fcitx5.addons = [
-  (pkgs.callPackage ../pkgs/fcitx5-rime { })
+  (pkgs.callPackage ../pkgs/fcitx-rime-ice { })
 ];
 ```
 
@@ -27,7 +27,7 @@ i18n.inputMethod.fcitx5.addons = [
 在 `python3 ~/.dotfiles/setup.py` 中选择 `fcitx5`，将 `ime/fcitx5/` 整目录链接为
 `~/.config/fcitx5`。Fcitx5 设置界面的修改仍写回 dotfiles；
 改这部分无需重建 Rime 包。`ime/rime/` 的配置则在修改后运行
-`nix profile upgrade fcitx5-rime`，再执行「重新部署」。
+`nix profile upgrade fcitx-rime-ice`，再执行「重新部署」。
 用户词频、学习数据和部署产物继续写入 `~/.local/share/fcitx5/rime`。
 该目录内同名的旧方案、词库链接和配置会优先于包内文件；使用过旧脚本时，
 先备份，再移走需要改由 Nix 管理的同名文件，保留用户词库、学习数据。
@@ -38,4 +38,4 @@ i18n.inputMethod.fcitx5.addons = [
 不由插件包写入；NixOS 的 Fcitx5 模块负责框架与会话集成。
 macOS 的 Squirrel 配置保留在 `ime/rime/squirrel.custom.yaml`，本包仅支持 Linux。
 
-更新依赖时更新根 flake 的 Nixpkgs，再执行 `nix profile upgrade fcitx5-rime`。
+更新依赖时更新根 flake 的 Nixpkgs，再执行 `nix profile upgrade fcitx-rime-ice`。

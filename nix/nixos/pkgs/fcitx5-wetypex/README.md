@@ -5,7 +5,7 @@
 原版运行时由上游包按固定 URL 和哈希从 GitHub Release 获取，未复制到 dotfiles。
 
 所有导入 `profiles/desktop.nix` 的 NixOS 主机默认安装 WeTypeX，Fcitx5 默认输入法列表包含 WeTypeX 和英文键盘，不默认安装 Rime。
-Rime 作为可选包导出为 `.#fcitx5-rime`；需要时可自行加入 Fcitx5 addons 和输入法列表。
+Rime 作为可选包导出为 `.#fcitx-rime-ice`；需要时可自行加入 Fcitx5 addons 和输入法列表。
 
 单独安装到用户 profile：
 

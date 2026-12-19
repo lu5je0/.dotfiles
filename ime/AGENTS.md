@@ -11,8 +11,8 @@ fcitx5 / Squirrel + Rime（雾凇拼音）的全部配置集中在本目录。
 - `environment.d/`、`autostart/`、`fontconfig/`：非 NixOS 环境可参考的桌面配置；
   使用时逐文件接入对应 XDG 目录。
 
-Linux 独立包定义在 `nix/nixos/pkgs/fcitx5-rime/default.nix`，
-通过 `.#fcitx5-rime` 导出，使用方法见同目录 `README.md`。
+Linux 独立包定义在 `nix/nixos/pkgs/fcitx-rime-ice/default.nix`，
+通过 `.#fcitx-rime-ice` 导出，使用方法见同目录 `README.md`。
 Nixpkgs 的 `rime-ice` 提供雾凇拼音、词库、Lua 和 OpenCC 数据，版本与哈希由根 flake 的
 Nixpkgs 输入固定。包恢复上游 `default.yaml`，再叠加 `rime/` 下的 Linux 个人配置。
 不在用户目录下载依赖，也不提供输入法安装脚本；setup.py 的 `fcitx5` 模块只链接 Fcitx5 用户配置。

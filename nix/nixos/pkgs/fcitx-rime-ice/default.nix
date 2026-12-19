@@ -19,6 +19,8 @@ let
   '';
 in
 (fcitx5-rime.override { rimeDataPkgs = [ rimeData ]; }).overrideAttrs (old: {
+  pname = "fcitx-rime-ice";
+
   postInstall = (old.postInstall or "") + ''
     # 用户 profile 的 lib/fcitx5 不在系统 Fcitx wrapper 的插件搜索路径里。
     substituteInPlace "$out/share/fcitx5/addon/rime.conf" \
