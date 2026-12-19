@@ -8,7 +8,7 @@
  #include <gio/gio.h>
  #include <gtk/gtk.h>
  #include <math.h>
-@@ -69,9 +70,15 @@
+@@ -69,9 +70,16 @@
    freerdp      *freerdp_session;
 
    GtkWidget    *display;
@@ -20,12 +20,13 @@
 +  int last_width, last_height;
    gboolean scaling;
 +  GdkRectangle monitor_geometry;
-+  double monitor_scale;
++  double pixel_scale;
++  double content_scale;
 +  guint last_desktop_scale;
    double scale;
    double offset_x;
    double offset_y;
-@@ -173,10 +180,6 @@
+@@ -173,10 +181,6 @@
      cairo_surface_t *surface;
      cairo_t *cairo;
 
@@ -36,14 +37,14 @@
      /* Scale the source image according to current settings. */
      surface = cairo_image_surface_create (CAIRO_FORMAT_ARGB32, w, h);
      cairo = cairo_create (surface);
-@@ -348,148 +351,213 @@
+@@ -348,148 +352,234 @@
    return gdk_visual_get_depth (visual);
  }
 
-+/* GTK 3 rounds the Wayland buffer scale up. Mutter's logical monitor
-+ * scale maps the viewport to physical pixels (e.g. 2304 * 5/3 = 3840). */
++/* Under native-resolution XWayland, GTK already uses the X11 pixel grid.
++ * Mutter exposes the fractional UI scale separately for clients' DPI. */
 +static double
-+monitor_scale (GdkDisplay *display, const GdkRectangle *geometry, int fallback)
++content_scale (GdkDisplay *display, const GdkRectangle *geometry, int fallback)
 +{
 +  g_autoptr(GDBusConnection) bus = NULL;
 +  g_autoptr(GVariant) state = NULL;
@@ -52,12 +53,31 @@
 +  gint x, y;
 +  double scale;
 +
-+  if (!GDK_IS_WAYLAND_DISPLAY (display))
-+    return fallback;
-+
 +  bus = g_bus_get_sync (G_BUS_TYPE_SESSION, NULL, NULL);
 +  if (!bus)
 +    return fallback;
++
++  if (!GDK_IS_WAYLAND_DISPLAY (display)) {
++    g_autoptr(GVariant) value = NULL;
++
++    state = g_dbus_connection_call_sync (bus, "org.gnome.Mutter.X11",
++                                         "/org/gnome/Mutter/X11",
++                                         "org.freedesktop.DBus.Properties", "Get",
++                                         g_variant_new ("(ss)", "org.gnome.Mutter.X11",
++                                                        "ContentScalingFactor"),
++                                         G_VARIANT_TYPE ("(v)"), G_DBUS_CALL_FLAGS_NO_AUTO_START,
++                                         500, NULL, NULL);
++    if (!state)
++      return fallback;
++
++    g_variant_get (state, "(v)", &value);
++    if (g_variant_is_of_type (value, G_VARIANT_TYPE_DOUBLE)) {
++      scale = g_variant_get_double (value);
++      if (scale > 0)
++        return scale;
++    }
++    return fallback;
++  }
 +
 +  state = g_dbus_connection_call_sync (bus, "org.gnome.Mutter.DisplayConfig",
 +                                       "/org/gnome/Mutter/DisplayConfig",
@@ -88,6 +108,38 @@
 +  GdkWindow *window = gtk_widget_get_window (toplevel);
 +  GdkMonitor *monitor;
 +  GdkRectangle geometry;
++
++  if (!window)
++    return;
++
++  monitor = gdk_display_get_monitor_at_window (display, window);
++  if (!monitor)
++    return;
++
++  gdk_monitor_get_geometry (monitor, &geometry);
++  /* Avoid a synchronous bus call on every window resize. */
++  if (!gdk_rectangle_equal (&geometry, &priv->monitor_geometry)) {
++    int buffer_scale = gdk_monitor_get_scale_factor (monitor);
++    priv->monitor_geometry = geometry;
++    priv->content_scale = content_scale (display, &geometry, buffer_scale);
++    priv->pixel_scale = GDK_IS_WAYLAND_DISPLAY (display) ? priv->content_scale : buffer_scale;
++  }
++}
++
++/* Windows RDP desktopscalefactor presets, independent of pixel resolution. */
++static guint
++desktop_scale_factor (double scale)
++{
++  static const guint presets[] = { 100, 125, 150, 175, 200, 250, 300, 400, 500 };
++  guint nearest = presets[0];
++
++  for (guint i = 1; i < G_N_ELEMENTS (presets); i++) {
++    if (fabs (scale * 100 - presets[i]) < fabs (scale * 100 - nearest))
++      nearest = presets[i];
++  }
++
++  return nearest;
++}
 
 -  if (priv->surface != NULL) {
 -    cairo_surface_mark_dirty (priv->surface);
@@ -111,46 +163,16 @@
 -                                           gdi->height,
 -                                           stride);
 -  cairo_surface_flush (priv->surface);
-+  if (!window)
-+    return;
-+
-+  monitor = gdk_display_get_monitor_at_window (display, window);
-+  if (!monitor)
-+    return;
-+
-+  gdk_monitor_get_geometry (monitor, &geometry);
-+  /* Avoid a synchronous bus call on every window resize. */
-+  if (!gdk_rectangle_equal (&geometry, &priv->monitor_geometry)) {
-+    priv->monitor_geometry = geometry;
-+    priv->monitor_scale = monitor_scale (display, &geometry, gdk_monitor_get_scale_factor (monitor));
-+  }
-+}
-+
-+/* Windows RDP desktopscalefactor presets, independent of pixel resolution. */
-+static guint
-+desktop_scale_factor (double scale)
-+{
-+  static const guint presets[] = { 100, 125, 150, 175, 200, 250, 300, 400, 500 };
-+  guint nearest = presets[0];
-+
-+  for (guint i = 1; i < G_N_ELEMENTS (presets); i++) {
-+    if (fabs (scale * 100 - presets[i]) < fabs (scale * 100 - nearest))
-+      nearest = presets[i];
-+  }
-+
-+  return nearest;
- }
-
 +static void
 +physical_size (FrdpSessionPrivate *priv, int *width, int *height)
 +{
 +  /* RDP display control requires an even width. */
-+  *width = CLAMP (2 * lround (*width * priv->monitor_scale / 2),
++  *width = CLAMP (2 * lround (*width * priv->pixel_scale / 2),
 +                  DISPLAY_CONTROL_MIN_MONITOR_WIDTH, DISPLAY_CONTROL_MAX_MONITOR_WIDTH);
-+  *height = CLAMP (lround (*height * priv->monitor_scale),
++  *height = CLAMP (lround (*height * priv->pixel_scale),
 +                   DISPLAY_CONTROL_MIN_MONITOR_HEIGHT, DISPLAY_CONTROL_MAX_MONITOR_HEIGHT);
-+}
-+
+ }
+
 +/* Keep the transform based on the actual framebuffer, including while
 + * a resize is pending or when the server returns a different size. */
 +static void
@@ -338,7 +360,7 @@
 -                NULL);
 +  update_monitor (priv);
 +  physical_size (priv, &width, &height);
-+  desktop_scale = desktop_scale_factor (priv->monitor_scale);
++  desktop_scale = desktop_scale_factor (priv->content_scale);
 +
 +  /* The framebuffer can lag behind a sent request. Compare with the last
 +   * request, including DPI, even before the server acknowledges it. */
@@ -364,7 +386,7 @@
  }
 
  static void
-@@ -506,23 +574,32 @@
+@@ -506,23 +596,32 @@
  {
    FrdpSession *self = (FrdpSession*) user_data;
 
@@ -411,7 +433,7 @@
 
    frdp_display_set_scaling (FRDP_DISPLAY (self->priv->display), self->priv->scaling);
 
-@@ -604,7 +681,7 @@
+@@ -604,7 +703,7 @@
  {
    FrdpSession *session = user_data;
 
@@ -420,7 +442,7 @@
  }
 
  static void
-@@ -619,6 +696,7 @@
+@@ -619,6 +718,7 @@
      // TODO Touch input redirection
    } else if (strcmp (e->name, DISP_DVC_CHANNEL_NAME) == 0) {
      g_clear_object (&priv->display_control_channel);
@@ -428,7 +450,7 @@
 
      priv->display_control_channel = g_object_new (FRDP_TYPE_CHANNEL_DISPLAY_CONTROL,
                                                    "session", session,
-@@ -661,6 +739,7 @@
+@@ -661,6 +761,7 @@
      // TODO Touch input redirection
    } else if (strcmp (e->name, DISP_DVC_CHANNEL_NAME) == 0) {
      g_clear_object (&priv->display_control_channel);
@@ -436,7 +458,7 @@
    } else if (strcmp (e->name, TSMF_DVC_CHANNEL_NAME) == 0) {
      // TODO Old windows 7 multimedia redirection
    } else if (strcmp (e->name, RDPGFX_DVC_CHANNEL_NAME) == 0) {
-@@ -773,11 +852,9 @@
+@@ -773,11 +874,9 @@
  static gboolean
  frdp_end_paint (rdpContext *context)
  {
@@ -448,7 +470,7 @@
 
    if (gdi->primary->hdc->hwnd->invalid->null)
      return TRUE;
-@@ -787,19 +864,7 @@
+@@ -787,19 +886,7 @@
    w = gdi->primary->hdc->hwnd->invalid->w;
    h = gdi->primary->hdc->hwnd->invalid->h;
 
@@ -469,14 +491,14 @@
 
    return TRUE;
  }
-@@ -849,6 +914,4 @@
+@@ -849,6 +936,4 @@
 
 -  create_cairo_surface (self);
 -
    return TRUE;
  }
 
-@@ -864,8 +927,7 @@
+@@ -864,8 +949,7 @@
    self = ((frdpContext *) instance->context)->self;
 
    g_signal_handlers_disconnect_by_func (self->priv->display, G_CALLBACK (frdp_session_draw), self);
@@ -486,7 +508,7 @@
 
    context = instance->context;
    PubSub_UnsubscribeChannelConnected (context->pubSub,
-@@ -884,6 +946,7 @@
+@@ -884,6 +968,7 @@
    FrdpSession *self = (FrdpSession*) user_data;
 
    self->priv->is_connected = FALSE;
@@ -494,7 +516,7 @@
 
    if (self->priv->update_id > 0) {
      g_source_remove (self->priv->update_id);
-@@ -893,7 +956,6 @@
+@@ -893,7 +978,6 @@
    g_mutex_lock (&self->priv->area_draw_mutex);
    g_queue_clear_full (self->priv->area_draw_queue, g_free);
    g_mutex_unlock (&self->priv->area_draw_mutex);
@@ -502,7 +524,7 @@
 
    if (self->priv->freerdp_session != NULL) {
      freerdp_disconnect (self->priv->freerdp_session);
-@@ -921,11 +983,17 @@
+@@ -921,11 +1005,17 @@
    if (priv->display != NULL && !gtk_widget_get_mapped (priv->display))
      return TRUE;
 
@@ -521,7 +543,7 @@
        g_free (rectangle);
    }
 
-@@ -1225,6 +1293,20 @@
+@@ -1225,6 +1315,20 @@
 
    freerdp_settings_set_bool (settings, FreeRDP_NegotiateSecurityLayer, TRUE);
 
@@ -535,14 +557,14 @@
 +    freerdp_settings_set_uint32 (settings, FreeRDP_DesktopWidth, width);
 +    freerdp_settings_set_uint32 (settings, FreeRDP_DesktopHeight, height);
 +    freerdp_settings_set_uint32 (settings, FreeRDP_DesktopScaleFactor,
-+                                 desktop_scale_factor (priv->monitor_scale));
++                                 desktop_scale_factor (priv->content_scale));
 +    freerdp_settings_set_uint32 (settings, FreeRDP_DeviceScaleFactor, 100);
 +  }
 +
    freerdp_settings_set_bool (settings, FreeRDP_DesktopResize, TRUE);
    freerdp_settings_set_bool (settings, FreeRDP_DynamicResolutionUpdate, TRUE);
    freerdp_settings_set_bool (settings, FreeRDP_SupportDisplayControl, TRUE);
-@@ -1323,13 +1405,14 @@
+@@ -1323,13 +1427,14 @@
    }
 
    gtk_widget_realize (self->priv->display);
@@ -561,7 +583,7 @@
 
    self->priv->update_id = g_idle_add ((GSourceFunc) update, self);
 
-@@ -1427,6 +1510,8 @@
+@@ -1427,6 +1532,8 @@
    FrdpSession *self = (FrdpSession*) object;
 
    idle_close (self);
@@ -570,17 +592,18 @@
 
    G_OBJECT_CLASS (frdp_session_parent_class)->finalize (object);
  }
-@@ -1536,6 +1621,9 @@
+@@ -1536,6 +1643,10 @@
  {
    self->priv = frdp_session_get_instance_private (self);
 
 +  self->priv->scaling = TRUE;
-+  self->priv->monitor_scale = 1.0;
++  self->priv->content_scale = 1.0;
++  self->priv->pixel_scale = 1.0;
 +  self->priv->scale = 1.0;
    g_mutex_init (&self->priv->area_draw_mutex);
    self->priv->area_draw_queue = g_queue_new ();
 
-@@ -1652,13 +1740,11 @@
+@@ -1652,13 +1763,11 @@
 
    input = priv->freerdp_session->context->input;
 
@@ -598,7 +621,7 @@
    if (xflags != 0) {
      if (event & FRDP_MOUSE_EVENT_DOWN)
          xflags |=  PTR_XFLAGS_DOWN;
-@@ -1768,12 +1854,21 @@
+@@ -1768,12 +1877,21 @@
  GdkPixbuf *
  frdp_session_get_pixbuf (FrdpSession *self)
  {

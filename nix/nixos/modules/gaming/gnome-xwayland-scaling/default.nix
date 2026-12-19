@@ -16,6 +16,13 @@
         # workaround: xwayland-content-dpi
         patches = (oldAttrs.patches or [ ]) ++ [ ./xwayland-content-dpi.patch ];
       });
+
+      # 让 Connections 优先使用原生分辨率的 XWayland，避免 GTK 3 在分数缩放下二次采样。
+      gnome-connections = prev.gnome-connections.overrideAttrs (old: {
+        preFixup = (old.preFixup or "") + ''
+          gappsWrapperArgs+=(--set GDK_BACKEND x11,wayland)
+        '';
+      });
     })
   ];
 

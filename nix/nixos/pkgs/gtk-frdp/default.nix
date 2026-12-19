@@ -1,6 +1,6 @@
 { gtk-frdp }:
 
-# 用实际缩放比例换算 RDP 分辨率，Windows 桌面缩放取最接近的支持档位。
+# 按画布像素请求 RDP 分辨率，Windows 桌面缩放单独匹配本地界面比例。
 gtk-frdp.overrideAttrs (old: {
   patches = (old.patches or [ ]) ++ [ ./native-resolution.patch ];
 })
