@@ -52,6 +52,7 @@ sidebar/
 │   └── symbols.lua           -- LSP Symbols source
 └── actions/
     ├── file_ops.lua          -- 文件操作（剪贴板挂在 state.files._clipboard）
+    ├── paste.lua             -- Files 剪贴板来源校验、粘贴目标规划和执行
     ├── git_ops.lua           -- Git 操作（调用 git/common/git-ops.lua）
     ├── navigation.lua        -- cwd 历史 back/forward
     ├── preview.lua           -- 预览控制器
@@ -92,6 +93,8 @@ Git 操作由 `ext/git/common/git-ops.lua` 管理日志、撤销和重做，`ind
 
 ## 快捷键
 
+- Files 用 `mm` 切换当前项的勾选，Visual 下用 `mm` 追加一段，整段已勾选时取消该段。`U` 清空勾选，折叠或筛选后只保留可见项。普通模式 `yy`、`dd`、`D` 优先操作勾选项，无勾选时操作当前项。Visual 下 `y`、`d`、`D` 只操作选区。父目录与子项同时选中时只处理父目录。`yy` / `dd` 将勾选转为剪贴板标记，按 `p` 执行复制或移动。
+- Files 粘贴前校验整批来源与目标，禁止向目录自身或后代粘贴。单项重名时手动改名，批量重名时自动避让，批量剪切回原目录时中止。写入复用 `fs-edit/publish.lua`，不覆盖已存在的路径。执行失败时停止，已完成项不回滚，只保留失败及未执行项供重试。
 - Files 和 Changes 在目录行按 `t` 打开终端并进入该目录，在文件行进入文件所在目录。无路径的行不执行操作。
 - Files 用 `[c` / `]c` 或 `[g` / `]g` 跳到上一处 / 下一处 Git 变更，跳过被 Git 忽略的文件和目录。
 - History 展开提交后，在文件或目录行按 `yn` 复制名称，按 `yp` 复制绝对路径。合并显示的目录行取末级目录。

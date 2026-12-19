@@ -61,6 +61,7 @@ M.highlights = {
   { 'SidebarSectionName', { fg = '#5c6370', bold = true, default = true } },
   { 'SidebarCut', { underline = true, sp = '#e06c75', default = true } },
   { 'SidebarCopy', { underline = true, sp = '#61afef', default = true } },
+  { 'SidebarFileSelected', { fg = '#98c379', bold = true, default = true } },
   { 'SidebarLiveFilterBackground', { link = 'NormalFloat', default = true } },
   { 'SidebarLiveFilterPrefix', { fg = '#61afef', bold = true, default = true } },
   { 'SidebarLiveFilterValue', { fg = '#e5c07b', default = true } },
@@ -109,6 +110,7 @@ M.history_graph = {
 }
 
 M.files = {
+  selection_glyph = '▪',
   git_directory_glyphs = {
     changed = '●',
     unmerged = '!',

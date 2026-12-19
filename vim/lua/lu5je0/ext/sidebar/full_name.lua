@@ -1,6 +1,7 @@
 -- Floating popup that extends an overflowing sidebar line while preserving
 -- the sidebar's text origin and horizontal viewport.
 local state = require('lu5je0.ext.sidebar.state')
+local files_idx = require('lu5je0.ext.sidebar.tabs').index_of('files')
 
 local M = {}
 
@@ -48,6 +49,20 @@ function M.setup()
     local win_width = vim.api.nvim_win_get_width(win) - textoff
     local visible_width = text_width - leftcol
 
+    -- A right-aligned indicator can cover the end of a name that otherwise fits.
+    local suffix
+    if state.active_tab_idx == files_idx then
+      local row = line_nr - 1
+      local mark = vim.api.nvim_buf_get_extmarks(state.buf, ns_id, { row, 0 }, { row, -1 }, { type = 'virt_text', details = true, limit = 1 })[1]
+      if mark and mark[4].virt_text_pos == 'right_align' then
+        suffix = mark[4].virt_text
+        visible_width = visible_width + 1
+        for _, chunk in ipairs(suffix) do
+          visible_width = visible_width + vim.fn.strdisplaywidth(chunk[1])
+        end
+      end
+    end
+
     if visible_width <= win_width then
       hide_popup()
       return
@@ -59,6 +74,9 @@ function M.setup()
     vim.bo[buf].modifiable = false
 
     vim.api.nvim_buf_clear_namespace(buf, popup_ns, 0, -1)
+    if suffix then
+      vim.api.nvim_buf_set_extmark(buf, popup_ns, 0, 0, { virt_text = suffix, virt_text_pos = 'right_align', hl_mode = 'combine' })
+    end
     local extmarks = vim.api.nvim_buf_get_extmarks(state.buf, ns_id, { line_nr - 1, 0 }, { line_nr - 1, -1 }, { details = true })
     for _, extmark in ipairs(extmarks) do
       local row = extmark[2]
@@ -111,9 +129,10 @@ function M.setup()
 
   local group = vim.api.nvim_create_augroup('sidebar-fullname', { clear = true })
 
-  vim.api.nvim_create_autocmd('CursorMoved', {
+  vim.api.nvim_create_autocmd({ 'CursorMoved', 'TextChanged' }, {
     group = group,
-    callback = function()
+    callback = function(args)
+      if args.event == 'TextChanged' and (args.buf ~= state.buf or state.active_tab_idx ~= files_idx) then return end
       if not state:is_open() or vim.api.nvim_get_current_win() ~= state.win then
         hide_popup()
         return

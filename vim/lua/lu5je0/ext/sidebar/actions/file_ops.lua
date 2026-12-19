@@ -4,6 +4,8 @@ local view = require('lu5je0.ext.sidebar.view')
 local clipboard = require('lu5je0.core.clipboard')
 local tree = require('lu5je0.ext.sidebar.sources.files.tree')
 local core_buffers = require('lu5je0.core.buffers')
+local lifecycle = require('lu5je0.ext.sidebar.lifecycle')
+local paste = require('lu5je0.ext.sidebar.actions.paste')
 
 local M = {}
 
@@ -45,25 +47,60 @@ local function get_current_node()
   return item.node
 end
 
-local function get_visual_nodes()
-  if not state:is_open() then return {} end
-  local s = vim.fn.getpos('v')[2]
-  local e = vim.fn.getpos('.')[2]
-  if s > e then s, e = e, s end
-  -- exit visual back to normal so the cursor lands on a single line afterwards
-  vim.cmd('normal! ' .. vim.keycode('<Esc>'))
-  local items = state.files.display_items or {}
-  local nodes, seen = {}, {}
-  for line = s, e do
+local function row_nodes(first, last, selected)
+  local items = state.files.display_items
+  local nodes = {}
+  for line = first, last do
     local item = items[line]
-    if item and item.node and item.type ~= 'root' and item.type ~= 'filter' then
-      if not seen[item.node.abs_path] then
-        seen[item.node.abs_path] = true
-        nodes[#nodes + 1] = item.node
-      end
+    if item and (item.type == 'file' or item.type == 'dir') and (not selected or selected[item.node]) then
+      nodes[#nodes + 1] = item.node
     end
   end
   return nodes
+end
+
+local function cursor_nodes(visual)
+  if not state:is_open() then return {} end
+  local line = vim.api.nvim_win_get_cursor(state.win)[1]
+  if not visual then return row_nodes(line, line) end
+  local anchor = vim.fn.line('v')
+  vim.cmd('normal! ' .. vim.keycode('<Esc>'))
+  return row_nodes(math.min(anchor, line), math.max(anchor, line))
+end
+
+function M.toggle_selection(visual)
+  local nodes = cursor_nodes(visual)
+  if #nodes == 0 then return end
+  local selected = state.files.selected_nodes
+  local mark = vim.iter(nodes):any(function(node) return not selected[node] end)
+  for _, node in ipairs(nodes) do
+    selected[node] = mark or nil
+  end
+  require('lu5je0.ext.sidebar.sources.files').render()
+end
+
+function M.clear_selection()
+  state.files.selected_nodes = {}
+  require('lu5je0.ext.sidebar.sources.files').render()
+end
+
+local function target_paths(visual)
+  local selected = state.files.selected_nodes
+  local nodes
+  if not visual and next(selected) then
+    nodes = row_nodes(1, #state.files.display_items, selected)
+  else
+    nodes = cursor_nodes(visual)
+  end
+
+  -- Tree order keeps descendants together. Process each selected subtree once.
+  local paths = {}
+  for _, node in ipairs(nodes) do
+    if #paths == 0 or not vim.startswith(node.abs_path, paths[#paths] .. '/') then
+      paths[#paths + 1] = node.abs_path
+    end
+  end
+  return paths
 end
 
 local function get_parent_dir()
@@ -82,51 +119,69 @@ local function refresh()
   files.refresh()
 end
 
+local function ensure_dir(dir)
+  if vim.fn.isdirectory(dir) == 1 then return true end
+  local ok, result = pcall(vim.fn.mkdir, dir, 'p')
+  if ok and result == 1 then return true end
+  vim.notify('Cannot create directory: ' .. dir .. (ok and '' or '\n' .. result), vim.log.levels.ERROR)
+  return false
+end
+
+local function file_input(opts, apply)
+  local ctx = lifecycle.capture()
+  vim.ui.input(opts, function(path)
+    if not path or path == '' then return end
+    if not lifecycle.is_current(ctx) then
+      return vim.notify('Operation cancelled: file tree changed', vim.log.levels.WARN)
+    end
+    apply(path)
+  end)
+end
+
 function M.create_file()
   local dir = get_parent_dir()
-  vim.ui.input({ prompt = 'Create file: ', default = dir .. '/' }, function(path)
-    if not path or path == '' or path == dir .. '/' then
-      return
-    end
-    local parent = vim.fs.dirname(path)
-    vim.fn.mkdir(parent, 'p')
-    local fd = vim.uv.fs_open(path, 'w', 420)
-    if fd then
-      vim.uv.fs_close(fd)
-    end
+  file_input({ prompt = 'Create file: ', default = dir .. '/' }, function(path)
+    if path == dir .. '/' then return end
+    if not ensure_dir(vim.fs.dirname(path)) then return end
+    local fd, err = vim.uv.fs_open(path, 'wx', 420)
+    if not fd then return vim.notify(err, vim.log.levels.ERROR) end
+    vim.uv.fs_close(fd)
     refresh()
   end)
 end
 
 function M.create_dir()
   local dir = get_parent_dir()
-  vim.ui.input({ prompt = 'Create directory: ', default = dir .. '/' }, function(path)
-    if not path or path == '' or path == dir .. '/' then
-      return
-    end
-    vim.fn.mkdir(path, 'p')
-    refresh()
+  file_input({ prompt = 'Create directory: ', default = dir .. '/' }, function(path)
+    if path == dir .. '/' then return end
+    if vim.uv.fs_lstat(path) then return vim.notify('Already exists: ' .. path, vim.log.levels.WARN) end
+    if ensure_dir(path) then refresh() end
   end)
 end
 
 function M.rename()
-  local node = get_current_node()
-  if not node then return end
+  local node = cursor_nodes(false)[1]
+  if not node then return vim.notify('Select a file or directory to rename', vim.log.levels.WARN) end
   local dir = vim.fs.dirname(node.abs_path)
 
-  vim.ui.input({ prompt = 'Rename: ', default = node.name, completion = 'file' }, function(new_name)
-    if not new_name or new_name == '' or new_name == node.name then return end
-    local new_path = dir .. '/' .. new_name
-    local is_case_rename = new_path:lower() == node.abs_path:lower()
-    if not is_case_rename and vim.uv.fs_stat(new_path) then
+  file_input({ prompt = 'Rename: ', default = node.name, completion = 'file' }, function(new_name)
+    if new_name == node.name then return end
+    local new_path = vim.fs.joinpath(dir, new_name)
+    local src, err = vim.uv.fs_lstat(node.abs_path)
+    if not src then return vim.notify(err, vim.log.levels.ERROR) end
+    if vim.startswith(new_path, node.abs_path .. '/') then
+      return vim.notify('Cannot move a directory into itself: ' .. node.abs_path, vim.log.levels.WARN)
+    end
+    local dst = vim.uv.fs_lstat(new_path)
+    local is_case_rename = dst and new_path:lower() == node.abs_path:lower() and src.dev == dst.dev and src.ino == dst.ino
+    if dst and not is_case_rename then
       vim.notify('Already exists: ' .. new_path, vim.log.levels.WARN)
       return
     end
-    local new_parent = vim.fs.dirname(new_path)
-    if not vim.uv.fs_stat(new_parent) then
-      vim.fn.mkdir(new_parent, 'p')
-    end
-    vim.uv.fs_rename(node.abs_path, new_path)
+    if not ensure_dir(vim.fs.dirname(new_path)) then return end
+    local move = is_case_rename and vim.uv.fs_rename or require('lu5je0.ext.sidebar.sources.files.fs-edit.publish').move
+    local ok, move_err = move(node.abs_path, new_path)
+    if not ok then return vim.notify('Rename failed: ' .. move_err, vim.log.levels.ERROR) end
     core_buffers.rename_buffers(node.abs_path, new_path)
     refresh()
   end)
@@ -219,14 +274,7 @@ local function confirm_delete(paths, use_trash)
   return vim.fn.confirm(prompt, '&Yes\n&No', 2) == 1
 end
 
-local function delete_nodes(nodes)
-  -- Rows are in tree order, so a selected subtree is contiguous.
-  local paths = {}
-  for _, node in ipairs(nodes) do
-    if #paths == 0 or not vim.startswith(node.abs_path, paths[#paths] .. '/') then
-      paths[#paths + 1] = node.abs_path
-    end
-  end
+local function delete_paths(paths)
   local use_trash = vim.fn.executable('q-trash') == 1
   if #paths == 0 or not confirm_delete(paths, use_trash) then return end
 
@@ -256,150 +304,84 @@ local function delete_nodes(nodes)
 end
 
 function M.delete()
-  local selected = state.files.selected_nodes
-  if not next(selected) then
-    local item = view.current_item(state.files.display_items)
-    if item and (item.type == 'file' or item.type == 'dir') then delete_nodes({ item.node }) end
-    return
-  end
-  local nodes = {}
-  for _, item in ipairs(state.files.display_items) do
-    if selected[item.node] then nodes[#nodes + 1] = item.node end
-  end
-  delete_nodes(nodes)
+  delete_paths(target_paths())
 end
 
 function M.delete_visual()
-  delete_nodes(get_visual_nodes())
+  delete_paths(target_paths(true))
 end
 
-local function refresh_clipboard()
-  M.apply_clipboard_mark()
-  -- Keep statusline redraws out of the file-tree render path.
+local function set_clipboard(action, visual)
+  local paths = target_paths(visual)
+  if #paths == 0 then return end
+  local cb, err = paste.clipboard(action, paths)
+  if not cb then return vim.notify(err, vim.log.levels.WARN) end
+  state.files._clipboard = cb
+  if not visual and next(state.files.selected_nodes) then
+    -- Replace the consumed checkmarks with the clipboard highlights.
+    M.clear_selection()
+  else
+    M.apply_clipboard_mark()
+  end
   vim.cmd('redrawstatus')
+  local label = action == 'move' and 'Cut' or 'Copy'
+  local target = #paths == 1 and vim.fs.basename(paths[1]) or (#paths .. ' items')
+  print(label .. ': ' .. target)
 end
 
 function M.cut()
-  local node = get_current_node()
-  if not node then
-    return
-  end
-  state.files._clipboard = { action = 'move', paths = { node.abs_path } }
-  refresh_clipboard()
-  print('Cut: ' .. node.name)
+  set_clipboard('move')
 end
 
 function M.copy()
-  local node = get_current_node()
-  if not node then
-    return
-  end
-  state.files._clipboard = { action = 'copy', paths = { node.abs_path } }
-  refresh_clipboard()
-  print('Copy: ' .. node.name)
+  set_clipboard('copy')
 end
 
 function M.cut_visual()
-  local nodes = get_visual_nodes()
-  if #nodes == 0 then return end
-  local paths = {}
-  for _, n in ipairs(nodes) do paths[#paths + 1] = n.abs_path end
-  state.files._clipboard = { action = 'move', paths = paths }
-  refresh_clipboard()
-  print(string.format('Cut: %d item%s', #paths, #paths == 1 and '' or 's'))
+  set_clipboard('move', true)
 end
 
 function M.copy_visual()
-  local nodes = get_visual_nodes()
-  if #nodes == 0 then return end
-  local paths = {}
-  for _, n in ipairs(nodes) do paths[#paths + 1] = n.abs_path end
-  state.files._clipboard = { action = 'copy', paths = paths }
-  refresh_clipboard()
-  print(string.format('Copy: %d item%s', #paths, #paths == 1 and '' or 's'))
+  set_clipboard('copy', true)
 end
 
 function M.paste()
   local cb = state.files._clipboard
-  if not cb or not cb.paths or #cb.paths == 0 then
-    print('Nothing in clipboard')
-    return
+  if not cb or #cb.paths == 0 then
+    return vim.notify('Nothing in clipboard', vim.log.levels.WARN)
   end
-
   local node = get_current_node()
-  local dest_dir
-  if not node then
-    dest_dir = vim.fn.getcwd()
-  elseif node.type == 'directory' then
-    dest_dir = node.abs_path
-  else
-    dest_dir = vim.fs.dirname(node.abs_path)
-  end
+  if not node then return vim.notify('Select a destination in the file tree', vim.log.levels.WARN) end
+  local dir = node.type == 'directory' and node.abs_path or vim.fs.dirname(node.abs_path)
 
-  local function do_one(src, final_dest)
-    if cb.action == 'move' then
-      if vim.uv.fs_rename(src, final_dest) then
-        core_buffers.rename_buffers(src, final_dest)
-      end
-    elseif cb.action == 'copy' then
-      vim.fn.system({ 'cp', '-r', src, final_dest })
-    end
-  end
-
-  local function unique_dest(dest)
-    if not vim.uv.fs_stat(dest) then return dest end
-    local dir = vim.fs.dirname(dest)
-    local base = vim.fs.basename(dest)
-    local stem, ext = base:match('^(.-)(%.[^.]+)$')
-    if not stem then stem, ext = base, '' end
-    for i = 1, 999 do
-      local suffix = i == 1 and '-copy' or ('-copy-' .. i)
-      local candidate = dir .. '/' .. stem .. suffix .. ext
-      if not vim.uv.fs_stat(candidate) then return candidate end
-    end
-    return nil
-  end
-
-  local function finish()
-    state.files._clipboard = nil
-    refresh()
-  end
-
-  -- Single-item paste keeps the legacy rename-on-conflict prompt.
-  if #cb.paths == 1 then
-    local src = cb.paths[1]
-    local name = vim.fs.basename(src)
-    local dest = dest_dir .. '/' .. name
-    if vim.uv.fs_stat(dest) then
-      vim.ui.input({ prompt = 'Rename to: ', default = dest }, function(new_dest)
-        if not new_dest or new_dest == '' then return end
-        if vim.uv.fs_stat(new_dest) then
-          vim.notify('Target already exists: ' .. new_dest, vim.log.levels.WARN)
-          return
+  local function run(requested)
+    local plan, err, conflict = paste.plan(cb, dir, requested)
+    if conflict then
+      file_input({ prompt = 'Target exists. Rename to: ', default = conflict }, function(dest)
+        if state.files._clipboard ~= cb then
+          return vim.notify('Paste cancelled: clipboard changed', vim.log.levels.WARN)
         end
-        do_one(src, new_dest)
-        finish()
+        run(dest)
       end)
       return
     end
-    do_one(src, dest)
-    finish()
-    return
+    if not plan then return vim.notify('Paste cancelled: ' .. err, vim.log.levels.WARN) end
+
+    local done, failure, renamed = paste.execute(cb, plan)
+    if failure then
+      -- Never repeat successful copies or moves on retry.
+      cb.paths = vim.list_slice(cb.paths, done + 1)
+      vim.notify(('Paste stopped after %d/%d. %d left in clipboard.\n%s'):format(done, #plan, #cb.paths, failure), vim.log.levels.ERROR)
+    else
+      state.files._clipboard = nil
+      if done > 1 then
+        print(('Pasted: %d items'):format(done) .. (renamed > 0 and (' (%d renamed)'):format(renamed) or ''))
+      end
+    end
+    refresh()
   end
 
-  -- Multi-item paste auto-renames conflicts to keep the flow non-interactive.
-  local count = 0
-  for _, src in ipairs(cb.paths) do
-    local name = vim.fs.basename(src)
-    local dest = dest_dir .. '/' .. name
-    local final_dest = vim.uv.fs_stat(dest) and unique_dest(dest) or dest
-    if final_dest then
-      do_one(src, final_dest)
-      count = count + 1
-    end
-  end
-  print(string.format('Pasted: %d item%s', count, count == 1 and '' or 's'))
-  finish()
+  run()
 end
 
 function M.copy_name()

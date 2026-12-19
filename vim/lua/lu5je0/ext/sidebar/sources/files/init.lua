@@ -1,5 +1,6 @@
 -- Files source: workspace file tree.
 local state = require('lu5je0.ext.sidebar.state')
+local config = require('lu5je0.ext.sidebar.config')
 local tabs = require('lu5je0.ext.sidebar.tabs')
 local filter_prompt = require('lu5je0.ext.sidebar.filter_prompt')
 local lifecycle = require('lu5je0.ext.sidebar.lifecycle')
@@ -76,12 +77,24 @@ end
 
 function spec.decorate(ts, _, items, _, virt_texts, ctx)
   if ctx.header_only or not next(ts.selected_nodes) then return end
+  -- Combine both indicators in one right-aligned extmark so the check stays last.
+  local suffixes = {}
+  for _, vt in ipairs(virt_texts) do
+    suffixes[vt.line] = vt.virt_text
+  end
   -- Never leave a hidden deletion target after folding or filtering.
   local visible = {}
   for _, item in ipairs(items) do
     if ts.selected_nodes[item.node] then
       visible[item.node] = true
-      virt_texts[#virt_texts + 1] = { line = item.line_idx, pos = 'inline', virt_text = { { '✓ ', 'Special' } } }
+      local suffix = suffixes[item.line_idx]
+      if suffix then
+        suffix[#suffix + 1] = { ' ' }
+      else
+        suffix = {}
+        virt_texts[#virt_texts + 1] = { line = item.line_idx, virt_text = suffix }
+      end
+      suffix[#suffix + 1] = { config.files.selection_glyph, 'SidebarFileSelected' }
     end
   end
   ts.selected_nodes = visible
@@ -591,19 +604,6 @@ end
 
 -- ── keymaps ─────────────────────────────────────────────
 
-local function toggle_selection()
-  local item = view.current_item(state.files.display_items)
-  if not item or (item.type ~= 'file' and item.type ~= 'dir') then return end
-  local selected = state.files.selected_nodes
-  selected[item.node] = not selected[item.node] or nil
-  M.render()
-end
-
-local function clear_selection()
-  state.files.selected_nodes = {}
-  M.render()
-end
-
 function M.keymaps()
   local nav = require('lu5je0.ext.sidebar.actions.navigation')
   local file_ops = require('lu5je0.ext.sidebar.actions.file_ops')
@@ -625,12 +625,13 @@ function M.keymaps()
     { 'ma', file_ops.create_file, desc = 'Create file' },
     { 'mk', file_ops.create_dir, desc = 'Create directory' },
     { 'mv', file_ops.rename, desc = 'Rename' },
-    { 'mm', toggle_selection, desc = 'Toggle selection' },
-    { 'U', clear_selection, desc = 'Clear selection' },
+    { 'mm', file_ops.toggle_selection, desc = 'Toggle selection' },
+    { 'mm', function() file_ops.toggle_selection(true) end, mode = 'x', desc = 'Toggle selection (visual)' },
+    { 'U', file_ops.clear_selection, desc = 'Clear selection' },
     { 'D', file_ops.delete, desc = 'Delete selection or current item' },
     { 'D', file_ops.delete_visual, mode = 'x', desc = 'Delete (visual)' },
-    { 'dd', file_ops.cut, desc = 'Cut' },
-    { 'yy', file_ops.copy, desc = 'Copy' },
+    { 'dd', file_ops.cut, desc = 'Cut selection or current item' },
+    { 'yy', file_ops.copy, desc = 'Copy selection or current item' },
     { 'd', file_ops.cut_visual, mode = 'x', desc = 'Cut (visual)' },
     { 'y', file_ops.copy_visual, mode = 'x', desc = 'Copy (visual)' },
     { 'p', file_ops.paste, desc = 'Paste' },

@@ -125,5 +125,56 @@ h.run('hides the popup on a short name', function()
   h.assert_eq(eval('return popup()'), vim.NIL)
 end)
 
+h.run('Files keeps the selection at the right edge alongside Git status, including in the popup', function()
+  local result = eval([[
+    vim.wo[state.win].foldcolumn = '0'
+    vim.wo[state.win].signcolumn = 'no'
+    local files = require('lu5je0.ext.sidebar.sources.files')
+    local cwd = vim.fn.getcwd()
+    local children = {}
+    for _, name in ipairs({ 'clean', 'dirty', string.rep('s', 29), 'conflict' }) do
+      local dir = name == 'conflict'
+      children[#children + 1] = { name = name, abs_path = cwd .. '/' .. name, type = dir and 'directory' or 'file', expanded = false }
+    end
+    state.files.root = { abs_path = cwd, type = 'directory', expanded = true, children = children }
+    state.files.git_status_map = files._build_git_status_map(' M dirty\0A  ' .. children[3].name .. '\0UU conflict/file\0')
+    files.render()
+    require('lu5je0.ext.sidebar.keymaps').apply_for_tab(state.active_tab_idx)
+    local function read_edge(win, row, count)
+      local info = vim.fn.getwininfo(win)[1]
+      local edge = info.wincol + info.width - 1
+      local text = ''
+      for col = edge - count + 1, edge do text = text .. vim.fn.screenstring(row, col) end
+      return text
+    end
+    local function press(keys)
+      vim.api.nvim_feedkeys(keys, 'mx', false)
+      vim.api.nvim_exec_autocmds('TextChanged', { buffer = state.buf })
+      vim.cmd('redraw')
+    end
+    local before = vim.api.nvim_buf_get_lines(state.buf, 0, -1, false)
+    press('2GVGmm4G')
+    local win = assert(popup(), 'selected staged file must show its entire name')
+    local row = vim.fn.screenpos(state.win, 4, 1).row
+    local result = {
+      clean = read_edge(state.win, row - 2, 1),
+      dirty = read_edge(state.win, row - 1, 3),
+      staged = read_edge(win, row, 3),
+      conflict = read_edge(state.win, row + 1, 3),
+      unchanged = vim.deep_equal(before, vim.api.nvim_buf_get_lines(state.buf, 0, -1, false)),
+    }
+    press('mm')
+    result.closed = popup() == nil
+    result.unmarked = read_edge(state.win, row, 1)
+    require('lu5je0.ext.sidebar.sources.files').stop_watchers()
+    return result
+  ]])
+  local marker = eval("return require('lu5je0.ext.sidebar.config').files.selection_glyph")
+  h.assert_eq(result, {
+    clean = marker, dirty = '✗ ' .. marker, staged = '✓ ' .. marker, conflict = '! ' .. marker,
+    unchanged = true, closed = true, unmarked = '✓',
+  })
+end)
+
 vim.fn.jobstop(child)
 h.finish()
