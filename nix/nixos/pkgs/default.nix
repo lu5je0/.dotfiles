@@ -13,6 +13,7 @@ commonPkgs
   dash-to-dock = pkgs.callPackage ./dash-to-dock { };
   fcitx-rime-ice = pkgs.callPackage ./fcitx-rime-ice { };
   fcitx5-wetypex = pkgs.callPackage ./fcitx5-wetypex { flake = inputs.fcitx5-wetypex; };
+  gtk-frdp = pkgs.callPackage ./gtk-frdp { };
   ibus = pkgs.callPackage ./ibus { };
   kimpanel = pkgs.callPackage ./kimpanel { };
   mark-shot = pkgs.callPackage ./mark-shot { };
