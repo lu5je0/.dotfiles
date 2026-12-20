@@ -6,13 +6,12 @@
 }:
 
 let
-  commonPkgs = import ../common/pkgs { inherit pkgs inputs; };
-  localPkgs = import ./pkgs { inherit pkgs inputs commonPkgs; };
+  localPkgs = import ./pkgs { inherit pkgs inputs; };
   inherit (localPkgs) kitty panel-stats;
 
   inherit
     (import ../common/packages.nix {
-      inherit pkgs pkgsUnstable commonPkgs;
+      inherit pkgs pkgsUnstable localPkgs;
       kittyTerminfo = kitty.terminfo;
     })
     commonSystemPackages

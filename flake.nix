@@ -64,7 +64,6 @@
           config.allowUnfree = true;
         };
       pkgsUnstable = pkgsUnstableFor system;
-      commonPkgsFor = pkgs: import ./nix/common/pkgs { inherit pkgs inputs; };
       mkSystem =
         system: modules:
         nixpkgs.lib.nixosSystem {
@@ -76,14 +75,10 @@
         };
     in
     {
-      packages.${system} = import ./nix/nixos/pkgs {
-        inherit pkgs pkgsUnstable inputs;
-        commonPkgs = commonPkgsFor pkgs;
-      };
+      packages.${system} = import ./nix/nixos/pkgs { inherit pkgs pkgsUnstable inputs; };
       packages.aarch64-darwin = import ./nix/darwin/pkgs {
         pkgs = pkgsDarwin;
         inherit inputs;
-        commonPkgs = commonPkgsFor pkgsDarwin;
       };
 
       darwinConfigurations.mac = nix-darwin.lib.darwinSystem {

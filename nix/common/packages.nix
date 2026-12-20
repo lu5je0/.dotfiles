@@ -1,7 +1,7 @@
 {
   pkgs,
   pkgsUnstable,
-  commonPkgs,
+  localPkgs,
   kittyTerminfo ? pkgs.kitty.terminfo,
 }:
 
@@ -9,8 +9,9 @@
   # 保留 NixOS 原有的系统包 / 用户包归属；Darwin 将两组安装到系统环境。
   commonSystemPackages = with pkgs; [
     kittyTerminfo
-    htop
+    localPkgs.trzsz-go
     (python3.withPackages (pythonPackages: [ pythonPackages.requests ]))
+    htop
     git
     uv
     p7zip
@@ -22,7 +23,6 @@
     killall
     fd
     tmux
-    commonPkgs.trzsz-go
     trzsz-ssh
     file
     cmake
@@ -36,8 +36,10 @@
   ];
 
   commonUserPackages = with pkgs; [
-    commonPkgs.q-trash
-    commonPkgs.tui-bridge
+    localPkgs.q-trash
+    localPkgs.tui-bridge
+    localPkgs.neovim
+    pkgsUnstable.pi-coding-agent
     bun
     nodejs
     openssl
@@ -57,9 +59,7 @@
     gh
     cargo
     gnumake
-    commonPkgs.neovim
     imagemagick
-    pkgsUnstable.pi-coding-agent
     rustc
     jq
     tree-sitter
