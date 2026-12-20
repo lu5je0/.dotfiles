@@ -7,7 +7,7 @@
 
 {
   # 保留 NixOS 原有的系统包 / 用户包归属；Darwin 将两组安装到系统环境。
-  systemPackages = with pkgs; [
+  commonSystemPackages = with pkgs; [
     kittyTerminfo
     htop
     (python3.withPackages (pythonPackages: [ pythonPackages.requests ]))
@@ -35,7 +35,7 @@
     ripgrep
   ];
 
-  userPackages = with pkgs; [
+  commonUserPackages = with pkgs; [
     commonPkgs.q-trash
     commonPkgs.tui-bridge
     bun

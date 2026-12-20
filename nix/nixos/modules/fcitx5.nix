@@ -1,4 +1,4 @@
-{ pkgs, localPackages, ... }:
+{ pkgs, localPkgs, ... }:
 
 {
   nixpkgs.overlays = [
@@ -21,7 +21,7 @@
     fcitx5 = {
       addons = [
         pkgs.fcitx5-gtk
-        localPackages.fcitx5-wetypex
+        localPkgs.fcitx5-wetypex
       ];
       waylandFrontend = false;
       settings.inputMethod = {

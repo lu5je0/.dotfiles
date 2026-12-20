@@ -1,7 +1,7 @@
 {
   inputs,
   pkgs,
-  localPackages,
+  localPkgs,
   ...
 }:
 
@@ -18,7 +18,7 @@
 
   programs.arcglyph = {
     enable = true;
-    package = localPackages.arcglyph;
+    package = localPkgs.arcglyph;
     autostart = true;
     users = [ "lu5je0" ];
   };
@@ -33,10 +33,10 @@
   ];
 
   environment.systemPackages = with pkgs; [
-    localPackages.kitty
-    localPackages.mark-shot
-    localPackages.panel-stats
-    localPackages.quickrdp
+    localPkgs.kitty
+    localPkgs.mark-shot
+    localPkgs.panel-stats
+    localPkgs.quickrdp
     steam-run
     wl-clipboard
     xclip

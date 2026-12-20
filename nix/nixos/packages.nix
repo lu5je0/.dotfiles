@@ -7,7 +7,7 @@
 
 let
   commonPkgs = import ../common/pkgs { inherit pkgs inputs; };
-  localPackages = import ./pkgs {
+  localPkgs = import ./pkgs {
     inherit
       pkgs
       pkgsUnstable
@@ -15,13 +15,20 @@ let
       commonPkgs
       ;
   };
-  common = import ../common/packages.nix { inherit pkgs pkgsUnstable commonPkgs; };
+
+  inherit
+    (import ../common/packages.nix {
+      inherit pkgs pkgsUnstable commonPkgs;
+    })
+    commonSystemPackages
+    commonUserPackages
+    ;
 in
 {
-  _module.args.localPackages = localPackages;
+  _module.args.localPkgs = localPkgs;
 
   environment.systemPackages =
-    common.systemPackages
+    commonSystemPackages
     ++ (with pkgs; [
       bubblewrap
       clang
@@ -29,7 +36,7 @@ in
       net-tools
     ]);
 
-  users.users.lu5je0.packages = common.userPackages ++ [
-    localPackages.btop
+  users.users.lu5je0.packages = commonUserPackages ++ [
+    localPkgs.btop
   ];
 }

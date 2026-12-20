@@ -1,4 +1,4 @@
-{ pkgs, localPackages, ... }:
+{ pkgs, localPkgs, ... }:
 
 {
   services.udev.extraRules = ''
@@ -14,6 +14,6 @@
 
   environment.systemPackages = [
     pkgs.lm_sensors
-    localPackages.mission-center
+    localPkgs.mission-center
   ];
 }

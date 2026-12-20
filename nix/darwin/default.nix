@@ -4,6 +4,7 @@
   imports = [
     ../common/nix.nix
     ./packages.nix
+    ./modules/launchd.nix
     ./modules/nh.nix
     ./modules/profile-applications
   ];

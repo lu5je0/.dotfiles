@@ -1,7 +1,7 @@
 {
   config,
   lib,
-  localPackages,
+  localPkgs,
   pkgs,
   ...
 }:
@@ -11,12 +11,12 @@ let
     pkgs.gnomeExtensions.gtk4-desktop-icons-ng-ding
     pkgs.gnomeExtensions.transparent-top-bar-adjustable-transparency
     pkgs.gnomeExtensions.chinese-calendar
-    localPackages.dash-to-dock
-    localPackages.kimpanel
-    localPackages.show-desktop-corner
-    localPackages.tilewindow
-    localPackages.tray-shelf
-    localPackages.window-decorations
+    localPkgs.dash-to-dock
+    localPkgs.kimpanel
+    localPkgs.show-desktop-corner
+    localPkgs.tilewindow
+    localPkgs.tray-shelf
+    localPkgs.window-decorations
   ];
 in
 {
