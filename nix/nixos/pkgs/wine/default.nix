@@ -1,5 +1,4 @@
 {
-  desktop-file-utils,
   glib,
   makeWrapper,
   noto-fonts-cjk-sans,
@@ -15,18 +14,15 @@
 let
   wine = wineWow64Packages.stable;
   cjk = noto-fonts-cjk-sans.override { static = true; };
-  # 只重编桌面集成和字体匹配模块，复用相同版本的其余组件。
+  # 只重编桌面进程和字体匹配模块，复用相同版本的其余组件。
   desktop = wine.overrideAttrs (old: {
     pname = "wine-x11-desktop";
     patches = (old.patches or [ ]) ++ [ ./desktop.patch ];
     postPatch = (old.postPatch or "") + ''
       cp ${./tray.h} programs/explorer/tray.h
-      substituteInPlace programs/winemenubuilder/winemenubuilder.c \
-        --replace-fail '"update-desktop-database"' '"${desktop-file-utils}/bin/update-desktop-database"'
     '';
     buildPhase = ''
       make -j"$NIX_BUILD_CORES" programs/explorer/x86_64-windows/explorer.exe dlls/win32u/win32u.so \
-        programs/winemenubuilder/x86_64-windows/winemenubuilder.exe \
         dlls/dwrite/{x86_64,i386}-windows/dwrite.dll
     '';
     installPhase = ''
@@ -34,7 +30,6 @@ let
         install -Dm644 "dlls/dwrite/$arch-windows/dwrite.dll" "$out/$arch-windows/dwrite.dll"
       done
       install -Dm644 programs/explorer/x86_64-windows/explorer.exe "$out/explorer.exe"
-      install -Dm644 programs/winemenubuilder/x86_64-windows/winemenubuilder.exe "$out/winemenubuilder.exe"
       install -Dm755 dlls/win32u/win32u.so "$out/win32u.so"
     '';
     postInstall = "";
@@ -79,7 +74,6 @@ symlinkJoin {
       ln -sfn "${desktop}/$arch-windows/dwrite.dll" "$out/lib/wine/$arch-windows/dwrite.dll"
     done
     ln -sfn ${desktop}/explorer.exe "$out/lib/wine/x86_64-windows/explorer.exe"
-    ln -sfn ${desktop}/winemenubuilder.exe "$out/lib/wine/x86_64-windows/winemenubuilder.exe"
     ln -sfn ${desktop}/win32u.so "$unix/win32u.so"
     ln -s ${tray}/explorer.so "$unix/explorer.so"
     mv "$out/bin/wine" "$out/bin/.wine"

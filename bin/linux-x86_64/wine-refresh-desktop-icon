@@ -1,0 +1,35 @@
+#!/usr/bin/env bash
+set -eu
+
+usage() {
+    cat <<'EOF'
+用法：wine-refresh-desktop-icon [-h|--help]
+
+清理当前 Wine 前缀中失效的菜单启动项，并刷新用户应用列表。
+安装、更新或卸载 Windows 应用后运行。可用 WINEPREFIX 指定前缀。
+EOF
+}
+
+if (( $# )); then
+    if (( $# == 1 )) && [[ $1 == -h || $1 == --help ]]; then
+        usage
+        exit 0
+    fi
+    printf '不支持的参数：%s\n' "$*" >&2
+    usage >&2
+    exit 2
+fi
+
+prefix=${WINEPREFIX:-"$HOME/.wine"}
+if [[ ! -d "$prefix/drive_c" ]]; then
+    printf '找不到已初始化的 Wine 前缀：%s\n' "$prefix" >&2
+    exit 1
+fi
+
+if ! command -v update-desktop-database >/dev/null; then
+    echo '找不到 update-desktop-database，请安装 desktop-file-utils。' >&2
+    exit 1
+fi
+
+wine winemenubuilder.exe -r
+exec update-desktop-database "${XDG_DATA_HOME:-$HOME/.local/share}/applications"
