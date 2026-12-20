@@ -48,63 +48,69 @@
       ...
     }@inputs:
     let
-      system = "x86_64-linux";
-      pkgs = import nixpkgs {
-        inherit system;
-        config.allowUnfree = true;
-      };
-      pkgsDarwin = import inputs.nixpkgs-darwin {
-        system = "aarch64-darwin";
-        config.allowUnfree = true;
-      };
-      pkgsUnstableFor =
-        system:
-        import nixpkgs-unstable {
+      mkPkgs =
+        source: system:
+        import source {
           inherit system;
           config.allowUnfree = true;
         };
-      pkgsUnstable = pkgsUnstableFor system;
-      mkSystem =
+
+      mkNixosPackages =
+        system:
+        import ./nix/nixos/pkgs {
+          inherit inputs;
+          pkgs = mkPkgs nixpkgs system;
+          pkgsUnstable = mkPkgs nixpkgs-unstable system;
+        };
+
+      mkDarwinPackages =
+        system:
+        import ./nix/darwin/pkgs {
+          inherit inputs;
+          pkgs = mkPkgs inputs.nixpkgs-darwin system;
+        };
+
+      mkNixosSystem =
         system: modules:
         nixpkgs.lib.nixosSystem {
           inherit system modules;
           specialArgs = {
             inherit inputs;
-            pkgsUnstable = pkgsUnstableFor system;
+            pkgsUnstable = mkPkgs nixpkgs-unstable system;
+          };
+        };
+
+      mkDarwinSystem =
+        system: modules:
+        nix-darwin.lib.darwinSystem {
+          modules = [ { nixpkgs.hostPlatform = system; } ] ++ modules;
+          specialArgs = {
+            inherit inputs;
+            pkgsUnstable = mkPkgs inputs.nixpkgs-darwin-unstable system;
           };
         };
     in
     {
-      packages.${system} = import ./nix/nixos/pkgs { inherit pkgs pkgsUnstable inputs; };
-      packages.aarch64-darwin = import ./nix/darwin/pkgs {
-        pkgs = pkgsDarwin;
-        inherit inputs;
-      };
-
-      darwinConfigurations.mac = nix-darwin.lib.darwinSystem {
-        modules = [ ./nix/darwin ];
-        specialArgs = {
-          inherit inputs;
-          pkgsUnstable = import inputs.nixpkgs-darwin-unstable {
-            system = "aarch64-darwin";
-            config.allowUnfree = true;
-          };
-        };
+      # 按平台导出本地包，供 nix build .#neovim 等命令独立构建。随系统安装的包由各平台的安装清单决定。
+      packages = {
+        x86_64-linux = mkNixosPackages "x86_64-linux";
+        aarch64-linux = mkNixosPackages "aarch64-linux";
+        aarch64-darwin = mkDarwinPackages "aarch64-darwin";
       };
 
       nixosConfigurations = {
-        oneplus6 = mkSystem "aarch64-linux" [
+        oneplus6 = mkNixosSystem "aarch64-linux" [
           ./nix/nixos/profiles/base.nix
           ./nix/nixos/hosts/oneplus6
           ./nix/nixos/profiles/phone.nix
           ./nix/nixos/modules/nas-mount.nix
         ];
-        raider = mkSystem system [
+        raider = mkNixosSystem "x86_64-linux" [
           ./nix/nixos/profiles/base.nix
           ./nix/nixos/hosts/raider
           ./nix/nixos/modules/nas-mount.nix
         ];
-        huskar = mkSystem system [
+        huskar = mkNixosSystem "x86_64-linux" [
           ./nix/nixos/profiles/base.nix
           ./nix/nixos/hosts/huskar
           ./nix/nixos/modules/gaming
@@ -112,13 +118,19 @@
           ./nix/nixos/modules/nas-mount.nix
           ./nix/nixos/modules/glances
         ];
-        jerry = mkSystem system [
+        jerry = mkNixosSystem "x86_64-linux" [
           ./nix/nixos/profiles/base.nix
           ./nix/nixos/hosts/jerry
-          inputs.wayland-scroll-factor.nixosModules.default
           ./nix/nixos/modules/gaming
           ./nix/nixos/profiles/desktop.nix
           ./nix/nixos/modules/nas-mount.nix
+          inputs.wayland-scroll-factor.nixosModules.default
+        ];
+      };
+
+      darwinConfigurations = {
+        mac = mkDarwinSystem "aarch64-darwin" [
+          ./nix/darwin
         ];
       };
     };

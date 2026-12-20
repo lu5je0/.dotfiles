@@ -9,7 +9,6 @@
     ./modules/profile-applications
   ];
 
-  nixpkgs.hostPlatform = "aarch64-darwin";
   nixpkgs.config.allowUnfree = true;
 
   environment.variables = {

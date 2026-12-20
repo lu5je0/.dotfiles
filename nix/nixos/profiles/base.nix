@@ -8,11 +8,11 @@ in
 {
   imports = [
     ../../common/nix.nix
-    ../modules/oomd.nix
-    ../modules/nh.nix
-    ../modules/nix-ld.nix
     ../packages.nix
+    ../modules/nix-ld.nix
+    ../modules/nh.nix
     ../modules/zsh.nix
+    ../modules/oomd.nix
   ];
 
   nixpkgs.config.allowUnfree = true;
