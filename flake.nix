@@ -2,17 +2,14 @@
   description = "lu5je0's NixOS and macOS configuration";
 
   inputs = {
-    # nixos
-    nixpkgs.url = "https://channels.nixos.org/nixos-26.11/nixexprs.tar.zst";
+    # NixOS 和 Darwin 共用
     nixpkgs-unstable.url = "https://channels.nixos.org/nixpkgs-unstable/nixexprs.tar.zst";
 
-    # darwin
-    nixpkgs-darwin.url = "https://channels.nixos.org/nixpkgs-26.11/nixexprs.tar.zst";
-    nixpkgs-darwin-unstable.url = "https://channels.nixos.org/nixpkgs-unstable/nixexprs.tar.zst";
-    nix-darwin = {
-      url = "github:nix-darwin/nix-darwin/nix-darwin-26.11";
-      inputs.nixpkgs.follows = "nixpkgs-darwin";
-    };
+    # NixOS
+    nixpkgs.url = "https://channels.nixos.org/nixos-26.11/nixexprs.tar.zst";
+
+    # Darwin
+    nix-darwin.url = "github:nix-darwin/nix-darwin/nix-darwin-26.11";
 
     # 跟随上游更新，保留上游 nixpkgs 以复用桌面包依赖与缓存。
     llm-agents = {
@@ -41,12 +38,11 @@
   };
 
   outputs =
-    {
+    inputs@{
       nixpkgs,
       nixpkgs-unstable,
-      nix-darwin,
       ...
-    }@inputs:
+    }:
     let
       mkPkgs =
         source: system:
@@ -67,7 +63,7 @@
         system:
         import ./nix/darwin/pkgs {
           inherit inputs;
-          pkgs = mkPkgs inputs.nixpkgs-darwin system;
+          pkgs = mkPkgs inputs.nix-darwin.inputs.nixpkgs system;
         };
 
       mkNixosSystem =
@@ -82,11 +78,11 @@
 
       mkDarwinSystem =
         system: modules:
-        nix-darwin.lib.darwinSystem {
+        inputs.nix-darwin.lib.darwinSystem {
           modules = [ { nixpkgs.hostPlatform = system; } ] ++ modules;
           specialArgs = {
             inherit inputs;
-            pkgsUnstable = mkPkgs inputs.nixpkgs-darwin-unstable system;
+            pkgsUnstable = mkPkgs nixpkgs-unstable system;
           };
         };
     in

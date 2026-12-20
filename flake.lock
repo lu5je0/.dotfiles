@@ -132,9 +132,7 @@
     },
     "nix-darwin": {
       "inputs": {
-        "nixpkgs": [
-          "nixpkgs-darwin"
-        ]
+        "nixpkgs": "nixpkgs_2"
       },
       "locked": {
         "lastModified": 1796588793,
@@ -167,32 +165,6 @@
         "type": "github"
       }
     },
-    "nixpkgs-darwin": {
-      "locked": {
-        "lastModified": 1796984388,
-        "narHash": "sha256-8lWwiLCdV/ECyiFMyRpr9fcAaEaF83+hfAzGQ012FVE=",
-        "rev": "b5bbde8e638d78b44f56ef365caccf3930e6daab",
-        "type": "tarball",
-        "url": "https://releases.nixos.org/nixpkgs/26.11/nixpkgs-26.11pre1131563.b5bbde8e638d/nixexprs.tar.zst"
-      },
-      "original": {
-        "type": "tarball",
-        "url": "https://channels.nixos.org/nixpkgs-26.11/nixexprs.tar.zst"
-      }
-    },
-    "nixpkgs-darwin-unstable": {
-      "locked": {
-        "lastModified": 1796878850,
-        "narHash": "sha256-qDlAwzbyYrbYm/PIKYPlpLKOV+fi2da5fuK0QT/69SM=",
-        "rev": "aa994752b26810444f71141fd14eb427c0748824",
-        "type": "tarball",
-        "url": "https://releases.nixos.org/nixpkgs/nixpkgs-27.05pre1139721.aa994752b268/nixexprs.tar.zst"
-      },
-      "original": {
-        "type": "tarball",
-        "url": "https://channels.nixos.org/nixpkgs-unstable/nixexprs.tar.zst"
-      }
-    },
     "nixpkgs-unstable": {
       "locked": {
         "lastModified": 1796739320,
@@ -207,6 +179,19 @@
       }
     },
     "nixpkgs_2": {
+      "locked": {
+        "lastModified": 1797722677,
+        "narHash": "sha256-QqgroM99k5uLlOfrgDGyokk4nOqQReCk9wtxDXmq+3w=",
+        "rev": "f151429ca73dfc086c6272215abe2599278baae2",
+        "type": "tarball",
+        "url": "https://releases.nixos.org/nixpkgs/26.11/nixpkgs-26.11pre1132686.f151429ca73d/nixexprs.tar.zst"
+      },
+      "original": {
+        "type": "tarball",
+        "url": "https://channels.nixos.org/nixpkgs-26.11/nixexprs.tar.zst"
+      }
+    },
+    "nixpkgs_3": {
       "locked": {
         "lastModified": 1796465000,
         "narHash": "sha256-hCvvJHIIXqLkWF3s8ea3wXsDV8QvGEtaSucBEtKTRHg=",
@@ -241,9 +226,7 @@
         "fcitx5-wetypex": "fcitx5-wetypex",
         "llm-agents": "llm-agents",
         "nix-darwin": "nix-darwin",
-        "nixpkgs": "nixpkgs_2",
-        "nixpkgs-darwin": "nixpkgs-darwin",
-        "nixpkgs-darwin-unstable": "nixpkgs-darwin-unstable",
+        "nixpkgs": "nixpkgs_3",
         "nixpkgs-unstable": "nixpkgs-unstable",
         "panel-stats": "panel-stats",
         "wayland-scroll-factor": "wayland-scroll-factor"
