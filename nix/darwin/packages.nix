@@ -7,12 +7,10 @@
 
 let
   localPkgs = import ./pkgs { inherit pkgs inputs; };
-  inherit (localPkgs) kitty panel-stats;
 
   inherit
     (import ../common/packages.nix {
       inherit pkgs pkgsUnstable inputs;
-      kittyTerminfo = kitty.terminfo;
     })
     commonSystemPackages
     commonUserPackages
@@ -24,14 +22,11 @@ in
   environment.systemPackages =
     commonSystemPackages
     ++ commonUserPackages
-    ++ (with pkgs; [
-      btop
-      google-chrome
-      kitty
-      panel-stats
-      # 在这里添加 Mac 专属的个人软件。
-    ])
     ++ [
+      localPkgs.kitty
+      localPkgs.panel-stats
+      pkgs.btop
+      pkgs.google-chrome
       pkgs.coreutils
       pkgs.gnugrep
       pkgs.gnused

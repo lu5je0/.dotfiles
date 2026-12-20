@@ -2,16 +2,14 @@
   pkgs,
   pkgsUnstable,
   inputs,
-  kittyTerminfo ? pkgs.kitty.terminfo,
 }:
 
 let
   commonPkgs = import ./pkgs { inherit pkgs inputs; };
 in
 {
-  # 保留 NixOS 原有的系统包 / 用户包归属；Darwin 将两组安装到系统环境。
   commonSystemPackages = with pkgs; [
-    kittyTerminfo
+    kitty.terminfo
     commonPkgs.trzsz-go
     (python3.withPackages (pythonPackages: [ pythonPackages.requests ]))
     htop
