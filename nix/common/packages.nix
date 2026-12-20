@@ -9,8 +9,8 @@ let
 in
 {
   commonSystemPackages = with pkgs; [
-    kitty.terminfo
     commonPkgs.trzsz-go
+    kitty.terminfo
     (python3.withPackages (pythonPackages: [ pythonPackages.requests ]))
     htop
     git
