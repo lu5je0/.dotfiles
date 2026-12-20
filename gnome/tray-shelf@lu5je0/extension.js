@@ -1,6 +1,7 @@
 import Clutter from 'gi://Clutter';
 import GLib from 'gi://GLib';
 import Meta from 'gi://Meta';
+import Shell from 'gi://Shell';
 import St from 'gi://St';
 
 import {Extension} from 'resource:///org/gnome/shell/extensions/extension.js';
@@ -13,7 +14,7 @@ import {Watcher} from './watcher.js';
 import {AppMenu} from './menu.js';
 import {trayIcon} from './icons.js';
 import {traySettings} from './settings.js';
-import {destination, gridDestination, move, textureSize, wineMenuPosition} from './model.js';
+import {destination, gridDestination, move, textureSize, wineMenuPosition, wineTrayItem} from './model.js';
 
 const ICON_SIZE = 16;
 const COLUMNS = 3;
@@ -71,13 +72,23 @@ export default class TrayShelf extends Extension {
                 this._paint(entry);
         }, this._arrow);
         global.window_manager.connectObject('map', (_wm, actor) => {
+            const win = actor.get_meta_window();
+            if (win.get_client_type() !== Meta.WindowClientType.X11 ||
+                win.get_window_type() !== Meta.WindowType.NORMAL)
+                return;
+            if (!win.is_skip_taskbar()) {
+                const pending = this._wineActivation;
+                if (pending && GLib.get_monotonic_time() < pending.until &&
+                    win.get_wm_class()?.toLowerCase() === pending.exe) {
+                    this._wineActivation = null;
+                    Main.activateWindow(win);
+                }
+                return;
+            }
             const anchor = this._wineMenu;
             if (!anchor || GLib.get_monotonic_time() > anchor.until)
                 return;
-            const win = actor.get_meta_window();
-            if (win.get_client_type() !== Meta.WindowClientType.X11 ||
-                win.get_window_type() !== Meta.WindowType.NORMAL || !win.is_skip_taskbar() ||
-                win.decorated || win.allows_resize() || !win.allows_move())
+            if (win.decorated || win.allows_resize() || !win.allows_move())
                 return;
             const pos = wineMenuPosition(anchor, win.get_wm_class(), win.get_frame_rect());
             if (pos) {
@@ -86,6 +97,31 @@ export default class TrayShelf extends Extension {
             }
         }, this._arrow);
         this._arrange();
+    }
+
+    // Called by Dash to Dock only for a plain primary click on a non-running app.
+    activateWineApp(app) {
+        if (!this._watcher || app.state !== Shell.AppState.STOPPED)
+            return false;
+        const item = wineTrayItem(app, this._entries.keys());
+        if (!item)
+            return false;
+
+        const exe = item.props.Id.toLowerCase();
+        const now = GLib.get_monotonic_time();
+        if (this._wineActivation?.exe === exe && this._wineActivation.until > now)
+            return true;
+        // A tray click can remap the X11 window without transferring focus.
+        const pending = {exe, until: now + 1500000};
+        this._wineActivation = pending;
+        const [x, y] = global.get_pointer();
+        item.call('Activate', new GLib.Variant('(ii)', [x, y])).catch(() => {
+            if (this._wineActivation === pending) {
+                this._wineActivation = null;
+                app.activate();
+            }
+        });
+        return true;
     }
 
     _update(item) {
@@ -341,6 +377,7 @@ export default class TrayShelf extends Extension {
     }
 
     disable() {
+        this._wineActivation = null;
         this._wineMenu = null;
         this._watcher?.destroy();
         this._endDrag();

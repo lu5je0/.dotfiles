@@ -49,6 +49,26 @@ export function endpoint(service, sender) {
     return {bus: bus || sender, path};
 }
 
+// Wine's menu builder lowercases StartupWMClass, but the tray keeps the executable's case.
+export function wineTrayItem(app, items) {
+    if (!app.get_id()?.startsWith('wine-') || app.get_n_windows() !== 0)
+        return null;
+    const exe = app.get_app_info()?.get_startup_wm_class()?.toLowerCase();
+    if (!exe?.endsWith('.exe'))
+        return null;
+    let match = null;
+    for (const item of items) {
+        const {XWine, Id, Status, ItemIsMenu} = item.props;
+        if (!XWine || Status === 'Passive' || ItemIsMenu || Id?.toLowerCase() !== exe)
+            continue;
+        // Different prefixes or multiple icons can share the same executable name.
+        if (match)
+            return null;
+        match = item;
+    }
+    return match;
+}
+
 // XWayland may report a stale pointer while the pointer is over the Shell panel.
 export function wineMenuPosition(anchor, wmClass, frame) {
     if (anchor.app !== wmClass?.toLowerCase())

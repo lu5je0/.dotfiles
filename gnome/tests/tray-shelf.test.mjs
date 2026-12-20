@@ -5,8 +5,30 @@ import {pathToFileURL} from 'node:url';
 const src = process.env.EXTENSION_DIR
     ? pathToFileURL(process.env.EXTENSION_DIR + '/')
     : new URL('../tray-shelf@lu5je0/', import.meta.url);
-const {destination, endpoint, gridDestination, menuLabel, move, pixmap, textureSize, wineMenuPosition} =
+const {destination, endpoint, gridDestination, menuLabel, move, pixmap, textureSize, wineMenuPosition, wineTrayItem} =
     await import(new URL('model.js', src));
+
+test('Dock activation matches a single Wine tray executable, including icons in the overflow', () => {
+    const app = (exe, windows = 0, id = 'wine-Programs-Example.desktop') => ({
+        get_id: () => id,
+        get_n_windows: () => windows,
+        get_app_info: () => ({get_startup_wm_class: () => exe}),
+    });
+    const item = (Id, props = {}) => ({props: {Id, XWine: true, Status: 'Active', ...props}});
+    const drive = item('aDrive.exe');
+    const other = item('Other.EXE');
+    const entries = new Map([[drive, {hidden: true}], [other, {hidden: false}]]);
+    assert.equal(wineTrayItem(app('adrive.exe'), entries.keys()), drive);
+    assert.equal(wineTrayItem(app('other.exe'), entries.keys()), other);
+    assert.equal(wineTrayItem(app('drive.exe'), entries.keys()), null);
+    assert.equal(wineTrayItem(app('adrive.exe', 1), entries.keys()), null);
+    assert.equal(wineTrayItem(app('adrive.exe', 0, 'native.desktop'), entries.keys()), null);
+    assert.equal(wineTrayItem(app(null), entries.keys()), null);
+    assert.equal(wineTrayItem(app('Wine'), [item('Wine')]), null);
+    assert.equal(wineTrayItem(app('adrive.exe'), [drive, item('ADRIVE.EXE')]), null);
+    for (const props of [{XWine: false}, {Status: 'Passive'}, {ItemIsMenu: true}])
+        assert.equal(wineTrayItem(app('adrive.exe'), [item('adrive.exe', props)]), null);
+});
 
 test('Wine tray menus use stage coordinates and stay inside the work area', () => {
     const area = {x: 0, y: 32, width: 2304, height: 1264};

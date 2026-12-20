@@ -32,6 +32,10 @@ Rust 采样服务维护历史数据，按需启动与 macOS 共用的 GPUI 弹�
 `tray-shelf@lu5je0/` 是 GNOME 51 的独立托盘扩展，自己提供 `org.kde.StatusNotifierWatcher`。
 仅管理 StatusNotifierItem，不接管其他 Shell 扩展的按钮或旧式 XEmbed 图标。不要与 AppIndicator 同时启用。
 本地 Wine 包将 Windows 托盘图标发布为带 `XWine` 标记的 StatusNotifierItem。
+在 Dash to Dock 普通左键点击无窗口且已停止的 `wine-*` 启动项时，Tray Shelf 按 `StartupWMClass` 忽略大小写匹配唯一的 Wine 托盘程序名。
+匹配后调用托盘 `Activate`，1.5 秒内合并同程序的重复点击，并聚焦重新出现的同名 X11 普通任务栏窗口。
+未匹配、同名多图标或 D-Bus 调用失败时按原启动项启动。中键和 Shift/Ctrl 点击沿用 Dock 的设置。
+入口补丁位于 `nix/nixos/pkgs/dash-to-dock/activate-wine-tray.patch`，停用 Tray Shelf 后 Dock 保留原行为。
 右键后 800 毫秒内，扩展将同名应用新映射的无边框、不可调整大小、跳过任务栏的 X11 普通窗口定位到图标下方。
 NixOS 通过 `nix/nixos/pkgs/tray-shelf/` 打包并默认启用。自定义过扩展列表时，重建系统并重新登录后执行
 `gnome-extensions enable tray-shelf@lu5je0`。
