@@ -11,7 +11,7 @@ let
 
   inherit
     (import ../common/packages.nix {
-      inherit pkgs pkgsUnstable localPkgs;
+      inherit pkgs pkgsUnstable inputs;
       kittyTerminfo = kitty.terminfo;
     })
     commonSystemPackages

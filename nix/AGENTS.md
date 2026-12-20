@@ -25,7 +25,8 @@
 - NixOS 与 Darwin 各自维护安装和导出入口，根 flake 提供独立构建入口；按实际复用需求组织共用定义。
 - Darwin 通过 `common/packages.nix` 及自身清单安装软件，可用自己的 `pkgs.callPackage` 直接引用共用包定义，不导入 Linux 个人包导出清单。
 - Darwin 的简单登录启动项集中放在 `darwin/modules/launchd.nix`，`darwin/packages.nix` 只负责包集合和安装清单。
-- 跨平台软件清单放 `common/packages.nix`，由 `nixos/packages.nix` 和 `darwin/packages.nix` 引入，
-  通过 `localPkgs` 只引用两端共用的本地包。平台专属软件在各自清单中追加。共用 Nix 设置放 `common/nix.nix`。
+- `common/packages.nix` 直接导入 `./pkgs`，通过 `commonPkgs` 引用两端共用的本地包。
+  `nixos/packages.nix` 和 `darwin/packages.nix` 引入共用清单时传入 `pkgs`、`pkgsUnstable` 和 `inputs`，在各自清单中追加平台专属软件。
+- 共用 Nix 设置放 `common/nix.nix`。
 - Linux 额外缓存优先配置在 `nixos/profiles/base.nix`。
 - 不进系统配置的包安装到用户 profile。
