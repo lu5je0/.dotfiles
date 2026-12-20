@@ -9,6 +9,11 @@ M.LINE_FMT = '%s/%0' .. M.ID_WIDTH .. 'd %s'
 
 M.PLACEHOLDER = '\194\160' -- NBSP (U+00A0). Used by o/O so the cursor lands after the icon.
 
+-- One-based byte columns of the ID marker and the filename, or nil for new rows.
+function M.id_span(line)
+  return line:match('^%s*()[/+%-]%d+ ()')
+end
+
 function M.format_line(indent, id, name, expanded)
   local line = string.format(M.LINE_FMT, indent, id, name)
   if expanded ~= nil then

@@ -59,10 +59,9 @@ local function open_and_helpers(dir_path)
     model_mod.rebuild(session, {})
   end
 
-  -- Simulate on_enter (expand/collapse) by calling the CR keymap
+  -- Exercise tree.enter through the buffer-local mapping.
   local function do_enter(line_nr)
     vim.api.nvim_win_set_cursor(0, { line_nr, 0 })
-    -- The CR keymap calls on_enter(session). Find it via keymap.
     local maps = vim.api.nvim_buf_get_keymap(buf, 'n')
     for _, m in ipairs(maps) do
       if m.lhs == '<CR>' then
@@ -1522,7 +1521,7 @@ r.run('expand then collapse leaves no spurious diff sign on directory', function
     'has_pending returns false after expand+collapse with no edits')
 
   -- Assertions on rendered signs / [+] virt_text. refresh_diff_signs has
-  -- already been called synchronously by on_enter; check its extmarks.
+  -- already been called synchronously by tree.enter; check its extmarks.
   local signs_on_src = {}
   for _, em in ipairs(vim.api.nvim_buf_get_extmarks(buf, te_render.sign_ns, 0, -1, { details = true })) do
     if em[2] + 1 == src_line then
@@ -1543,7 +1542,7 @@ r.run('expand then collapse leaves no spurious diff sign on directory', function
   r.assert_eq(plus_on_src, false, 'no [+] virt_text on src/ line')
 
   -- Sanity: a fresh reconcile+diff sees zero actions, matching what the
-  -- decoration refresh and mutate see.
+  -- decoration refresh and storage.save see.
   model_mod.reconcile(session, buf_lines(buf))
   local actions = model_mod.diff(session)
   r.assert_eq(#actions, 0, 'diff on reconciled model is empty')
@@ -1935,6 +1934,30 @@ r.run('externally created file under collapsed dir survives save', function()
 end)
 
 -- ============================================================================
+r.group('e2e: session lifecycle')
+
+r.run('reopening reuses the buffer and reloading keeps expanded directories', function()
+  local tmp = make_fixture()
+  local buf, session, _, enter = open_and_helpers(tmp)
+  enter(find_line(buf, 'src/'))
+  r.assert_truthy(find_line(buf, 'a.txt'))
+  vim.cmd('enew')
+  local other = vim.api.nvim_get_current_buf()
+  fs_edit.open_dir(tmp, { replace = false, inplace = true })
+  r.assert_eq(vim.api.nvim_get_current_buf(), buf)
+  r.assert_truthy(fs_edit._sessions[buf] == session)
+  r.assert_truthy(vim.api.nvim_buf_is_valid(other))
+  r.assert_eq(#vim.api.nvim_get_autocmds({ event = 'BufWriteCmd', buffer = buf }), 1)
+  writefile(tmp .. '/src/new.txt', { 'new' })
+  vim.cmd('edit!')
+  r.assert_truthy(find_line(buf, 'new.txt'))
+  r.assert_eq(vim.bo[buf].modified, false)
+  r.assert_eq(vim.wo.conceallevel, 3)
+  vim.api.nvim_buf_delete(buf, { force = true })
+  r.assert_truthy(fs_edit._sessions[buf] == nil)
+  vim.fn.delete(tmp, 'rf')
+end)
+
 r.group('e2e: real :write goes through synchronous confirm')
 -- ============================================================================
 

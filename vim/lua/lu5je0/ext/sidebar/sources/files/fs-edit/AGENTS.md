@@ -36,7 +36,13 @@
 - `render.lua`：装饰层，单入口 `M.refresh(session, buf)`（内部 reconcile + diff 一次，再画 guides/icons/diff signs/[+] 标记）。纯读，不改 buffer 内容，不跑同步外部命令。
 - `confirm.lua`：保存前预览。`M.show` **同步阻塞**（浮窗 + `getcharstr`，j/k 可滚动），保证 BufWriteCmd 返回时保存已完成（`:wq` / `:x` 语义正确）。`detect_conflicts` 返回 `(conflicts, missing)`：目标已存在且未被同批腾空 → `[CONFLICT]`；src 磁盘缺失且非同批产物 → `[MISSING]`；任一存在时只能取消。存在性用 `lstat` 检查链接本身；大小写重命名豁免必须确认两种拼写的 device/inode 相同。
 - `path_util.lua`：纯字符串路径工具（`strip_slash` / `rel` / `inside` / `iter_ancestors`）。
-- `init.lua`：buffer 生命周期 + 交互。session 就是 model 表（附加 `buf`/`win`），存在 `sessions[buf]`（`M._sessions` 供测试用）。`on_enter` 是薄调度：瞬态 copy 目录先 `mint_copy` 重写行 id，目录开合走 model 的 `expand` / `collapse`。`mutate` 保存流程；`reset_hunk` / `preview_hunk` / `smart_paste` / `o` / `O` / `K`。`q` 有未保存修改时确认，`<leader>q` 强制关闭。
+- `init.lua` 负责打开和复用会话，继承 Sidebar 展开状态，绑定读写事件及操作入口。session 就是 model 表（附加 `buf`/`win`），存在 `sessions[buf]`（`M._sessions` 供测试用）。各模块显式接收 session，不反向引用入口。
+- `buffer.lua` 管理 buffer、窗口选项、隐藏编号和延迟刷新，提供当前文本的读取与协调入口。`q` 有未保存修改时确认，`<leader>q` 强制关闭。
+- `cursor.lua` 管理文件名边界、光标移动和退格。Visual 预览校正 `nvim.multicursor.cursor`，重放时只校正当前活动端。
+- `operator.lua` 用 `g@` 和 `operatorfunc` 统一处理 `d`、`c`、`y`。motion 由 Neovim 解析，按字符的操作仅限同一行的文件名，单行 `cc` 保留 ID，整行复制和删除包含 ID。仅为重复操作符绑定 o 模式映射。离开 buffer 时恢复之前的全局 `operatorfunc`。
+- `tree.lua` 处理文件打开、目录开合、插入、粘贴和文件信息。瞬态 copy 目录先 `mint_copy`，再走 model 的 `expand` / `collapse`。替换子树时同步维护 `id_order`。
+- `hunks.lua` 负责改动预览和还原。多光标还原使用共享 `guard.preserve`，自下而上处理命中的改动块。
+- `storage.lua` 负责保存、重新读取和重建快照。保存执行前通过 `safety.verify`，刷新和保存后都重置 undo 历史。
 
 ## 核心不变式
 
@@ -51,7 +57,7 @@
 - **id_order**：仅用于删除 sign/恢复的邻居锚定；`render_all` 重建、展开/铸造插入、折叠修剪。不参与 diff 决策。
 - **fixed-width id 前缀**：`format.ID_WIDTH = 6`，保证 `<C-v>` 视觉块列对齐；改动前确认所有解析点容忍。
 
-## 保存流程（`mutate`）
+## 保存流程（`storage.save`）
 
 1. `reconcile`：buffer 行合并进 working 树。
 2. `check_dupes`：同一父路径下重名 → 只能取消。
@@ -65,7 +71,7 @@
 
 - **改 `reconcile` / `diff` / `resolve_occurrences`**：运行 `fs_edit_spec.lua` 和 `fs_edit_e2e_spec.lua`。移动/复制的身份判定和折叠保留规则在 `diff` 的 position 决策和 `resolve_occurrences` 中保持一致。
 - **render 里禁止同步外部命令**：`render.refresh` 在 `on_lines` 回调里高频触发。
-- **新增 keymap**：加在 `M.open` 里，`{ buffer = buf, nowait = true }`。别用全局映射。
+- **新增 keymap**：操作入口在 `M.open` 绑定，光标和操作符映射分别由 `cursor.attach(buf)` 和 `operator.attach(buf)` 安装。统一使用 `{ buffer = buf, nowait = true }`，别用全局映射。
 - **多字节字符**：修改 `config.files.folder_icons`、devicon 等 Nerd Font 字符后检查 diff，确认字符完整。
 - 测试可依赖的稳定入口：`fs_edit._sessions[buf]`（session 即 model）、`model.reconcile/diff/check_dupes/has_pending/has_hidden_pending/rebuild`、`actions.plan_actions/execute_actions/add_implicit_creates`、`confirm.detect_conflicts`。
 

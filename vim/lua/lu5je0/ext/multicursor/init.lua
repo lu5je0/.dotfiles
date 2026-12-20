@@ -564,6 +564,7 @@ function M.setup()
   apply_hl()
   local group = vim.api.nvim_create_augroup('lu5je0_multicursor', { clear = true })
   vim.api.nvim_create_autocmd('ColorScheme', { group = group, callback = apply_hl })
+  require('lu5je0.ext.multicursor.kitty').setup(mc)
 
   -- 会话开始/结束：同步 buffer-local <C-l> 与其它会话键。
   -- enable() 返回后会话状态才稳定，延后一拍用 mc.active() 重新判定。
