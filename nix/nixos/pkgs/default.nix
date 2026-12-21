@@ -2,11 +2,9 @@
   pkgs,
   pkgsUnstable,
   inputs,
+  commonPkgs ? import ../../common/pkgs { inherit pkgs inputs; },
 }:
 
-let
-  commonPkgs = import ../../common/pkgs { inherit pkgs inputs; };
-in
 commonPkgs
 // {
   arcglyph = inputs.arcglyph.packages.${pkgs.stdenv.hostPlatform.system}.default;

@@ -11,8 +11,8 @@
 - `darwin/default.nix`：Mac 入口；`darwin/packages.nix` 引入共用清单并追加 Mac 专属软件。
 - `darwin/pkgs/default.nix`：合并跨平台包和 Darwin 专属包。
 
-`common/packages.nix` 直接导入同目录下的 `./pkgs`，得到共用包集合 `commonPkgs`。
-跨平台安装清单 `commonSystemPackages` 和 `commonUserPackages` 通过它引用本地包，例如 `commonPkgs.neovim`。
+`common/packages.nix` 导入 `./pkgs`，返回共用包集合 `commonPkgs` 和两份安装清单 `commonSystemPackages`、`commonUserPackages`。
+各平台的 `packages.nix` 把同一份 `commonPkgs` 传给各自的 `./pkgs`，合并平台专属包后得到 `localPkgs`。
 系统模块通过 `localPkgs` 使用当前平台的包，例如 `localPkgs.kitty` 或 Linux 专属的 `localPkgs.tilewindow`。
 NixOS 和 Darwin 各自的 `packages.nix` 注入这个参数。主机专属包留在对应的主机目录。
 根 flake 默认导出两个平台的完整包集合。跨平台包只需在 `common/pkgs/default.nix` 登记一次，

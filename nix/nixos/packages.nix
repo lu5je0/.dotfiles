@@ -6,15 +6,23 @@
 }:
 
 let
-  localPkgs = import ./pkgs { inherit pkgs pkgsUnstable inputs; };
-
   inherit
     (import ../common/packages.nix {
       inherit pkgs pkgsUnstable inputs;
     })
+    commonPkgs
     commonSystemPackages
     commonUserPackages
     ;
+
+  localPkgs = import ./pkgs {
+    inherit
+      pkgs
+      pkgsUnstable
+      inputs
+      commonPkgs
+      ;
+  };
 in
 {
   _module.args.localPkgs = localPkgs;

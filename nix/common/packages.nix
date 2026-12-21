@@ -8,6 +8,8 @@ let
   commonPkgs = import ./pkgs { inherit pkgs inputs; };
 in
 {
+  inherit commonPkgs;
+
   commonSystemPackages = with pkgs; [
     commonPkgs.trzsz-go
     kitty.terminfo
