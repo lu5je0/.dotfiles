@@ -1,4 +1,5 @@
-{
+platformPkgs:
+args@{
   pkgs,
   pkgsUnstable,
   inputs,
@@ -8,7 +9,7 @@ let
   commonPkgs = import ./pkgs { inherit pkgs inputs; };
 in
 {
-  inherit commonPkgs;
+  localPkgs = import platformPkgs (args // { inherit commonPkgs; });
 
   commonSystemPackages = with pkgs; [
     commonPkgs.trzsz-go

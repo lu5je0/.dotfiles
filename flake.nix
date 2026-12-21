@@ -51,20 +51,16 @@
           config.allowUnfree = true;
         };
 
-      mkNixosPackages =
-        system:
-        import ./nix/nixos/pkgs {
+      mkPackages =
+        platformPkgs: source: system:
+        import platformPkgs {
           inherit inputs;
-          pkgs = mkPkgs nixpkgs system;
+          pkgs = mkPkgs source system;
           pkgsUnstable = mkPkgs nixpkgs-unstable system;
         };
 
-      mkDarwinPackages =
-        system:
-        import ./nix/darwin/pkgs {
-          inherit inputs;
-          pkgs = mkPkgs inputs.nix-darwin.inputs.nixpkgs system;
-        };
+      mkNixosPackages = mkPackages ./nix/nixos/pkgs nixpkgs;
+      mkDarwinPackages = mkPackages ./nix/darwin/pkgs inputs.nix-darwin.inputs.nixpkgs;
 
       mkNixosSystem =
         system: modules:

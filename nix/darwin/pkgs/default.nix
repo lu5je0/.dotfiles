@@ -1,5 +1,6 @@
 {
   pkgs,
+  pkgsUnstable,
   inputs,
   commonPkgs ? import ../../common/pkgs { inherit pkgs inputs; },
 }:
