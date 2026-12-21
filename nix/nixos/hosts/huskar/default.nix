@@ -3,9 +3,16 @@
 {
   imports = [
     ./hardware-configuration.nix
+    ./amdgpu-first-monitor.nix
     ./brightness.nix
     ./webhid.nix
     ./q-restic
+  ];
+
+  nixpkgs.overlays = lib.mkAfter [
+    (_final: prev: {
+      gnome-shell = prev.callPackage ./pkgs/gnome-shell { inherit (prev) gnome-shell; };
+    })
   ];
 
   boot.loader.systemd-boot.enable = false;

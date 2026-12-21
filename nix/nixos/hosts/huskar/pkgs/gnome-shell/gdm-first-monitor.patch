@@ -1,0 +1,41 @@
+Subject: [PATCH] screenShield: Keep the GDM dialog visible on wake before the first monitor
+
+复现条件（huskar，GNOME Shell 51.1）
+
+关着 DP 显示器启动，等 GDM 空闲并完成淡出。若 amdgpu 仍在运行时挂起，
+开显示器后内核可能还没检测到连接。此时先移动鼠标，再让显卡识别到
+第一块屏幕，画面可能只剩可移动的鼠标。这里修的是恢复输出后的黑屏，
+显卡没收到热插拔事件导致的无信号需要单独处理。
+
+触发顺序
+
+1. main.js 已创建 ScreenShield，但布局还在等待主显示器。startup-prepared
+   尚未触发，showDialog() 也就还没把 _isLocked 设为 true。
+2. 空闲淡出不依赖主显示器。_longLightbox 淡入完成后，activate(false)
+   设置 _isGreeter 并显示 _shortLightbox。此时 _isLocked 仍为 false。
+3. 输入事件先于显示器到达时，_onUserBecameActive() 按未锁定桌面处理，
+   调用 deactivate(false)。_continueDeactivate() 先通过 _hideLockScreen()
+   把登录框移出屏幕（减少动画时设为透明），随后在 greeter 分支提前返回，
+   跳过了两个 lightOff()。此时 GetActive 可以是 false，遮罩却仍然可见。
+4. 第一块屏幕接入后，showDialog() 不会清除这些遮罩。即使把登录框
+   移回原位，两层全屏遮罩的 opacity 仍为 255，登录界面依旧不可见。
+
+用 Main.sessionMode.isGreeter 判断会话类型，因为它在启动时就已确定，
+而 this._isGreeter 要到 activate() 或 showDialog() 才赋值。这样即使在
+淡出途中唤醒，GDM 也会沿用已锁定时的分支，只熄灭遮罩并保留登录框。
+普通用户会话仍按 _isLocked 分流，原有自动息屏和解锁逻辑不变。
+
+回归检查：按上述顺序唤醒，确认登录框在原位，两层遮罩均为
+visible=false、opacity=0，无需再次息屏唤醒或重启 GDM。
+
+--- a/js/ui/screenShield.js
++++ b/js/ui/screenShield.js
+@@ -309,4 +309,7 @@
+-        if (this._isLocked) {
++        // The greeter can wake before the first monitor lets showDialog()
++        // set _isLocked. Deactivating would hide the login dialog and leave
++        // both lightboxes up. Use the normal greeter wake path instead.
++        if (this._isLocked || Main.sessionMode.isGreeter) {
+             this._longLightbox.lightOff();
+             this._shortLightbox.lightOff();
+         } else {
