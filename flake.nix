@@ -86,7 +86,12 @@
       # 按平台导出本地包，供 nix build .#neovim 等命令独立构建。随系统安装的包由各平台的安装清单决定。
       packages = {
         x86_64-linux = mkNixosPackages "x86_64-linux";
-        aarch64-linux = mkNixosPackages "aarch64-linux";
+        aarch64-linux =
+          let
+            system = "aarch64-linux";
+            platform = nixpkgs.lib.systems.elaborate system;
+          in
+          nixpkgs.lib.filterAttrs (_: nixpkgs.lib.meta.availableOn platform) (mkNixosPackages system);
         aarch64-darwin = mkDarwinPackages "aarch64-darwin";
       };
 
