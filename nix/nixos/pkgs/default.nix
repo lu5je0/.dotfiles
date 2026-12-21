@@ -16,7 +16,7 @@ commonPkgs
   ibus = pkgs.callPackage ./ibus { };
   kimpanel = pkgs.callPackage ./kimpanel { };
   mark-shot = pkgs.callPackage ./mark-shot { };
-  mission-center = pkgsUnstable.callPackage ./mission-center { };
+  mission-center = pkgs.callPackage ./mission-center { };
   open-orpheus = pkgs.callPackage ./open-orpheus { };
   qoder = pkgs.callPackage ./qoder { };
   quickrdp = pkgs.callPackage ./quickrdp { };
