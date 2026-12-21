@@ -207,11 +207,11 @@
     "panel-stats": {
       "flake": false,
       "locked": {
-        "lastModified": 1797580296,
-        "narHash": "sha256-RlwDxZS012YOuNzdFAvmuHD54/0D26TxbjP2wrjaI88=",
+        "lastModified": 1797841197,
+        "narHash": "sha256-7IG8Azpp37qX57Ym72AIV7P01Xwc1BLPSsZMK4nUDeQ=",
         "owner": "lu5je0",
         "repo": "panel-stats",
-        "rev": "42ff02a392ea0fa3e33ae5a01f11a6969f176778",
+        "rev": "27f6364e4b4391a848629e86fe7c0e105a9da6fb",
         "type": "github"
       },
       "original": {
