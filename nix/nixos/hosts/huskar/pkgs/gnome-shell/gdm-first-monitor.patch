@@ -1,4 +1,8 @@
-Subject: [PATCH] screenShield: Keep the GDM dialog visible on wake before the first monitor
+Subject: [PATCH] screenShield: Initialize greeter and lock state before the first monitor
+From: Florian Müllner <fmuellner@gnome.org>
+Upstream: https://gitlab.gnome.org/GNOME/gnome-shell/-/merge_requests/4617
+Backport: 75cc39c6b7ff4162b13872202699abb24a8e1d6a
+          f4c55688bb75100ac43001fe053002e86772f6cc
 
 复现条件（huskar，GNOME Shell 51.1）
 
@@ -7,7 +11,7 @@ Subject: [PATCH] screenShield: Keep the GDM dialog visible on wake before the fi
 第一块屏幕，画面可能只剩可移动的鼠标。这里修的是恢复输出后的黑屏，
 显卡没收到热插拔事件导致的无信号需要单独处理。
 
-触发顺序
+修复前的触发顺序
 
 1. main.js 已创建 ScreenShield，但布局还在等待主显示器。startup-prepared
    尚未触发，showDialog() 也就还没把 _isLocked 设为 true。
@@ -20,22 +24,35 @@ Subject: [PATCH] screenShield: Keep the GDM dialog visible on wake before the fi
 4. 第一块屏幕接入后，showDialog() 不会清除这些遮罩。即使把登录框
    移回原位，两层全屏遮罩的 opacity 仍为 255，登录界面依旧不可见。
 
-用 Main.sessionMode.isGreeter 判断会话类型，因为它在启动时就已确定，
-而 this._isGreeter 要到 activate() 或 showDialog() 才赋值。这样即使在
-淡出途中唤醒，GDM 也会沿用已锁定时的分支，只熄灭遮罩并保留登录框。
-普通用户会话仍按 _isLocked 分流，原有自动息屏和解锁逻辑不变。
+修复原理
+
+Main.sessionMode 早于 ScreenShield 创建。GDM 从启动起就处于锁定状态，
+无需等待显示器或登录框就绪。在构造函数中初始化 _isGreeter 和 _isLocked，
+移除 showDialog() 和 activate() 中对 _isGreeter 的重复赋值。这样唤醒时
+原有的 _isLocked 分支就会清除两层遮罩，普通用户会话仍从未锁定状态开始。
 
 回归检查：按上述顺序唤醒，确认登录框在原位，两层遮罩均为
 visible=false、opacity=0，无需再次息屏唤醒或重启 GDM。
 
 --- a/js/ui/screenShield.js
 +++ b/js/ui/screenShield.js
-@@ -309,4 +309,7 @@
--        if (this._isLocked) {
-+        // The greeter can wake before the first monitor lets showDialog()
-+        // set _isLocked. Deactivating would hide the login dialog and leave
-+        // both lightboxes up. Use the normal greeter wake path instead.
-+        if (this._isLocked || Main.sessionMode.isGreeter) {
-             this._longLightbox.lightOff();
-             this._shortLightbox.lightOff();
-         } else {
+@@ -115,6 +115,6 @@
+         this._grab = null;
+-        this._isGreeter = false;
++        this._isGreeter = Main.sessionMode.isGreeter;
+         this._isActive = false;
+-        this._isLocked = false;
++        this._isLocked = this._isGreeter; // greeter is always locked
+         this._inUnlockAnimation = false;
+         this._inhibited = false;
+@@ -328,5 +328,4 @@
+         this._becomeModal();
+         this.actor.show();
+-        this._isGreeter = Main.sessionMode.isGreeter;
+         this._isLocked = true;
+         this._ensureUnlockDialog(true);
+@@ -624,4 +623,3 @@
+         if (Main.sessionMode.currentMode !== 'unlock-dialog') {
+-            this._isGreeter = Main.sessionMode.isGreeter;
+             if (!this._isGreeter)
+                 Main.sessionMode.pushMode('unlock-dialog');
