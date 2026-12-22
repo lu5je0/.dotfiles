@@ -1,0 +1,113 @@
+--- a/lib/main.js
++++ b/lib/main.js
+@@ -4514,2 +4514,2 @@
+-* Desktop does. Fullscreen hides the macOS traffic lights and the Windows caption buttons, so the official layout
+-* drops their clearance while `<html data-fullscreen>` is set. Linux draws no window controls over the page.
++* Desktop does. Fullscreen hides the macOS traffic lights and the overlay caption buttons, so the official layout
++* drops their clearance while `<html data-fullscreen>` is set.
+@@ -4520 +4520 @@
+-	if (platform !== "darwin" && platform !== "win32") return;
++	if (platform !== "darwin" && platform !== "win32" && platform !== "linux") return;
+@@ -4522 +4522 @@
+-		if (!window.isDestroyed()) window.webContents.send(IPC.windowFullscreen, window.isFullScreen());
++		if (!window.isDestroyed()) window.webContents.send(IPC.windowFullscreen, window.isFullScreen(), window.isMaximized());
+@@ -4523,0 +4524,2 @@
++	window.on("maximize", send);
++	window.on("unmaximize", send);
+@@ -8843 +8845,5 @@
+-		...process.platform === "win32" && primary ? {
++		...process.platform === "linux" && primary ? {
++			titleBarStyle: "hidden",
++			autoHideMenuBar: true,
++			backgroundColor: dark ? "#1b1b1c" : "#f9fafb"
++		} : process.platform === "win32" && primary ? {
+@@ -8913 +8919,4 @@
+-	window.once("ready-to-show", () => {
++	// Wayland may defer the first paint until the window is visible.
++	const linuxMain = primary && process.platform === "linux";
++	const target = linuxMain ? window.webContents : window;
++	target.once(linuxMain ? "did-finish-load" : "ready-to-show", () => {
+@@ -10754 +10763,12 @@
+-	if (process.platform === "win32") {
++	if (process.platform === "linux") {
++		ipcMain.on("dsh-next:linux-window", (event, action) => {
++			try {
++				assertSender(event, mainWindow, APP_URL);
++			} catch {
++				return;
++			}
++			if (action === "minimize") mainWindow.minimize();
++			if (action === "maximize") mainWindow.isMaximized() ? mainWindow.unmaximize() : mainWindow.maximize();
++			if (action === "close") mainWindow.close();
++		});
++	} else if (process.platform === "win32") {
+--- a/lib/preload-app.cjs
++++ b/lib/preload-app.cjs
+@@ -247 +247 @@
+-* Mirrors the window's macOS and Windows fullscreen state onto `<html data-fullscreen>`, as the official
++* Mirrors the window's fullscreen state onto `<html data-fullscreen>`, as the official
+@@ -252,2 +252,2 @@
+-	if (process.platform !== "darwin" && process.platform !== "win32") return;
+-	electron.ipcRenderer.on(IPC.windowFullscreen, (_event, fullscreen) => {
++	if (process.platform !== "darwin" && process.platform !== "win32" && process.platform !== "linux") return;
++	electron.ipcRenderer.on(IPC.windowFullscreen, (_event, fullscreen, maximized) => {
+@@ -255,0 +256 @@
++		root.toggleAttribute("data-maximized", maximized);
+@@ -489,0 +491,49 @@
++// Match the 138px reserved by the desktop restart button.
++function installLinuxControls() {
++	const host = document.createElement("div");
++	const shadow = host.attachShadow({ mode: "closed" });
++	const style = document.createElement("style");
++	style.textContent = `
++		:host { position: fixed; top: 0; right: 6px; z-index: 1100; display: flex;
++			height: var(--dsh-windows-titlebar-height); align-items: center; -webkit-app-region: no-drag; }
++		:host-context(html[data-fullscreen]) { display: none; }
++		button { width: 44px; height: 32px; display: grid; place-items: center; padding: 0;
++			background: transparent; color: var(--dsw-alias-label-primary); border: 0; border-radius: 4px; }
++		button:hover { background: var(--dsw-alias-interactive-bg-hover, #8882); }
++		button:last-child:hover { background: #c42b1c; color: white; }
++		button:active { opacity: .7; }
++	`;
++	shadow.append(style);
++	const svg = "http://www.w3.org/2000/svg";
++	const controls = [
++		["minimize", "Minimize", "最小化", "M3 12h10"],
++		["maximize", "Maximize", "最大化", "M3.5 3.5h9v9h-9z"],
++		["close", "Close", "关闭", "M3.5 3.5l9 9m0-9-9 9"]
++	].map(([action, en, zh, icon]) => {
++		const button = document.createElement("button");
++		const image = document.createElementNS(svg, "svg");
++		image.setAttribute("width", "16");
++		image.setAttribute("height", "16");
++		const path = document.createElementNS(svg, "path");
++		path.setAttribute("fill", "none");
++		path.setAttribute("stroke", "currentColor");
++		path.setAttribute("stroke-width", "1.4");
++		image.append(path);
++		button.append(image);
++		button.addEventListener("click", event => {
++			if (event.isTrusted) electron.ipcRenderer.send("dsh-next:linux-window", action);
++		});
++		shadow.append(button);
++		return (chinese, maximized) => {
++			const restore = action === "maximize" && maximized;
++			button.title = restore ? (chinese ? "还原" : "Restore") : (chinese ? zh : en);
++			button.setAttribute("aria-label", button.title);
++			path.setAttribute("d", restore ? "M5.5 5.5v-3h8v8h-3M2.5 5.5h8v8h-8z" : icon);
++		};
++	});
++	const root = document.documentElement;
++	const update = () => controls.forEach(render => render(root.lang.startsWith("zh"), root.hasAttribute("data-maximized")));
++	new MutationObserver(update).observe(root, { attributes: true, attributeFilter: ["lang", "data-maximized"] });
++	update();
++	document.body.append(host);
++}
+@@ -492 +542 @@
+-/** Install the Windows-only titlebar marker and observe application language and palette changes. */
++/** Install the overlay titlebar marker and observe application language and palette changes. */
+@@ -494 +544 @@
+-	if (process.platform !== "win32") return;
++	if (process.platform !== "win32" && process.platform !== "linux") return;
+@@ -502,0 +553 @@
++		if (process.platform === "linux") return installLinuxControls();

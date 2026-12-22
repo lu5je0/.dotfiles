@@ -11,6 +11,7 @@ commonPkgs
   btop = pkgs.callPackage ./btop { };
   codex-desktop = pkgs.callPackage ./codex-desktop { flake = inputs.llm-agents; };
   dash-to-dock = pkgs.callPackage ./dash-to-dock { };
+  dsh-desktop = pkgs.callPackage ./dsh-desktop { };
   fcitx-rime-ice = pkgs.callPackage ./fcitx-rime-ice { };
   fcitx5-wetypex = pkgs.callPackage ./fcitx5-wetypex { flake = inputs.fcitx5-wetypex; };
   ibus = pkgs.callPackage ./ibus { };
