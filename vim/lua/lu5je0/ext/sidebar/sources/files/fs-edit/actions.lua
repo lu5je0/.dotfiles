@@ -3,7 +3,7 @@
 -- model.diff(). Knows nothing about buffers or the working tree.
 local fmt = require('lu5je0.ext.sidebar.sources.files.fs-edit.format')
 local safety = require('lu5je0.ext.sidebar.sources.files.fs-edit.safety')
-local publish = require('lu5je0.ext.sidebar.sources.files.fs-edit.publish')
+local transaction = require('lu5je0.ext.sidebar.sources.files.fs-edit.transaction')
 local core_buffers = require('lu5je0.core.buffers')
 
 local M = {}
@@ -17,13 +17,6 @@ local function has_trash()
 end
 M.has_trash = has_trash
 
-local function trash(abs_paths)
-  local cmd = { 'q-trash', 'rm', '-rf' }
-  vim.list_extend(cmd, abs_paths)
-  local result = vim.system(cmd):wait()
-  return result.code == 0
-end
-
 local function close_bufs_under(abs_path)
   for _, buf in ipairs(vim.api.nvim_list_bufs()) do
     local buf_path = vim.api.nvim_buf_get_name(buf)
@@ -33,10 +26,6 @@ local function close_bufs_under(abs_path)
       end
     end
   end
-end
-
-local function rename_bufs(old_path, new_path)
-  core_buffers.rename_buffers(old_path, new_path)
 end
 
 function M.add_implicit_creates(actions, root_dir)
@@ -274,99 +263,24 @@ function M.execute_actions(actions, verify)
     vim.notify('fs-edit: save aborted: destination exists, source missing or symlink target changed', vim.log.levels.ERROR)
     return false
   end
+  local ok, err, checks
   if verify then
-    local ok, err = verify(ordered)
+    ok, err, checks = verify(ordered)
     if not ok then
       vim.notify('fs-edit: save aborted: ' .. err, vim.log.levels.ERROR)
       return false
     end
   end
-  local function strip(p) return strip_trailing_slash(p) end
+  ok, err = transaction.run(ordered, checks, has_trash())
+  if err then vim.notify('fs-edit: ' .. err, ok and vim.log.levels.WARN or vim.log.levels.ERROR) end
+  if not ok then return false end
 
-  local i = 1
-  local n = #ordered
-  while i <= n do
-    local action = ordered[i]
-    if action.name == 'move' or action.name == 'copy' then
-      local dst = vim.uv.fs_lstat(action.dst)
-      if dst and not case_rename(action, vim.uv.fs_lstat(action.src), dst) then
-        vim.notify('fs-edit: destination exists: ' .. action.dst, vim.log.levels.ERROR)
-        return false
-      end
-    end
-    if action.name == 'create' then
-      if vim.endswith(action.dst, '/') then
-        if vim.fn.mkdir(action.dst:sub(1, -2), 'p') == 0 then
-          vim.notify('fs-edit: mkdir failed: ' .. action.dst, vim.log.levels.ERROR)
-          return false
-        end
-      else
-        local parent = vim.fs.dirname(action.dst)
-        vim.fn.mkdir(parent, 'p')
-        local fd = vim.uv.fs_open(action.dst, 'wx', 420)
-        if fd then
-          vim.uv.fs_close(fd)
-        else
-          vim.notify('fs-edit: create failed: ' .. action.dst, vim.log.levels.ERROR)
-          return false
-        end
-      end
-      i = i + 1
-    elseif action.name == 'delete' then
-      -- Coalesce a run of consecutive deletes into one q-trash spawn.
-      -- Pure deletes have no ordering constraint among themselves, so
-      -- batching is safe; we never merge across create/move/copy.
-      local batch = {}
-      while i <= n and ordered[i].name == 'delete' do
-        table.insert(batch, ordered[i].src)
-        i = i + 1
-      end
-      if has_trash() then
-        if not trash(batch) then
-          vim.notify('fs-edit: trash failed: ' .. table.concat(batch, ', '), vim.log.levels.ERROR)
-          return false
-        end
-      else
-        for _, src in ipairs(batch) do
-          if vim.fn.delete(src, 'rf') ~= 0 then
-            vim.notify('fs-edit: delete failed: ' .. src, vim.log.levels.ERROR)
-            return false
-          end
-        end
-      end
-      for _, src in ipairs(batch) do
-        close_bufs_under(src)
-      end
+  -- Buffer changes cannot be undone by the filesystem journal.
+  for _, action in ipairs(ordered) do
+    if action.name == 'delete' then
+      close_bufs_under(action.src)
     elseif action.name == 'move' then
-      local src = strip(action.src)
-      local dst = strip(action.dst)
-      local new_parent = vim.fs.dirname(dst)
-      if not vim.uv.fs_stat(new_parent) then
-        vim.fn.mkdir(new_parent, 'p')
-      end
-      local ok, err = publish.move(src, dst)
-      if ok then
-        rename_bufs(src, dst)
-      else
-        vim.notify('fs-edit: move failed: ' .. tostring(err), vim.log.levels.ERROR)
-        return false
-      end
-      i = i + 1
-    elseif action.name == 'copy' then
-      local src = strip(action.src)
-      local dst = strip(action.dst)
-      local new_parent = vim.fs.dirname(dst)
-      if not vim.uv.fs_stat(new_parent) then
-        vim.fn.mkdir(new_parent, 'p')
-      end
-      local ok, err = publish.copy(src, dst)
-      if not ok then
-        vim.notify('fs-edit: copy failed: ' .. tostring(err), vim.log.levels.ERROR)
-        return false
-      end
-      i = i + 1
-    else
-      i = i + 1
+      core_buffers.rename_buffers(strip_trailing_slash(action.src), strip_trailing_slash(action.dst))
     end
   end
   return true

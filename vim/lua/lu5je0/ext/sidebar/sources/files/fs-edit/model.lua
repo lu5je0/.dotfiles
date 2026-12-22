@@ -16,6 +16,7 @@
 -- Nodes persist across reconciles (undo re-claims them together with their
 -- subtree state). Transient elements are rebuilt from text on every pass.
 local tree = require('lu5je0.ext.sidebar.sources.files.tree')
+local guard = require('lu5je0.ext.sidebar.sources.files.fs-edit.guard')
 local fmt = require('lu5je0.ext.sidebar.sources.files.fs-edit.format')
 
 local parse_line = fmt.parse_line
@@ -50,7 +51,16 @@ function M.mint_disk(model, path, name, entry_type)
   if id then return id end
   id = model.saved_ids and model.saved_ids[path] or alloc(model)
   local parent = model.by_path[vim.fs.dirname(path)]
-  model.disk[id] = { path = path, name = name, type = entry_type, parent = parent, tracked = false }
+  local stat = vim.uv.fs_lstat(path)
+  local identity = guard.identity(stat)
+  local directory
+  if entry_type == 'directory' then
+    directory = stat and stat.type == 'directory' and identity or guard.identity(vim.uv.fs_stat(path))
+  end
+  model.disk[id] = {
+    path = path, name = name, type = entry_type, parent = parent, tracked = false,
+    identity = identity, directory = directory,
+  }
   model.by_path[path] = id
   return id
 end
@@ -746,6 +756,7 @@ end
 function M.rebuild(model, expanded_paths, saved_ids)
   -- Registers outlive the undo history. Only a verified survivor may
   -- reuse its old ID. New entries and fold versions keep counting up.
+  model.root_identity = guard.identity(vim.uv.fs_stat(model.root_dir))
   model.saved_ids = saved_ids
   model.disk = {}
   model.by_path = {}

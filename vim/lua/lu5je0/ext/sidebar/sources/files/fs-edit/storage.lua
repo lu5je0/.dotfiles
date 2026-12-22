@@ -1,8 +1,8 @@
 local actions = require('lu5je0.ext.sidebar.sources.files.fs-edit.actions')
 local buffer = require('lu5je0.ext.sidebar.sources.files.fs-edit.buffer')
 local confirm = require('lu5je0.ext.sidebar.sources.files.fs-edit.confirm')
+local guard = require('lu5je0.ext.sidebar.sources.files.fs-edit.guard')
 local model = require('lu5je0.ext.sidebar.sources.files.fs-edit.model')
-local safety = require('lu5je0.ext.sidebar.sources.files.fs-edit.safety')
 local pu = require('lu5je0.ext.sidebar.sources.files.fs-edit.path_util')
 
 local M = {}
@@ -92,7 +92,7 @@ function M.save(session)
       return
     end
     local function verify(ordered)
-      return safety.verify(session, ordered)
+      return guard.check(session, ordered)
     end
     if not actions.execute_actions(acts, verify) then
       return

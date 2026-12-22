@@ -9,7 +9,7 @@
 
 ```
 ┌────────────── model（唯一事实，session 即 model 表）──────────────┐
-│ disk[id]  = { path, name, type, parent, tracked }   -- 磁盘快照（不可变） │
+│ disk[id]  = { path, name, type, parent, tracked, identity, directory } │
 │ nodes[id] = 持久节点（entity / copy），detach 后仍保留供 undo 认领│
 │ folds[id] = { id = 目录 ID, items = 本次折叠移走的行 }        │
 │ root      = working 树（节点自带 expanded / loaded / children）  │
@@ -32,6 +32,8 @@
 - `model.lua`：核心。`new` / `rebuild`（重扫磁盘并按路径集合恢复展开）/ `mint_disk` / `scan_children` / `reset_children`（递归恢复此前加载过的层级）/ `ensure_loaded` / `mint_copy`；`reconcile`（解析 buffer 行、认领节点、瞬态元素重建）；`diff`（position 驱动：实体节点收集全部出现位置，重复 ID 优先保留原路径、随父目录改名的原条目或同级交换目标。目录优先认领唯一带子行的位置，其余情况持久副本和目录取首次出现，文件取最后一次。子项从最近仍存在的原父目录移动后的路径读取）；`check_dupes` / `has_pending` / `has_hidden_pending` / `deleted_entries` / `render_all` / `expand` / `collapse` / `expanded_paths`。
 - `actions.lua` 负责排序、冲突检查和执行。沿每个目标的写入来源识别移动与复制混合的交换环，通过 `.fs-edit-swap-N` 中转。子操作的 `_moved_parent` 标识交换后到达的目录。整目录复制先于源目录内部的写入。无法排序时中止保存。通过已移动的目录链接操作子项时，检查链接是否仍指向原目标。
 - `safety.lua` 的 `before` 回溯任意一步前的路径。`verify` 独立检查排序后的计划与工作树是否对应，覆盖隐藏项、未加载的整棵子树以及删除来源。验证过程不读盘。
+- `guard.lua` 先运行 `safety.verify`，再用磁盘快照核对根目录、操作来源、已观察的子项和父目录。条目身份取 `lstat` 的设备号、inode、类型和创建时间，目录另存跟随链接后的身份。拒绝破坏有多个视图的目录内容，以及丢失 ID 后可能清空折叠非空目录的同名重建。
+- `transaction.lua` 记录本次保存的逆操作。删除推迟到最后，需要腾出名称时先移到同卷私有目录。普通回收保留原路径，暂存后回收使用暂存路径。复制在发布前记录子树清单，回滚只清理未变的本批产物。失败时按相反顺序恢复，遇到外部变化或已不可逆的清理时停止并报告。
 - `publish.lua` 在 macOS 使用 `renamex_np`，Linux 使用 `renameat2` 独占目标名。复制先在私有临时目录中执行 `cp -a`，再独占改名。跨设备移动只在复制成功后清理源。
 - `render.lua`：装饰层，单入口 `M.refresh(session, buf)`（内部 reconcile + diff 一次，再画 guides/icons/diff signs/[+] 标记）。纯读，不改 buffer 内容，不跑同步外部命令。
 - `confirm.lua`：保存前预览。`M.show` **同步阻塞**（浮窗 + `getcharstr`，j/k 可滚动），保证 BufWriteCmd 返回时保存已完成（`:wq` / `:x` 语义正确）。`detect_conflicts` 返回 `(conflicts, missing)`：目标已存在且未被同批腾空 → `[CONFLICT]`；src 磁盘缺失且非同批产物 → `[MISSING]`；任一存在时只能取消。存在性用 `lstat` 检查链接本身；大小写重命名豁免必须确认两种拼写的 device/inode 相同。
@@ -64,8 +66,8 @@
 3. `diff`：working 树 vs disk 快照 → create/delete/move/copy。
 4. `add_implicit_creates`：为 move/copy 目标补齐缺失父目录。
 5. `confirm.show` 同步阻塞预览（`plan_actions` 检出环则直接中止）。
-6. 预览和 `execute_actions` 共用 `actions.detect_conflicts`，按排序结果逐步回溯路径，检查父目录移动携带的文件和已腾空的名称。保存入口传入 `safety.verify` 验证实际执行顺序，冲突或校验失败时整批不写入。
-7. 创建文件用独占打开。执行失败则保留 buffer 与 modified，不重建快照，已完成的操作不自动回滚。全部成功后 `rebuild`（按展开路径和目标祖先恢复展开）→ `render_all` 重渲染并清空旧 undo 历史。整个流程在 BufWriteCmd 内同步完成。
+6. 预览和 `execute_actions` 共用 `actions.detect_conflicts`，按排序结果逐步回溯路径，检查父目录移动携带的文件和已腾空的名称。保存入口传入 `guard.check` 验证实际执行顺序和磁盘身份，冲突或校验失败时整批不写入。
+7. 创建文件用独占打开。执行失败时保留 buffer 与 modified，不重建快照。磁盘事务成功后才改名或关闭相关 buffer，然后 `rebuild`（按展开路径和目标祖先恢复展开）→ `render_all` 重渲染并清空旧 undo 历史。整个流程在 BufWriteCmd 内同步完成。
 
 ## 修改约定
 
@@ -80,7 +82,7 @@
 - 修复文件操作或 undo 行为时，按影响范围补充能复现问题的回归用例。
 - e2e 测试通过 `fs_edit.open_dir` → 编辑 buffer → `do_enter` / `do_save` 验证磁盘状态；纯算法用例放在 model 测试中。
 - `fs_edit_random.lua` 由 e2e 加载，以独立的路径和内容清单核对每次保存。依赖环被拒时验证磁盘与上次保存完全一致，单独统计。可用 `FS_EDIT_SEED=2000 FS_EDIT_CASES=300` 指定起始种子和每组序列数。
-- `fs_edit_exhaustive_spec.lua` 对四个文件位置穷举，正向模拟每一步，比较回溯结果和最终内容。归纳论证及适用边界见 `vim/tests/ext/sidebar/fs_edit_proof.md`。在 `vim/` 运行 `uv run tests/ext/sidebar/fs_edit_proof.py` 检查 Z3 引理。
+- `fs_edit_exhaustive_spec.lua` 对四个文件位置穷举，正向模拟每一步，比较回溯结果和最终内容。归纳论证及适用边界见 `vim/tests/ext/sidebar/fs_edit_proof.md`。在 `vim/` 运行 `uv run tests/ext/sidebar/fs_edit_proof.py` 检查 Z3 引理，并由 `fs_edit_proof.lua` 提供真实 Lua 查询结果供比对。
 
 ## 测试入口
 

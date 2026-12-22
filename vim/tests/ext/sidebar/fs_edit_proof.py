@@ -8,6 +8,13 @@ The statements are about a model, not an encoding of the Lua interpreter.
 See fs_edit_proof.md for the induction, assumptions and implementation checks.
 """
 
+import itertools
+import json
+import os
+from pathlib import Path as FilePath
+import subprocess
+import tempfile
+
 import z3 as z
 
 
@@ -224,3 +231,93 @@ counter.add(deleted_token != snapshot)
 if counter.check() != z.sat:
     raise AssertionError("expected a source replacement counterexample")
 print("COUNTEREXAMPLE concurrent source replacement", counter.model())
+
+# Undo one step before irreversible cleanup. Deletion is represented by
+# a move into an exclusive staging name. The undo of mkdir on an existing
+# directory is a no-op. The journal assumes no external interference.
+after = z.Array("after", Path, z.IntSort())
+reverse = z.If(z.And(op == MOVE, prefix(src, p)), after[carry(p, src, dst)],
+               z.If(z.And(writes, prefix(dst, p), fs[dst] == EMPTY), EMPTY, after[p]))
+check("undo move, staged delete, copy or creation restores the prior tree",
+      safe + [op != DELETE, tree_at(p), after[p] == forward(p),
+              after[carry(p, src, dst)] == forward(carry(p, src, dst))],
+      reverse == fs[p])
+
+
+def compare_lua():
+    """Check actual Lua results against the symbolic lookup, for arbitrary initial tokens."""
+    paths = ["/a", "/a/x", "/a/x/y", "/ab", "/b", "/b/x", "/b/x/y", "/b/y"]
+    kinds = {"move": MOVE, "copy": COPY, "delete": DELETE, "mkdir": MKDIR, "create": CREATE}
+    plans = [[]]
+    for path in paths:
+        plans.extend([[{"name": "delete", "src": path}],
+                      [{"name": "create", "dst": path}],
+                      [{"name": "create", "dst": path + "/"}]])
+        for other in paths:
+            if not (path + "/").startswith(other + "/") and not (other + "/").startswith(path + "/"):
+                for name in ("move", "copy"):
+                    plans.append([{"name": name, "src": path, "dst": other}])
+    for first, second in itertools.product(("move", "copy"), repeat=2):
+        plans.append([{"name": first, "src": "/a", "dst": "/b"},
+                      {"name": second, "src": "/b/x", "dst": "/ab"}])
+    deletions = []
+    for name, target, tracked in itertools.product(("move", "copy"), paths, paths):
+        deletions.append({"plan": [{"name": name, "src": "/a", "dst": "/b"},
+                                   {"name": "delete", "src": target}], "tracked": tracked})
+    fields = ["dev", "ino", "type", "birthtime"]
+    stats = [dict(zip(fields, values)) for values in itertools.product((1, 2), (1, 2),
+                                                                     ("file", "link"), (1, 2))]
+    identities = list(itertools.product(stats, repeat=2))
+    cases = dict(paths=paths, plans=plans, deletions=deletions, identities=identities)
+    with tempfile.TemporaryDirectory() as tmp:
+        result = subprocess.run(
+            ["nvim", "--headless", "-u", "NONE", "-i", "NONE", "-n", "-l",
+             str(FilePath(__file__).with_suffix(".lua"))],
+            input=json.dumps(cases), text=True, stdout=subprocess.PIPE, check=True,
+            env=dict(os.environ, NVIM_LOG_FILE=os.path.join(tmp, "nvim.log")), timeout=30)
+    actual = json.loads(result.stdout)
+
+    def components(path):
+        seq = z.Empty(Path)
+        for part in path.strip("/").split("/"):
+            seq = z.Concat(seq, z.Unit(z.IntVal(int.from_bytes(part.encode(), "big"))))
+        return z.simplify(seq)
+
+    def expression(plan, path, initial):
+        value = lookup(p)
+        # Substitute the last operation first, then supply the previous
+        # lookup at exactly the path selected by the simplified expression.
+        query = components(path)
+        for action in reversed(plan):
+            name = action["name"]
+            if action.get("dst", "").endswith("/"):
+                name = "mkdir"
+            step = z.simplify(z.substitute(value, (p, query), (op, z.IntVal(kinds[name])),
+                                          (src, components(action.get("src", "/a"))),
+                                          (dst, components(action.get("dst", "/b")))))
+            if not z.is_select(step):
+                return step
+            query = step.arg(1)
+        return initial(query)
+
+    obligations = []
+    tokens = {"absent": EMPTY, "directory": DIR, "file": NEW}
+    for plan, row in zip(plans, actual["lookup"], strict=True):
+        for path, output in zip(paths, row, strict=True):
+            observed = tokens[output] if output in tokens else fs[components(output)]
+            obligations.append(expression(plan, path, lambda q: fs[q]) == observed)
+    for case, accepted in zip(deletions, actual["deletions"], strict=True):
+        first, deletion = case["plan"]
+        origin_tracked = expression([first], deletion["src"],
+                                    lambda q: z.If(q == components(case["tracked"]), 1, 0))
+        obligations.append((origin_tracked == 1) == accepted)
+    for (a, b), match in zip(identities, actual["identities"], strict=True):
+        obligations.append(z.BoolVal(a == b) == match)
+    for index, obligation in enumerate(obligations):
+        if z.is_false(z.simplify(obligation)):
+            raise AssertionError(f"Lua mismatch at obligation {index}")
+    check(f"Lua lookup, deletion and snapshot agreement ({len(obligations)} cases)",
+          [], z.And(*obligations))
+
+
+compare_lua()

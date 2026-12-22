@@ -11,7 +11,7 @@ local r = h.make_runner()
 local fs_edit = require('lu5je0.ext.sidebar.sources.files.fs-edit')
 local actions_mod = require('lu5je0.ext.sidebar.sources.files.fs-edit.actions')
 local model_mod = require('lu5je0.ext.sidebar.sources.files.fs-edit.model')
-local safety = require('lu5je0.ext.sidebar.sources.files.fs-edit.safety')
+local guard = require('lu5je0.ext.sidebar.sources.files.fs-edit.guard')
 local parse_line = actions_mod.parse_line
 
 -- ============================================================================
@@ -55,7 +55,7 @@ local function open_and_helpers(dir_path)
     local actions = model_mod.diff(session)
     if #actions == 0 then return end
     actions_mod.add_implicit_creates(actions, session.root_dir)
-    actions_mod.execute_actions(actions, function(ordered) return safety.verify(session, ordered) end)
+    actions_mod.execute_actions(actions, function(ordered) return guard.check(session, ordered) end)
     model_mod.rebuild(session, {})
   end
 
@@ -2220,6 +2220,259 @@ for _, operation in ipairs({ 'move', 'copy', 'create' }) do
 end
 
 -- ============================================================================
+r.group('e2e: snapshot guards')
+
+for _, folded in ipairs { false, true } do
+  r.run('reject a retyped nonempty directory without its ID, folded=' .. tostring(folded), function()
+    with_write_fixture(function(t)
+      mkdir(t.dir .. '/docs')
+      writefile(t.dir .. '/docs/x', { 'keep' })
+      local buf = t.open()
+      if folded then
+        t.do_enter(1)
+        t.do_enter(1)
+      end
+      vim.api.nvim_buf_set_lines(buf, 0, -1, false, { 'docs/', 'other' })
+      assert(t.do_save())
+      r.assert_eq(vim.bo[buf].modified, true)
+      r.assert_eq(readfile(t.dir .. '/docs/x'), 'keep')
+      r.assert_eq(vim.fn.readdir(t.dir), { 'docs' })
+    end)
+  end)
+end
+
+for _, first in ipairs { 'alias', 'real' } do
+  r.run('reject removing ' .. first .. '/x while another spelling retains it', function()
+    with_write_fixture(function(t)
+      mkdir(t.dir .. '/real')
+      writefile(t.dir .. '/real/x', { 'keep' })
+      assert(vim.uv.fs_symlink('real', t.dir .. '/alias'))
+      local buf = t.open()
+      t.do_enter(find_line(buf, 'real/'))
+      t.do_enter(find_line(buf, 'alias/'))
+      local row = find_line(buf, first .. '/')
+      vim.api.nvim_buf_set_lines(buf, row, row + 1, false, {})
+      assert(t.do_save())
+      r.assert_eq(vim.bo[buf].modified, true)
+      r.assert_eq(readfile(t.dir .. '/real/x'), 'keep')
+    end)
+  end)
+end
+
+for _, operation in ipairs { 'delete', 'move', 'copy' } do
+  r.run('reject a replaced source before any writes: ' .. operation, function()
+    with_write_fixture(function(t)
+      local x = t.dir .. '/x'
+      writefile(x, { 'old' })
+      local buf = t.open()
+      local line = buf_lines(buf)[1]
+      local edited = { 'other' }
+      if operation == 'copy' then table.insert(edited, line) end
+      if operation ~= 'delete' then table.insert(edited, gsub(line, ' x$', ' y')) end
+      vim.api.nvim_buf_set_lines(buf, 0, -1, false, edited)
+      assert(vim.uv.fs_rename(x, t.dir .. '/../original'))
+      writefile(x, { 'replacement' })
+      assert(t.do_save())
+      r.assert_eq(vim.bo[buf].modified, true)
+      r.assert_eq(vim.fn.readdir(t.dir), { 'x' })
+      r.assert_eq(readfile(x), 'replacement')
+    end)
+  end)
+end
+
+r.run('an unopened ancestor protects a nested target of a visible link', function()
+  with_write_fixture(function(t)
+    mkdir(t.dir .. '/real/sub')
+    writefile(t.dir .. '/real/sub/x', { 'keep' })
+    assert(vim.uv.fs_symlink('real/sub', t.dir .. '/alias'))
+    local buf = t.open()
+    t.do_enter(find_line(buf, 'alias/'))
+    local row = find_line(buf, ' x')
+    vim.api.nvim_buf_set_lines(buf, row - 1, row, false, {})
+    assert(t.do_save())
+    r.assert_eq(vim.bo[buf].modified, true)
+    r.assert_eq(readfile(t.dir .. '/real/sub/x'), 'keep')
+  end)
+end)
+
+r.run('removing a hard link preserves its independently named sibling', function()
+  with_write_fixture(function(t)
+    writefile(t.dir .. '/x', { 'keep' })
+    assert(vim.uv.fs_link(t.dir .. '/x', t.dir .. '/y'))
+    local buf = t.open()
+    vim.api.nvim_buf_set_lines(buf, 0, 1, false, {})
+    assert(t.do_save())
+    r.assert_eq(vim.bo[buf].modified, false)
+    r.assert_eq(vim.fn.readdir(t.dir), { 'y' })
+    r.assert_eq(readfile(t.dir .. '/y'), 'keep')
+  end)
+end)
+
+r.run('a replaced observed child prevents recursive removal of its parent', function()
+  with_write_fixture(function(t)
+    mkdir(t.dir .. '/docs')
+    local path = t.dir .. '/docs/x'
+    writefile(path, { 'old' })
+    local buf = t.open()
+    t.do_enter(1)
+    t.do_enter(1)
+    assert(vim.uv.fs_rename(path, t.dir .. '/../old'))
+    writefile(path, { 'replacement' })
+    vim.api.nvim_buf_set_lines(buf, 0, -1, false, {})
+    assert(t.do_save())
+    r.assert_eq(vim.bo[buf].modified, true)
+    r.assert_eq(readfile(path), 'replacement')
+  end)
+end)
+
+r.run('a rename can reuse its old folded directory name for a new directory', function()
+  with_write_fixture(function(t)
+    mkdir(t.dir .. '/docs')
+    writefile(t.dir .. '/docs/x', { 'keep' })
+    local buf = t.open()
+    vim.api.nvim_buf_set_lines(buf, 0, -1, false, { gsub(buf_lines(buf)[1], 'docs/', 'saved/'), 'docs/' })
+    assert(t.do_save())
+    r.assert_eq(vim.bo[buf].modified, false)
+    r.assert_eq(readfile(t.dir .. '/saved/x'), 'keep')
+    r.assert_eq(vim.fn.readdir(t.dir .. '/docs'), {})
+  end)
+end)
+
+r.run('a failed real save rolls back moves and keeps edits pending', function()
+  with_write_fixture(function(t)
+    writefile(t.dir .. '/x', { 'original' })
+    local buf = t.open()
+    local renamed = gsub(buf_lines(buf)[1], ' x$', ' y')
+    vim.api.nvim_buf_set_lines(buf, 0, -1, false, { renamed, string.rep('x', 300) })
+    assert(t.do_save())
+    r.assert_truthy(table.concat(t.notifications):find('create failed', 1, true))
+    r.assert_eq(vim.bo[buf].modified, true)
+    r.assert_eq(vim.fn.readdir(t.dir), { 'x' })
+    r.assert_eq(readfile(t.dir .. '/x'), 'original')
+    vim.api.nvim_buf_set_lines(buf, 1, 2, false, {})
+    assert(t.do_save())
+    r.assert_eq(vim.bo[buf].modified, false)
+    r.assert_eq(readfile(t.dir .. '/y'), 'original')
+  end)
+end)
+
+r.run('rollback never overwrites a late arrival at the original name', function()
+  with_write_fixture(function(t)
+    local src, dst = t.dir .. '/x', t.dir .. '/y'
+    writefile(src, { 'original' })
+    writefile(t.dir .. '/other', { 'other' })
+    local publish = require('lu5je0.ext.sidebar.sources.files.fs-edit.publish')
+    local original = publish.copy
+    publish.copy = function()
+      writefile(src, { 'external' })
+      return false, 'interrupted'
+    end
+    local called, result = pcall(actions_mod.execute_actions, {
+      { name = 'move', src = src, dst = dst },
+      { name = 'copy', src = t.dir .. '/other', dst = t.dir .. '/extra' },
+    })
+    publish.copy = original
+    assert(called, result)
+    r.assert_eq(result, false)
+    r.assert_eq(readfile(src), 'external')
+    r.assert_eq(readfile(dst), 'original')
+    r.assert_truthy(table.concat(t.notifications):find('Rollback incomplete', 1, true))
+  end)
+end)
+
+r.run('trash failure before disposal restores staged names', function()
+  with_write_fixture(function(t)
+    local tx = require('lu5je0.ext.sidebar.sources.files.fs-edit.transaction')
+    local src = t.dir .. '/x'
+    writefile(src, { 'keep' })
+    local system = vim.system
+    vim.system = function(cmd)
+      assert(cmd[1] == 'q-trash')
+      return { wait = function() return { code = 1, stderr = 'refused' } end }
+    end
+    local called, ok, err = pcall(tx.run, {
+      { name = 'delete', src = src },
+      { name = 'create', dst = src },
+    }, nil, true)
+    vim.system = system
+    assert(called, ok)
+    r.assert_eq(ok, false)
+    r.assert_truthy(err:find('refused', 1, true))
+    r.assert_eq(vim.fn.readdir(t.dir), { 'x' })
+    r.assert_eq(readfile(src), 'keep')
+  end)
+end)
+
+r.run('rollback removes the staging directory before restoring its parent name', function()
+  with_write_fixture(function(t)
+    local tx = require('lu5je0.ext.sidebar.sources.files.fs-edit.transaction')
+    local old, new = t.dir .. '/before', t.dir .. '/after'
+    mkdir(old)
+    writefile(old .. '/x', { 'keep' })
+    local ok = tx.run({
+      { name = 'move', src = old, dst = new },
+      { name = 'delete', src = new .. '/x' },
+      { name = 'create', dst = new .. '/' .. string.rep('x', 300) },
+    }, nil, false)
+    r.assert_eq(ok, false)
+    r.assert_eq(vim.fn.readdir(t.dir), { 'before' })
+    r.assert_eq(vim.fn.readdir(old), { 'x' })
+    r.assert_eq(readfile(old .. '/x'), 'keep')
+  end)
+end)
+
+r.run('cross-device move restores its source on a later failure', function()
+  with_write_fixture(function(t)
+    local publish = require('lu5je0.ext.sidebar.sources.files.fs-edit.publish')
+    local old, new = t.dir .. '/before', t.dir .. '/after'
+    mkdir(old)
+    writefile(old .. '/x', { 'keep' })
+    local inode = vim.uv.fs_lstat(old).ino
+    local exclusive, simulated = publish.exclusive, false
+    publish.exclusive = function(src, dst)
+      if src == old and dst == new then
+        simulated = true
+        return false, 'cross-device', publish.EXDEV
+      end
+      return exclusive(src, dst)
+    end
+    local called, result = pcall(actions_mod.execute_actions, {
+      { name = 'move', src = old, dst = new },
+      { name = 'create', dst = new .. '/' .. string.rep('x', 300) },
+    })
+    publish.exclusive = exclusive
+    assert(called, result)
+    r.assert_truthy(simulated)
+    r.assert_eq(result, false)
+    r.assert_truthy(table.concat(t.notifications):find('create failed', 1, true))
+    r.assert_eq(vim.fn.readdir(t.dir), { 'before' })
+    r.assert_eq(vim.uv.fs_lstat(old).ino, inode)
+    r.assert_eq(readfile(old .. '/x'), 'keep')
+  end)
+end)
+
+r.run('failure after staging a delete restores the original tree', function()
+  with_write_fixture(function(t)
+    local path = t.dir .. '/x'
+    writefile(path, { 'old' })
+    writefile(t.dir .. '/y', { 'other' })
+    local inode = vim.uv.fs_lstat(path).ino
+    local ok = actions_mod.execute_actions {
+      { name = 'delete', src = path },
+      { name = 'move', src = t.dir .. '/y', dst = t.dir .. '/z' },
+      { name = 'create', dst = path },
+      { name = 'create', dst = t.dir .. '/nested/' },
+      { name = 'copy', src = t.dir .. '/y', dst = t.dir .. '/duplicate' },
+      { name = 'create', dst = t.dir .. '/nested/' .. string.rep('x', 300) },
+    }
+    r.assert_eq(ok, false)
+    r.assert_eq(vim.fn.readdir(t.dir), { 'x', 'y' })
+    r.assert_eq(readfile(path), 'old')
+    r.assert_eq(vim.uv.fs_lstat(path).ino, inode)
+    r.assert_eq(readfile(t.dir .. '/y'), 'other')
+  end)
+end)
+
 r.group('e2e: failed writes preserve sources and pending edits')
 -- ============================================================================
 
@@ -2508,29 +2761,31 @@ for _, relocate in ipairs({ true, false }) do
   r.run('edit through a relative link after ' .. (relocate and 'moving' or 'renaming') .. ' its parent', function()
     with_write_fixture(function(t)
       mkdir(t.dir .. '/A')
-      mkdir(t.dir .. '/B/real')
+      -- The selected target lives outside the edited tree so the only
+      -- view of its contents is through ref. Moving A redirects it inside.
+      mkdir(t.dir .. '/../real')
       mkdir(t.dir .. '/real')
-      assert(vim.uv.fs_symlink('../real', t.dir .. '/A/ref'))
-      writefile(t.dir .. '/real/x', { 'selected' })
-      writefile(t.dir .. '/B/real/x', { 'unrelated' })
+      assert(vim.uv.fs_symlink('../../real', t.dir .. '/A/ref'))
+      writefile(t.dir .. '/../real/x', { 'selected' })
+      writefile(t.dir .. '/real/x', { 'unrelated' })
       local buf = t.open()
       t.do_enter(1)
       t.do_enter(2)
       local l = buf_lines(buf)
-      -- Omit x under A/ref. Only a change of depth redirects ../real.
+      -- Omit x under A/ref. Only a change of depth redirects ../../real.
       local edited = relocate and { l[4], '  ' .. l[1], '  ' .. l[2], l[5] }
         or { gsub(l[1], 'A/', 'renamed/'), l[2], l[4], l[5] }
       vim.api.nvim_buf_set_lines(buf, 0, -1, false, edited)
       assert(t.do_save())
-      r.assert_eq(readfile(t.dir .. '/B/real/x'), 'unrelated')
+      r.assert_eq(readfile(t.dir .. '/real/x'), 'unrelated')
       r.assert_eq(vim.bo[buf].modified, relocate)
       if relocate then
         r.assert_truthy(isdir(t.dir .. '/A'))
         r.assert_truthy(not exists(t.dir .. '/B/A'))
-        r.assert_eq(readfile(t.dir .. '/real/x'), 'selected')
+        r.assert_eq(readfile(t.dir .. '/../real/x'), 'selected')
       else
         r.assert_truthy(isdir(t.dir .. '/renamed'))
-        r.assert_truthy(not exists(t.dir .. '/real/x'))
+        r.assert_truthy(not exists(t.dir .. '/../real/x'))
       end
     end)
   end)

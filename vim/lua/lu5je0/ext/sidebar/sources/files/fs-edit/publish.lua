@@ -3,7 +3,7 @@
 local M = {}
 local has_ffi, ffi = pcall(require, 'ffi')
 local rename
-local EXDEV = 18
+M.EXDEV = 18
 
 if has_ffi then
   ffi.cdef('char *strerror(int);')
@@ -18,7 +18,7 @@ if has_ffi then
   end
 end
 
-local function exclusive(src, dst)
+function M.exclusive(src, dst)
   if not rename then return false, 'exclusive rename unavailable' end
   local ok, result = pcall(rename, src, dst)
   if not ok then return false, result end
@@ -27,7 +27,7 @@ local function exclusive(src, dst)
   return false, ffi.string(ffi.C.strerror(code)) .. ': ' .. dst, code
 end
 
-function M.copy(src, dst)
+function M.copy(src, dst, inspect)
   local parent = vim.fs.dirname(dst)
   -- Keep the staging area out of the input to a recursive copy.
   if vim.startswith(dst, src .. '/') then parent = vim.fs.dirname(src) end
@@ -36,7 +36,8 @@ function M.copy(src, dst)
   local staged = temp .. '/entry'
   local ok, msg = pcall(vim.fn.system, { 'cp', '-a', src, staged })
   if ok and vim.v.shell_error == 0 then
-    ok, msg = exclusive(staged, dst)
+    if inspect then ok, msg = pcall(inspect, staged) end
+    if ok then ok, msg = M.exclusive(staged, dst) end
   else
     ok = false
   end
@@ -46,8 +47,8 @@ function M.copy(src, dst)
 end
 
 function M.move(src, dst)
-  local ok, err, code = exclusive(src, dst)
-  if code ~= EXDEV then return ok, err end
+  local ok, err, code = M.exclusive(src, dst)
+  if code ~= M.EXDEV then return ok, err end
   ok, err = M.copy(src, dst)
   if not ok then return false, err end
   if vim.fn.delete(src, 'rf') ~= 0 then return false, 'could not remove source after copying: ' .. src end

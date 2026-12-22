@@ -7,6 +7,7 @@ local r = h.make_runner()
 local mod = 'lu5je0.ext.sidebar.sources.files.fs-edit.'
 local model, actions = require(mod .. 'model'), require(mod .. 'actions')
 local safety = require(mod .. 'safety')
+local guard = require(mod .. 'guard')
 
 -- Forward interpreter. A payload is its original path, '' is a new file,
 -- true is a directory. Never use the planner's path-rewinding code here.
@@ -101,8 +102,8 @@ local function enumerate(root, dirs, names)
       local plan = assert(actions.plan_actions(acts), 'cycle: ' .. context)
       local conflicts = actions.detect_conflicts(plan)
       assert(not next(conflicts), 'conflict: ' .. context)
-      local ok, err = safety.verify(m, plan)
-      if not ok then error(context .. ': ' .. err) end
+      local accepted, reason = guard.check(m, plan)
+      if not accepted then error(context .. ': ' .. reason) end
       r.assert_eq(simulate(initial, plan), expected, context)
     end
     io.write(('%d completed ... '):format(base ^ #slots))
