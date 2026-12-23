@@ -16,7 +16,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from q_clash.api import Controller, Error
 from q_clash.app import start_group_delay, update_providers
 from q_clash.model import State
-from q_clash.ui import View, fit
+from q_clash.ui import View, fit, palette
 
 
 class ControllerTests(unittest.TestCase):
@@ -136,6 +136,7 @@ class InteractionTests(unittest.TestCase):
             "groups": ["自动", "手动"], "mode": "rule", "warning": "",
             "providers": {"甲": {"proxies": []}, "乙": {"proxies": [{"name": "香港"}]}},
             "proxies": {
+                **{name: {"type": "Shadowsocks"} for name in self.nodes},
                 "自动": {"all": self.nodes, "now": "香港", "type": "URLTest"},
                 "手动": {"all": self.nodes, "now": "直连", "type": "Selector"},
                 "香港": {"type": "SS", "history": [{"delay": 50}]},
@@ -156,6 +157,17 @@ class InteractionTests(unittest.TestCase):
         for key in keys:
             self.state.key(key, self.view.page)
         self.view.draw()
+
+    @patch.dict(os.environ, {"NO_COLOR": "1"})
+    def test_no_color_keeps_cursor_and_active_node_distinct(self):
+        with patch("curses.has_colors", return_value=True), patch("curses.use_default_colors"), patch("curses.init_pair") as init_pair:
+            self.view.styles = palette()
+            init_pair.assert_not_called()
+        self.screen.reset_mock()
+        self.press("l", "j")
+        markers = [(y, text) for (y, _, text, _), _kwargs in self.screen.addstr.call_args_list
+                   if text in ("▌", "●") and y >= 4]
+        self.assertEqual(markers, [(4, "●"), (5, "▌")])
 
     def test_double_click_applies_once(self):
         self.click(6, 5)
@@ -259,6 +271,23 @@ class InteractionTests(unittest.TestCase):
         self.assertEqual(self.state.rows("nodes")[0], "直连")
         self.assertEqual(self.state.node, "直连")
 
+    def test_udp_keeps_pass_before_direct(self):
+        self.state.current.update(all=["PASS", "DIRECT"], now="PASS")
+        self.state.proxies.update(PASS={"type": "Pass"}, DIRECT={"type": "Direct"})
+        self.state.update("delay", {"DIRECT": 46})
+        self.assertEqual(self.state.rows("nodes"), ["PASS", "DIRECT"])
+        self.state.update("delay", {"DIRECT": 1, "PASS": 0})
+        self.assertEqual(self.state.rows("nodes"), ["PASS", "DIRECT"])
+
+    def test_delay_sort_only_reorders_proxy_slots(self):
+        original = ["美国 / 01", "手动", "香港", "REJECT", "日本"]
+        self.state.current["all"] = original
+        self.state.proxies["REJECT"] = {"type": "Reject"}
+        self.state.update("delay", {"美国 / 01": 99, "手动": 1, "REJECT": 2, "日本": 12})
+        self.assertEqual(self.state.rows("nodes"), ["日本", "手动", "香港", "REJECT", "美国 / 01"])
+        self.press("s")
+        self.assertEqual(self.state.rows("nodes"), original)
+
     def test_search_sort_and_refresh(self):
         self.press("j", "l", "/", "美", "\n")
         self.assertEqual(self.state.rows("nodes"), ["美国 / 01"])
@@ -333,7 +362,7 @@ class InteractionTests(unittest.TestCase):
         api.delay.side_effect = delay
         self.state.current["all"] = ["直连", "新加坡", "香港"]
         self.state.current["now"] = "直连"
-        self.state.proxies["新加坡"] = {"provider-name": "订阅"}
+        self.state.proxies["新加坡"]["provider-name"] = "订阅"
         self.state.update("delay", {"直连": 20, "新加坡": 40})
         self.press("l", "/", "香", "\n", "T", "T")
         command, targets = self.jobs.get_nowait()

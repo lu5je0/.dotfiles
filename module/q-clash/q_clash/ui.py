@@ -1,4 +1,5 @@
 import curses
+import os
 import unicodedata
 from datetime import datetime
 from queue import Empty
@@ -89,6 +90,7 @@ def palette():
             background = -1
         except curses.error:
             pass
+    has_color = has_color and not os.getenv("NO_COLOR")
     for i, (name, (full, basic)) in enumerate(colors.items(), 1):
         if has_color and i < curses.COLOR_PAIRS:
             fg = full if curses.COLORS >= 256 else basic
@@ -205,7 +207,7 @@ class View:
             title = f"策略组  {position}"
         elif panel == "nodes":
             title = f"{position}  {st.group or '节点'} · {st.current.get('type', '—')}"
-            if st.sorted:
+            if st.sorted and sum(st.is_proxy_node(name) for name in items) > 1:
                 title = "延迟 ↑  " + title
         elif panel == "providers":
             title = f"订阅组  {position}"
@@ -244,7 +246,8 @@ class View:
                     latency = f"{ms:6} ms"
                     tone = "bad" if ms >= 500 else "warn" if ms >= 200 else "good"
                 tail = 24 if space >= 52 else 10
-                self.put(y, left, 3, " ●" if current else "", color or "good")
+                if current:
+                    self.put(y, left + 1, 1, "●", color or "good")
                 self.put(y, left + 3, space - tail - 3, item, color or ("good" if current else "normal"), current)
                 if tail > 10:
                     self.put(y, left + space - tail, 13, proto, color or "dim")
@@ -260,6 +263,8 @@ class View:
                 self.put(y, left + 1, split - 2, destination(conn), color or "normal")
                 for offset, arrow, field, tone in [(26, "↓", "download", "good"), (13, "↑", "upload", "up")]:
                     self.put(y, left + space - offset, 13, arrow + " " + amount(conn.get(field, 0)), color or tone)
+            if color == "pick" and self.styles["pick"] == curses.A_REVERSE:
+                self.put(y, left, 1, "▌", "pick")
 
     def footer(self):
         st = self.state

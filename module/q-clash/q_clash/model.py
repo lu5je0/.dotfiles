@@ -5,6 +5,7 @@ from collections import deque
 from time import monotonic
 
 MODES = ("rule", "global", "direct")
+BUILTIN_TYPES = {"Direct", "Pass", "PassRule", "Reject", "RejectDrop", "Compatible", "Dns"}
 TABS = {"1": "groups", "2": "connections", "3": "providers"}
 ENTER = ("\n", "\r", curses.KEY_ENTER)
 UP = ("k", curses.KEY_UP)
@@ -64,6 +65,10 @@ class State:
     def delay_order(self, name):
         return self.delay(name) or float("inf")
 
+    def is_proxy_node(self, name):
+        item = self.proxies.get(name, {})
+        return "all" not in item and "type" in item and item["type"] not in BUILTIN_TYPES
+
     @property
     def progress(self):
         if not self.pending:
@@ -100,9 +105,12 @@ class State:
         elif panel == "providers":
             names = self.providers
         else:
-            names = self.current.get("all", [])
+            names = list(self.current.get("all", []))
             if self.sorted:
-                names = sorted(names, key=self.delay_order)
+                positions = [i for i, name in enumerate(names) if self.is_proxy_node(name)]
+                nodes = sorted((names[i] for i in positions), key=self.delay_order)
+                for i, node in zip(positions, nodes):
+                    names[i] = node
         return [name for name in names if query in name.casefold()]
 
     def selected(self, panel):
