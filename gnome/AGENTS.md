@@ -48,8 +48,8 @@ NixOS 通过 `nix/nixos/pkgs/tray-shelf/` 打包并默认启用。自定义过�
   应用顺序和收纳状态保存在本机 GSettings 的 `layout`，同 ID 多实例共享设置。
   `~/.dotfiles/gnome/tray-shelf@lu5je0/config.ini` 的 `[tray-shelf]` 只保存图标替换表 `icons`。
   没有该源码目录时图标替换也使用本机 GSettings。Nix 打包排除个人配置文件。
-- `node gnome/tests/tray-shelf.test.mjs` 验证排序、拖放、菜单定位及图像转换。
-  `dbus-run-session -- gjs -m gnome/tests/tray-watcher.js` 在独立总线上测试注册和生命周期。
+- `node gnome/tray-shelf@lu5je0/tests/tray-shelf.test.mjs` 验证排序、拖放、菜单定位及图像转换。
+  `dbus-run-session -- gjs -m gnome/tray-shelf@lu5je0/tests/tray-watcher.js` 在独立总线上测试注册和生命周期。
   `nix build .#tray-shelf --no-link` 同时运行两组测试。
 
 ## Show Desktop Corner
@@ -67,7 +67,7 @@ NixOS 通过 `nix/nixos/pkgs/tray-shelf/` 打包并默认启用。自定义过�
   未声明 fullscreen、没有装饰且覆盖整块显示器的非最大化窗口也按全屏保护；
   普通最大化窗口不触发该兜底规则。Overview、锁屏和 Shell 模态操作期间禁止切换。
 - 不改变全屏合成策略，不修改窗口几何或最大化状态。停用扩展时仅取消本次最小化，不抬高窗口或抢焦点。
-- 测试：`node --experimental-vm-modules gnome/tests/show-desktop-corner.test.mjs`；
+- 测试：`node --experimental-vm-modules gnome/show-desktop-corner@lu5je0/tests/show-desktop-corner.test.mjs`；
   Nix 构建也执行这些测试（仓库根目录运行）：`nix build path:.#show-desktop-corner --no-link`。
 - 修改后需要重新构建系统并注销重登；Wayland 不支持热重载 Shell。
   用户自定义过 enabled-extensions 时，重登后需执行 `gnome-extensions enable show-desktop-corner@lu5je0`。
@@ -165,3 +165,25 @@ Mark Shot 由 NixOS desktop 配置安装，包定义在 `nix/nixos/pkgs/mark-sho
 贴图由 GNOME 扩展 `mark-shot-pin@jswysnemc` 置顶，扩展随包安装并加入默认启用列表。
 该扩展跳过截图覆盖窗口的 GNOME 窗口动画，并将其从任务栏窗口列表中隐藏，避免 Dash to Dock 临时插入图标。
 Dash to Dock 从全屏恢复显示时仅在主题变动后重建图标，避免图标容器宽度短暂变化。
+
+## 台前调度
+
+`stage-manager@lu5je0/` 支持 GNOME Shell 51。NixOS desktop 安装扩展，快速设置里的「台前调度」默认开启。
+自定义过 enabled-extensions 时，重建系统并重新登录后执行 `gnome-extensions enable stage-manager@lu5je0`。
+
+- 每个工作区、显示器独立维护窗口组。点击左侧缩略图切换整组，Shift+点击或拖入只将最前面的窗口加入当前组。点击 Shell 壁纸收起或恢复当前组。
+  点击同一应用多窗口卡片的图标可展开预览，单独拖出任一窗口。再次点击图标或壁纸收拢预览。拖动标题栏到左侧松开拆组，已有同应用的独立卡片时归回该卡片。
+  仅当前组有多个窗口时，拖动标题栏进入左侧 1.5 倍侧栏宽度内才会非线性缩小，拖回时放大。缩放时原抓取点随指针移动，松手后才对齐卡位。单窗口组保留系统左侧贴靠行为。
+  触屏轻点卡片时抬手切换，单指拖入桌面合组，拖回侧栏松手取消。
+  开启「仅主显示器使用工作区」时，副屏沿用同一组窗口。
+  切换时新窗口在前方展开，旧窗口收进选中的卡位，其余卡片和滚动位置保持不变。快速切换沿用当前动画帧。
+- 按可用高度分配三至六个卡位，滚轮翻看其余组。常驻卡片带透视和渐变阴影，悬停时恢复窗口原亮度。两种布局悬停时都放大 4%。
+  常驻卡片和点击区域位于桌面图标上方、应用窗口下方。窗口左侧剩余空间不超过常驻侧栏宽度的 1/5 时，卡片向左滑出屏幕。
+  最大化、全屏或关闭「显示最近使用的应用」时也会收起。指针移至最左侧 1 个逻辑像素时滑到窗口上方，移出侧栏后滑回。
+  临时滑出的卡片使用正面布局，保留窗口原始宽高比和亮度。
+  切换「同一应用的窗口一起显示」会重新分组。
+- 置顶、跨工作区固定、对话框、Desktop Icons 的桌面图层和原本已最小化的窗口不单独接管。停用时仅还原扩展收起的窗口。
+  卡片和拖动预览使用合成器窗口克隆，随应用绘制实时更新。应用在最小化时暂停绘制会保留最后一帧。
+- `node gnome/stage-manager@lu5je0/tests/stage-manager.test.mjs` 验证分组、透视和动画几何。
+  `bash gnome/stage-manager@lu5je0/tests/stage-manager-session.sh` 在临时 HOME 和独立 D-Bus 会话中安装 ZIP，以无头 GNOME Shell、文本编辑器和计算器验证点击、拖放、全屏、连续切换以及动画中关闭窗口与停用扩展。
+  单包构建用 `nix build .#stage-manager --no-link`。

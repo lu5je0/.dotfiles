@@ -14,6 +14,7 @@ let
     localPkgs.dash-to-dock
     localPkgs.kimpanel
     localPkgs.show-desktop-corner
+    localPkgs.stage-manager
     localPkgs.tilewindow
     localPkgs.tray-shelf
     localPkgs.window-decorations
@@ -31,6 +32,21 @@ in
 
   nixpkgs.overlays = [
     (_final: prev: {
+      # GDM 51.2 的远程登录需要 GNOME Remote Desktop 51.1 提供的授权规则。
+      gnome-remote-desktop =
+        if prev.gnome-remote-desktop.version == "51.0" then
+          prev.gnome-remote-desktop.overrideAttrs (
+            final: _old: {
+              version = "51.1";
+              src = prev.fetchurl {
+                url = "https://download.gnome.org/sources/gnome-remote-desktop/51/gnome-remote-desktop-${final.version}.tar.xz";
+                hash = "sha256-PxRElIGEWQ6Xd+XjLahZf+16CFAfYwFVh7TboeUj+9U=";
+              };
+            }
+          )
+        else
+          prev.gnome-remote-desktop;
+
       gnome-shell = prev.gnome-shell.override {
         ibus = prev.callPackage ../../pkgs/ibus { };
       };

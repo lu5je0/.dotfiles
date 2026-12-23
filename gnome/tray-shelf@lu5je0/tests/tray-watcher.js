@@ -2,10 +2,7 @@
 import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
 
-const dir = GLib.getenv('EXTENSION_DIR');
-const {Watcher} = await import(dir
-    ? Gio.File.new_for_path(dir).get_child('watcher.js').get_uri()
-    : '../tray-shelf@lu5je0/watcher.js');
+import {Watcher} from '../watcher.js';
 
 function check(condition, message) {
     if (!condition)

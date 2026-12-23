@@ -36,8 +36,8 @@ stdenvNoCC.mkDerivation {
     for file in *.js; do
       node --check "$file"
     done
-    EXTENSION_DIR="$PWD" node --test ${../../../../gnome/tests/tray-shelf.test.mjs}
-    EXTENSION_DIR="$PWD" dbus-run-session --config-file=${dbus}/share/dbus-1/session.conf -- gjs -m ${../../../../gnome/tests/tray-watcher.js}
+    node --test tests/tray-shelf.test.mjs
+    dbus-run-session --config-file=${dbus}/share/dbus-1/session.conf -- gjs -m tests/tray-watcher.js
     runHook postCheck
   '';
 

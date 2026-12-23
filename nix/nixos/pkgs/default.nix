@@ -22,6 +22,7 @@ commonPkgs
   qoder = pkgs.callPackage ./qoder { };
   quickrdp = pkgs.callPackage ./quickrdp { };
   show-desktop-corner = pkgs.callPackage ./show-desktop-corner { };
+  stage-manager = pkgs.callPackage ./stage-manager { };
   terminal-browser = pkgs.callPackage ./terminal-browser { };
   tilewindow = pkgs.callPackage ./tilewindow { };
   tray-shelf = pkgs.callPackage ./tray-shelf { };

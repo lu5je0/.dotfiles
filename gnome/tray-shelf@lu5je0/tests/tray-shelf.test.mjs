@@ -1,12 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {pathToFileURL} from 'node:url';
-
-const src = process.env.EXTENSION_DIR
-    ? pathToFileURL(process.env.EXTENSION_DIR + '/')
-    : new URL('../tray-shelf@lu5je0/', import.meta.url);
-const {destination, endpoint, gridDestination, menuLabel, move, pixmap, textureSize, wineMenuPosition, wineTrayItem} =
-    await import(new URL('model.js', src));
+import {destination, endpoint, gridDestination, menuLabel, move, pixmap, textureSize, wineMenuPosition, wineTrayItem} from '../model.js';
 
 test('Dock activation matches a single Wine tray executable, including icons in the overflow', () => {
     const app = (exe, windows = 0, id = 'wine-Programs-Example.desktop') => ({

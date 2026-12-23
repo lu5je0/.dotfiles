@@ -1,13 +1,9 @@
 import assert from 'node:assert/strict';
 import {readFile} from 'node:fs/promises';
-import path from 'node:path';
-import {fileURLToPath} from 'node:url';
 import {test} from 'node:test';
 import vm from 'node:vm';
 
-const directory = process.env.EXTENSION_DIR ??
-    fileURLToPath(new URL('../show-desktop-corner@lu5je0/', import.meta.url));
-const source = await readFile(path.join(directory, 'extension.js'), 'utf8');
+const source = await readFile(new URL('../extension.js', import.meta.url), 'utf8');
 
 class Signals {
     signals = new Map();

@@ -1,0 +1,7 @@
+{
+    "uuid": "stage-manager@lu5je0",
+    "name": "Stage Manager",
+    "description": "台前调度。用快速设置切换，点按左侧窗口组切换，拖入或拖出窗口以分组。",
+    "shell-version": ["51"],
+    "settings-schema": "org.gnome.shell.extensions.stage-manager"
+}

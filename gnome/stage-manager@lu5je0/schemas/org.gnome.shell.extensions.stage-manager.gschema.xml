@@ -1,0 +1,7 @@
+<schemalist>
+  <schema id="org.gnome.shell.extensions.stage-manager" path="/org/gnome/shell/extensions/stage-manager/">
+    <key name="active" type="b"><default>true</default></key>
+    <key name="show-recent" type="b"><default>true</default></key>
+    <key name="group-apps" type="b"><default>true</default></key>
+  </schema>
+</schemalist>

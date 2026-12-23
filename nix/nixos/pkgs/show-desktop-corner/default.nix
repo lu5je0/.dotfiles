@@ -18,7 +18,7 @@ stdenvNoCC.mkDerivation {
   nativeCheckInputs = [ nodejs ];
   checkPhase = ''
     runHook preCheck
-    EXTENSION_DIR="$PWD" node --experimental-vm-modules --test ${../../../../gnome/tests/show-desktop-corner.test.mjs}
+    node --experimental-vm-modules --test tests/show-desktop-corner.test.mjs
     runHook postCheck
   '';
 

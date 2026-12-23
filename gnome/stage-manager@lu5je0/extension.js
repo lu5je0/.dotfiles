@@ -1,0 +1,711 @@
+import Clutter from 'gi://Clutter';
+import Gio from 'gi://Gio';
+import GLib from 'gi://GLib';
+import Meta from 'gi://Meta';
+import Shell from 'gi://Shell';
+import St from 'gi://St';
+
+import * as Main from 'resource:///org/gnome/shell/ui/main.js';
+import {Ornament} from 'resource:///org/gnome/shell/ui/popupMenu.js';
+import * as QuickSettings from 'resource:///org/gnome/shell/ui/quickSettings.js';
+import {Extension} from 'resource:///org/gnome/shell/extensions/extension.js';
+import {Stages, dragAnchor, dragFrame, strip, thumbnail} from './model.js';
+import {bounds, Motion, Preview} from './preview.js';
+
+function appFor(window) {
+    return Shell.WindowTracker.get_default().get_window_app(window);
+}
+
+function eligible(window) {
+    // DING maps its desktop as a regular GTK window before assigning DESKTOP.
+    if (window.customJS_ding?.desktopWindow ||
+        (window.get_gtk_application_id() === 'com.desktop.ding' && window.title?.startsWith('@!')))
+        return false;
+    return window.get_window_type() === Meta.WindowType.NORMAL &&
+        !window.skip_taskbar && !window.get_transient_for() &&
+        !window.is_above() && window.can_minimize() &&
+        (!window.is_on_all_workspaces() ||
+            (Meta.prefs_get_workspaces_only_on_primary() && !window.is_on_primary_monitor()));
+}
+
+function monitorFor(x, y) {
+    return Main.layoutManager.monitors.find(m => x >= m.x && x < m.x + m.width &&
+        y >= m.y && y < m.y + m.height);
+}
+
+export default class StageManager extends Extension {
+    enable() {
+        this._settings = this.getSettings();
+        this._indicator = new QuickSettings.SystemIndicator();
+        const toggle = new QuickSettings.QuickMenuToggle({
+            title: '台前调度', icon_name: 'view-dual-symbolic', toggle_mode: true,
+        });
+        this._settings.bind('active', toggle, 'checked', Gio.SettingsBindFlags.DEFAULT);
+        toggle.menu.setHeader('view-dual-symbolic', '台前调度');
+        for (const [key, label] of [['show-recent', '显示最近使用的应用'], ['group-apps', '同一应用的窗口一起显示']]) {
+            const item = toggle.menu.addAction(label, () =>
+                this._settings.set_boolean(key, !this._settings.get_boolean(key)));
+            const update = () => item.setOrnament(this._settings.get_boolean(key) ? Ornament.CHECK : Ornament.NONE);
+            this._settings.connectObject('changed::' + key, update, toggle);
+            update();
+        }
+        this._indicator.quickSettingsItems.push(toggle);
+        Main.panel.statusArea.quickSettings.addExternalIndicator(this._indicator);
+        this._settings.connectObject('changed::active', () => this._toggle(),
+            'changed::show-recent', () => this._queue(),
+            'changed::group-apps', () => {
+                this._states?.clear();
+                this._queue();
+            }, this._indicator);
+        this._toggle();
+    }
+
+    _toggle() {
+        if (!this._settings.get_boolean('active')) {
+            this._stop();
+            return;
+        }
+        this._states = new Map();
+        this._owned = new Set();
+        this._watched = new Map();
+        this._signals = [];
+        this._views = new Map();
+        const queue = () => this._queue();
+        const listen = (object, name, callback = queue) =>
+            this._signals.push([object, object.connect(name, callback)]);
+        listen(Main.layoutManager.uiGroup, 'destroy', () => this._stop());
+        this._desktop = new St.Widget({layout_manager: new Clutter.FixedLayout()});
+        global.window_group.add_child(this._desktop);
+        listen(global.display, 'restacked', () => this._stackCards());
+        listen(global.display, 'notify::focus-window');
+        listen(global.display, 'window-created', (_display, w) => {
+            if (w.get_window_type() === Meta.WindowType.NORMAL)
+                this._watch(w, true);
+            this._queue();
+        });
+        listen(global.display, 'workareas-changed');
+        listen(global.display, 'in-fullscreen-changed');
+        listen(global.display, 'grab-op-begin', (_d, w, op) => {
+            if (op !== Meta.GrabOp.MOVING || !eligible(w))
+                return;
+            const view = this._views.get(w.get_monitor());
+            if (!view?.model.canSeparate(w))
+                return;
+            this._endMove();
+            if (view.expanded) {
+                view.expanded = null;
+                this._render(view);
+            }
+            this._moving = {window: w, view, rect: w.get_frame_rect(), initial: w.get_buffer_rect(),
+                update: global.stage.connect('before-update', () => this._followWindow())};
+        });
+        listen(global.window_manager, 'show-tile-preview', (_wm, w, rect, monitor) => {
+            const move = this._moving;
+            if (move?.window !== w || move.view.monitor.index !== monitor ||
+                rect.x !== move.view.area.x || rect.width >= move.view.area.width)
+                return;
+            // Suppress only the left preview, leaving top/right snapping untouched.
+            Main.wm._tilePreview?.close();
+            Main.wm._tilePreview?.hide();
+        });
+        listen(global.display, 'grab-op-end', (_d, w) => this._dropWindow(w));
+        listen(global.window_manager, 'map');
+        listen(global.workspace_manager, 'active-workspace-changed');
+        listen(global.workspace_manager, 'workspace-removed');
+        listen(Main.layoutManager, 'monitors-changed', () => {
+            this._clearViews();
+            this._states.clear();
+            queue();
+        });
+        listen(Main.overview, 'showing', () => this._clearViews());
+        listen(Main.overview, 'hidden');
+        listen(Main.sessionMode, 'updated');
+        listen(global.stage, 'captured-event', (_stage, event) => this._event(event));
+        this._queue();
+    }
+
+    _watch(w, created = false) {
+        if (this._watched.has(w))
+            return;
+        const ids = ['notify::minimized', 'notify::fullscreen', 'notify::above', 'notify::on-all-workspaces',
+            'notify::window-type', 'notify::skip-taskbar',
+            'workspace-changed', 'position-changed', 'size-changed'].map(signal =>
+            w.connect(signal, () => {
+                if (!w.minimized)
+                    this._owned.delete(w);
+                this._queue();
+            }));
+        ids.push(w.connect('unmanaged', () => {
+            if (this._moving?.window === w)
+                this._endMove();
+            this._owned.delete(w);
+            this._unwatch(w);
+            this._queue();
+        }));
+        const state = {ids};
+        this._watched.set(w, state);
+        // Parking before the first buffer is drawn can leave an empty clone.
+        const actor = created && w.get_compositor_private();
+        if (actor) {
+            state.firstFrame = actor.connect('first-frame', () => {
+                actor.disconnect(state.firstFrame);
+                state.firstFrame = 0;
+                this._queue();
+            });
+        }
+    }
+
+    _unwatch(w) {
+        const {ids, firstFrame} = this._watched.get(w);
+        if (firstFrame)
+            w.get_compositor_private()?.disconnect(firstFrame);
+        for (const id of ids)
+            w.disconnect(id);
+        this._watched.delete(w);
+    }
+
+    _queue() {
+        if (!this._signals || this._idle)
+            return;
+        this._idle = GLib.idle_add(GLib.PRIORITY_DEFAULT_IDLE, () => {
+            this._idle = 0;
+            this._sync();
+            return GLib.SOURCE_REMOVE;
+        });
+    }
+
+    _sync() {
+        if (Main.overview.visible || Main.sessionMode.isLocked || !Main.sessionMode.hasWindows) {
+            this._clearViews();
+            return;
+        }
+        // Desktop Icons can assign DESKTOP after the initial restack.
+        this._stackCards();
+        const manager = global.workspace_manager;
+        const ws = manager.get_active_workspace();
+        for (const old of this._states.keys()) {
+            if (old && (old.index() < 0 || manager.get_workspace_by_index(old.index()) !== old))
+                this._states.delete(old);
+        }
+        let focus = global.display.focus_window;
+        while (focus?.get_transient_for())
+            focus = focus.get_transient_for();
+        const windows = global.display.get_tab_list(Meta.TabList.NORMAL_ALL, ws).filter(w => {
+            if (w.get_window_type() === Meta.WindowType.NORMAL)
+                this._watch(w);
+            if (!eligible(w)) {
+                this._restore(w);
+                return false;
+            }
+            const actor = w.get_compositor_private();
+            return (!w.minimized || this._owned.has(w)) && !this._watched.get(w)?.firstFrame &&
+                actor?.width > 0 && actor.height > 0;
+        });
+        for (const m of Main.layoutManager.monitors) {
+            // On a fixed secondary display Mutter marks every window as sticky.
+            // Keep one set of groups there as the primary workspace changes.
+            const shared = Meta.prefs_get_workspaces_only_on_primary() && m.index !== Main.layoutManager.primaryIndex;
+            const workspace = shared ? null : ws;
+            if (!this._states.has(workspace))
+                this._states.set(workspace, new Map());
+            const states = this._states.get(workspace);
+            const list = windows.filter(w => w.get_monitor() === m.index);
+            if (!states.has(m.index))
+                states.set(m.index, new Stages());
+            const model = states.get(m.index);
+            if (this._views.get(m.index)?.model !== model)
+                this._removeView(m.index);
+            if (!list.length) {
+                states.delete(m.index);
+                this._removeView(m.index);
+                continue;
+            }
+            const view = this._views.get(m.index) ?? this._newView(m, model);
+            model.sync(list, focus?.minimized ? null : focus,
+                w => appFor(w)?.get_id() ?? w.get_wm_class(), this._settings.get_boolean('group-apps'));
+            if (this._moving?.view === view && !model.canSeparate(this._moving.window))
+                this._endMove();
+            this._render(view);
+        }
+    }
+
+    _stackCards() {
+        // Mutter can lower all windows below custom actors when it restacks.
+        // Keep both card content and input above desktop icons but below apps.
+        const group = global.window_group;
+        const desktop = group.get_children().findLast(actor =>
+            actor.meta_window?.get_window_type() === Meta.WindowType.DESKTOP) ??
+            Main.layoutManager._backgroundGroup;
+        if (this._desktop.get_previous_sibling() !== desktop)
+            group.set_child_above_sibling(this._desktop, desktop);
+    }
+
+    _newView(monitor, model) {
+        const base = new St.Widget({layout_manager: new Clutter.FixedLayout()});
+        const container = new St.Widget({layout_manager: new Clutter.FixedLayout()});
+        for (const actor of [base, container])
+            actor.set_clip(monitor.x, monitor.y, monitor.width, monitor.height);
+        this._desktop.add_child(base);
+        Main.layoutManager.addChrome(container);
+        const layer = new St.Widget({layout_manager: new Clutter.FixedLayout()});
+        base.add_child(layer);
+        const edge = new St.Widget({reactive: true, width: 1, visible: false});
+        Main.layoutManager.addChrome(edge);
+        const view = {monitor, model, base, container, layer, edge, previews: new Map(), buttons: [], offset: 0};
+        edge.connect('enter-event', () => {
+            if (Main.actionMode === Shell.ActionMode.NORMAL && !this._moving && !view.watch) {
+                // Client windows can consume motion events. Check the pointer only
+                // while the strip is temporarily open, including gaps between cards.
+                view.watch = GLib.timeout_add(GLib.PRIORITY_DEFAULT, 32, () => {
+                    const [x, y] = global.get_pointer();
+                    const {layout, area} = view;
+                    if (this._drag?.view === view || (x >= monitor.x && x < layout.x + layout.width &&
+                        y >= area.y && y < area.y + area.height))
+                        return GLib.SOURCE_CONTINUE;
+                    view.watch = 0;
+                    view.expanded = null;
+                    this._render(view);
+                    return GLib.SOURCE_REMOVE;
+                });
+                this._render(view);
+            }
+            return Clutter.EVENT_PROPAGATE;
+        });
+        this._views.set(monitor.index, view);
+        return view;
+    }
+
+    _visibility(view) {
+        const {model, layer, layout, monitor, edge, area, autoHide} = view;
+        const right = layout.x + layout.width;
+        if (view.watch && (!autoHide || view.active !== model.active)) {
+            GLib.source_remove(view.watch);
+            view.watch = 0;
+        }
+        view.active = model.active;
+        const hidden = autoHide && !view.watch;
+        edge.set_position(monitor.x, area.y);
+        edge.height = area.height;
+        edge.visible = hidden;
+        // Include any left-hand dock inset and the hover enlargement.
+        const x = hidden ? monitor.x - right - 12 : 0;
+        // Only an explicit edge reveal may float over an app. Keep that
+        // layer raised until its slide-out finishes.
+        const parent = view.watch ? view.container : view.base;
+        if (!hidden && layer.get_parent() !== parent) {
+            layer.get_parent().remove_child(layer);
+            parent.insert_child_at_index(layer, 0);
+        }
+        if (view.shift === x)
+            return;
+        const initial = view.shift === undefined;
+        view.shift = x;
+        const motion = initial ? Motion.instant : hidden ? Motion.hide : Motion.reveal;
+        layer.ease({translation_x: x, ...motion, onComplete: () => {
+            if (hidden && !view.watch && layer.get_parent() === view.container) {
+                view.container.remove_child(layer);
+                view.base.add_child(layer);
+            }
+        }});
+    }
+
+    _render(view) {
+        const {monitor, model, previews, layer} = view;
+        const fullscreen = model.active?.some(w => w.is_fullscreen());
+        const area = fullscreen ? monitor : Main.layoutManager.getWorkAreaForMonitor(monitor.index);
+        view.area = area;
+        const recent = model.recent;
+        if (view.expanded && (!recent.includes(view.expanded) || view.expanded.length < 2 ||
+            view.active !== model.active))
+            view.expanded = null;
+        // Spreading a stack changes its presentation only. Keep group membership
+        // intact until a window is actually dragged out.
+        const groups = view.expanded
+            ? recent.flatMap(group => group === view.expanded ? group.map(w => [w]) : [group])
+            : recent;
+        view.cardCount = groups.length;
+        // Decide whether the permanent strip fits before widening the temporary one.
+        const dropping = this._moving?.view === view && this._moving.reserve;
+        const stack = dropping && model.returnStack(this._moving.window);
+        const reserve = dropping && !stack ? 1 : 0;
+        const regular = strip(area, groups.length + reserve);
+        if (stack)
+            view.offset = Math.max(0, groups.indexOf(stack) - regular.slots + 1);
+        view.autoHide = !dropping && groups.length > 0 && (fullscreen ||
+            !this._settings.get_boolean('show-recent') || model.active?.some(w =>
+                w.is_maximized() || w.get_frame_rect().x <= regular.x + regular.width / 5));
+        // Slide the original cards away without widening them underneath the window.
+        const flat = view.autoHide && (view.watch || view.layout?.flat);
+        const layout = flat ? strip(area, groups.length, true) : regular;
+        if (flat && !view.layout?.flat && view.shift < 0)
+            layer.translation_x = monitor.x - layout.x - layout.width - 12;
+        view.layout = layout;
+        // Reparent the strip before starting timelines on its children.
+        this._visibility(view);
+        const slots = layout.slots - reserve;
+        view.offset = Math.min(view.offset, groups.length - slots);
+        const shown = groups.slice(view.offset, view.offset + slots);
+        const visible = new Set(shown.flat());
+        for (const [w, preview] of previews) {
+            if (!preview.source || (!visible.has(w) && !model.active?.includes(w))) {
+                preview.destroy();
+                previews.delete(w);
+            }
+        }
+        for (const w of model.active?.slice().reverse() ?? []) {
+            const preview = previews.get(w);
+            if (this._owned.has(w)) {
+                this._restore(w);
+                w.raise();
+            }
+            if (preview?.clone) {
+                preview.enter(() => {
+                    preview.destroy();
+                    previews.delete(w);
+                });
+            }
+        }
+        for (const [i, group] of groups.entries()) {
+            for (let depth = group.length - 1; depth >= 0; depth--) {
+                const w = group[depth];
+                const actor = w.get_compositor_private();
+                if (!actor || !actor.width || !actor.height)
+                    continue;
+                if (visible.has(w)) {
+                    if (!previews.has(w))
+                        previews.set(w, new Preview(view, actor));
+                    const target = thumbnail(layout, i - view.offset + reserve, depth,
+                        layout.flat ? w.get_frame_rect() : actor);
+                    const preview = previews.get(w);
+                    const motion = preview.following ? Motion.rearrange :
+                        w.minimized ? (preview.clone ? Motion.rearrange : Motion.instant) : Motion.park;
+                    preview.park(target, motion);
+                }
+                if (!w.minimized) {
+                    this._owned.add(w);
+                    Main.wm.skipNextEffect(actor);
+                    w.minimize();
+                }
+            }
+        }
+        const key = JSON.stringify([layout, reserve, shown.map(group => group.map(w => w.get_stable_sequence()))]);
+        if (key !== view.key) {
+            view.key = key;
+            if (this._drag?.view === view)
+                this._cancelDrag();
+            const old = new Map(view.buttons.map(b => [b.stageId, b]));
+            view.buttons = shown.map((group, i) => {
+                const id = group.map(w => w.get_stable_sequence()).join(',');
+                let button = old.get(id);
+                if (button && button.width === layout.width && Math.abs(button.height - layout.height) < 0.01) {
+                    old.delete(id);
+                    // Keep the slots clickable while the badges move between them.
+                    const y = layout.y + (i + reserve) * layout.height;
+                    const badge = button.get_first_child();
+                    badge.remove_transition('translation-y');
+                    badge.translation_y += button.y - y;
+                    button.set_position(layout.x, y);
+                    badge.ease({translation_y: 0, ...Motion.rearrange});
+                } else {
+                    button = this._button(view, group, i + reserve);
+                    button.stageId = id;
+                }
+                return button;
+            });
+            for (const button of old.values())
+                button.destroy();
+        }
+        for (const button of view.buttons)
+            layer.set_child_above_sibling(button, null);
+    }
+
+    _button(view, group, i) {
+        const {layout, layer} = view;
+        const button = new St.Widget({
+            reactive: true, track_hover: true, accessible_name: group.map(w => w.title).join(', '),
+            x: layout.x, y: layout.y + i * layout.height, width: layout.width, height: layout.height,
+            layout_manager: new Clutter.FixedLayout(),
+        });
+        layer.add_child(button);
+        const apps = [...new Set(group.map(appFor).filter(Boolean))].slice(0, 4);
+        const size = Math.min(36, Math.round(layout.height * 0.23), Math.floor((layout.width - 8) / Math.max(1, apps.length)));
+        const row = new St.BoxLayout({opacity: 0});
+        button.add_child(row);
+        const frame = thumbnail(layout, i, 0, layout.flat
+            ? group[0].get_frame_rect() : group[0].get_compositor_private());
+        row.set_position(8, Math.round((layout.height + frame.height) / 2 - size * 0.85));
+        for (const app of apps)
+            row.add_child(app.create_icon_texture(size));
+        view.previews.get(group[0])?.attachBadge(row);
+        row.ease({opacity: 255, ...Motion.badge});
+        button.connect('notify::hover', () => {
+            for (const w of group)
+                view.previews.get(w)?.setHovered(button.hover);
+        });
+        button.connect('event', (_b, event) => {
+            if (this._drag?.group === group)
+                return this._event(event);
+            const touch = event.type() === Clutter.EventType.TOUCH_BEGIN;
+            const press = event.type() === Clutter.EventType.BUTTON_PRESS && event.get_button() === 1;
+            if ((!touch && !press) || Main.actionMode !== Shell.ActionMode.NORMAL)
+                return Clutter.EVENT_PROPAGATE;
+            if (this._drag)
+                return Clutter.EVENT_STOP;
+            const [x, y] = event.get_coords();
+            // Clutter already grabs each touch sequence for its original actor.
+            const [inside, bx, by] = row.transform_stage_point(x, y);
+            const badge = inside && bx >= 0 && bx < row.width && by >= 0 && by < row.height;
+            this._drag = {view, group, x, y, badge,
+                slot: touch ? event.get_event_sequence().get_slot() : null,
+                grab: touch ? null : global.stage.grab(button)};
+            return Clutter.EVENT_STOP;
+        });
+        button.connect('scroll-event', (_b, event) => {
+            const direction = event.get_scroll_direction();
+            let delta = direction === Clutter.ScrollDirection.UP ? -1 : 1;
+            if (direction === Clutter.ScrollDirection.SMOOTH) {
+                view.scroll = (view.scroll ?? 0) + event.get_scroll_delta()[1];
+                if (Math.abs(view.scroll) < 1)
+                    return Clutter.EVENT_STOP;
+                delta = Math.sign(view.scroll);
+                view.scroll = 0;
+            }
+            view.offset = Math.max(0, Math.min(view.cardCount - layout.slots, view.offset + delta));
+            this._render(view);
+            return Clutter.EVENT_STOP;
+        });
+        return button;
+    }
+
+    _event(event) {
+        const type = event.type();
+        if (this._drag && type === Clutter.EventType.KEY_PRESS && event.get_key_symbol() === Clutter.KEY_Escape) {
+            this._cancelDrag();
+            return Clutter.EVENT_STOP;
+        }
+        const touch = type === Clutter.EventType.TOUCH_UPDATE || type === Clutter.EventType.TOUCH_END ||
+            type === Clutter.EventType.TOUCH_CANCEL;
+        if (touch) {
+            if (this._drag?.slot !== event.get_event_sequence().get_slot())
+                return Clutter.EVENT_PROPAGATE;
+            if (type === Clutter.EventType.TOUCH_CANCEL) {
+                this._cancelDrag();
+                return Clutter.EVENT_STOP;
+            }
+        } else if (this._drag?.slot != null ||
+            ![Clutter.EventType.MOTION, Clutter.EventType.BUTTON_PRESS, Clutter.EventType.BUTTON_RELEASE].includes(type)) {
+            return Clutter.EVENT_PROPAGATE;
+        }
+        const [x, y] = event.get_coords();
+        if (this._drag) {
+            const {view, group, badge, x: startX, y: startY} = this._drag;
+            const w = group[0];
+            // Once a drag has started, returning to its origin cancels it.
+            const moved = this._drag.moved || Math.hypot(x - startX, y - startY) > (touch ? 16 : 10);
+            if ((type === Clutter.EventType.MOTION || type === Clutter.EventType.TOUCH_UPDATE) && moved) {
+                this._drag.moved = true;
+                view.previews.get(w)?.drag(x - startX, y - startY);
+            }
+            if (type === Clutter.EventType.TOUCH_END ||
+                (type === Clutter.EventType.BUTTON_RELEASE && event.get_button() === 1)) {
+                const drop = moved && x > view.layout.x + view.layout.width && monitorFor(x, y) === view.monitor;
+                this._cancelDrag(drop);
+                const shift = !!(event.get_state() & Clutter.ModifierType.SHIFT_MASK);
+                const stack = view.model.groupOf(w);
+                if (!stack)
+                    return Clutter.EVENT_STOP;
+                if (!moved && !shift && badge && stack.length > 1 &&
+                    stack.every(win => appFor(win) === appFor(w))) {
+                    view.expanded = view.expanded === stack ? null : stack;
+                    this._render(view);
+                    return Clutter.EVENT_STOP;
+                }
+                if (drop) {
+                    const area = Main.layoutManager.getWorkAreaForMonitor(view.monitor.index);
+                    const rect = w.get_frame_rect();
+                    if (w.allows_move() && !w.is_maximized()) {
+                        const left = Math.max(area.x, Math.min(x - rect.width / 2, area.x + area.width - rect.width));
+                        const top = Math.max(area.y, Math.min(y - rect.height / 2, area.y + area.height - rect.height));
+                        w.move_frame(true, Math.round(left), Math.round(top));
+                    }
+                }
+                if (!moved || drop)
+                    this._activate(view, w, drop || shift);
+            }
+            return Clutter.EVENT_STOP;
+        }
+        if (type === Clutter.EventType.BUTTON_PRESS && event.get_button() === 1 &&
+            Main.actionMode === Shell.ActionMode.NORMAL) {
+            const target = global.stage.get_event_actor(event);
+            const view = this._views.get(monitorFor(x, y)?.index);
+            if (view && (target === global.stage || Main.layoutManager._backgroundGroup.contains(target))) {
+                if (view.expanded) {
+                    view.expanded = null;
+                    this._render(view);
+                } else {
+                    this._activate(view, view.model.active ? null : view.model.recent[0]?.[0]);
+                }
+                return Clutter.EVENT_STOP;
+            }
+        }
+        return Clutter.EVENT_PROPAGATE;
+    }
+
+    _cancelDrag(drop = false) {
+        if (!this._drag)
+            return;
+        const {grab, view, group, moved} = this._drag;
+        this._drag = null;
+        grab?.dismiss();
+        const preview = view.previews.get(group[0]);
+        if (moved && preview?.source && preview.clone && !drop)
+            preview.settle();
+    }
+
+    _activate(view, window, join = false) {
+        if (join || !window || !view.model.active)
+            view.offset = 0;
+        view.expanded = null;
+        if (join)
+            view.model.join(window);
+        else
+            view.model.select(window ? view.model.groupOf(window) : null, window);
+        this._render(view);
+        window?.activate(global.get_current_time());
+    }
+
+    _followWindow() {
+        const moving = this._moving;
+        const {window: w, view, initial} = moving;
+        const [x, y] = global.get_pointer();
+        const actor = w.get_compositor_private();
+        if (!actor || !actor.width || !actor.height)
+            return;
+        if (!moving.anchor) {
+            const moved = w.get_buffer_rect();
+            if (w.is_maximized() || (moved.x === initial.x && moved.y === initial.y))
+                return;
+            moving.anchor = dragAnchor(initial, moved, x, y);
+        }
+        if (moving.x === x && moving.y === y && moving.width === actor.width && moving.height === actor.height)
+            return;
+        Object.assign(moving, {x, y, width: actor.width, height: actor.height});
+        const layout = strip(view.area, view.model.recent.length + 1);
+        const card = thumbnail(layout, 0, 0, actor);
+        const frame = monitorFor(x, y) === view.monitor &&
+            !view.previews.has(w) && !w.is_maximized() &&
+            dragFrame(bounds(actor), card, x, y, moving.anchor, layout);
+        if (frame) {
+            moving.preview ??= new Preview(view, actor);
+            moving.preview.follow(frame);
+        } else {
+            moving.preview?.destroy();
+            moving.preview = null;
+        }
+        // Make room before the dragged window reaches card size.
+        const reserve = !!frame;
+        if (reserve !== !!moving.reserve) {
+            moving.reserve = reserve;
+            this._queue();
+        }
+    }
+
+    _endMove() {
+        if (!this._moving)
+            return;
+        global.stage.disconnect(this._moving.update);
+        this._moving.preview?.destroy();
+        this._moving = null;
+    }
+
+    _dropWindow(w) {
+        const moving = this._moving;
+        this._queue();
+        if (moving?.window !== w)
+            return;
+        const {view, rect} = moving;
+        const [x, y] = global.get_pointer();
+        const layout = strip(view.area, view.model.recent.length + 1);
+        const current = w.get_frame_rect();
+        // Escape restores the original rectangle before grab-op-end.
+        if (!view.model.canSeparate(w) || monitorFor(x, y) !== view.monitor ||
+            x > layout.x + layout.width || (current.x === rect.x && current.y === rect.y)) {
+            this._endMove();
+            return;
+        }
+        if (moving.preview) {
+            view.previews.set(w, moving.preview);
+            moving.preview = null;
+        }
+        this._endMove();
+        if (!view.model.returnStack(w))
+            view.offset = 0;
+        // Mutter commits side tiling before emitting grab-op-end.
+        if (w.maximized_vertically && !w.maximized_horizontally)
+            w.unmaximize();
+        view.model.separate(w);
+        this._render(view);
+        w.move_frame(false, rect.x, rect.y);
+        view.model.active?.[0].activate(global.get_current_time());
+    }
+
+    _restore(w) {
+        if (this._owned.delete(w) && w.minimized) {
+            const actor = w.get_compositor_private();
+            if (actor)
+                Main.wm.skipNextEffect(actor);
+            w.unminimize();
+        }
+    }
+
+    _removeView(index) {
+        const view = this._views.get(index);
+        if (!view)
+            return;
+        if (view === this._moving?.view)
+            this._endMove();
+        if (view === this._drag?.view)
+            this._cancelDrag();
+        for (const preview of view.previews.values())
+            preview.destroy();
+        if (view.watch)
+            GLib.source_remove(view.watch);
+        view.edge.destroy();
+        view.base.destroy();
+        view.container.destroy();
+        this._views.delete(index);
+    }
+
+    _clearViews() {
+        for (const index of this._views.keys())
+            this._removeView(index);
+    }
+
+    _stop() {
+        if (!this._signals)
+            return;
+        if (this._idle)
+            GLib.source_remove(this._idle);
+        this._idle = 0;
+        for (const [obj, id] of this._signals)
+            obj.disconnect(id);
+        this._signals = null;
+        this._endMove();
+        for (const w of this._watched.keys())
+            this._unwatch(w);
+        this._clearViews();
+        this._desktop.destroy();
+        this._desktop = null;
+        for (const w of this._owned)
+            this._restore(w);
+        this._states.clear();
+    }
+
+    disable() {
+        this._stop();
+        this._indicator.quickSettingsItems.forEach(item => item.destroy());
+        this._indicator.destroy();
+        this._indicator = null;
+        this._settings = null;
+    }
+}
