@@ -23,7 +23,10 @@ export class Stages {
             if (known.has(window))
                 continue;
             const app = groupApps && appId(window);
-            const group = app && this.groups.find(g => g.some(w => appId(w) === app));
+            // Keep pre-minimized windows off the stage on startup, regardless
+            // of tab-list order. A newly opened window can rejoin a known stack.
+            const group = app && this.groups.find(g => g.some(w => appId(w) === app) &&
+                (g[0].minimized === window.minimized || (!window.minimized && known.has(g[0]))));
             if (group)
                 group.push(window);
             else
@@ -78,6 +81,16 @@ export class Stages {
         return this.active?.length > 1 && this.active.includes(window);
     }
 
+    parkMinimized(windows) {
+        const parked = this.active?.filter(w => windows.includes(w));
+        if (!parked?.length)
+            return;
+        if (parked.length === this.active.length)
+            this.select(null);
+        else
+            parked.forEach(w => this.separate(w));
+    }
+
     separate(window) {
         if (!this.canSeparate(window))
             return;
@@ -105,6 +118,12 @@ export function strip(area, count, flat = false) {
             : Math.min(210, Math.round(area.width * 0.112), Math.round(height * 1.24)),
         height, slots, flat,
     };
+}
+
+// Measure the visible card in logical pixels, excluding client shadow margins.
+export function cardRadius(width, height) {
+    const short = Math.min(width, height);
+    return Math.min(short / 2, 11, Math.max(7, short * 0.07));
 }
 
 // Anchor the preview at the midpoint of its left edge, keeping the badge
@@ -155,21 +174,40 @@ export function dragAnchor(initial, moved, x, y) {
     return {u, v, startX: initial.x + u * initial.width};
 }
 
-export function dragFrame(full, card, x, y, {u, v, startX}, layout) {
-    // Keep the trigger near the strip even for very wide windows.
-    const begin = Math.min(startX, layout.x + layout.width * 1.5);
-    const end = Math.min(begin - 1, layout.x + layout.width * 0.35);
-    const t = Math.max(0, Math.min(1, (begin - x) / (begin - end)));
-    if (t === 0)
-        return null;
-    const p = t * t * (3 - 2 * t);
-    const frame = interpolate(full, card, p);
-    // Invert the perspective transform at the grabbed point. The card only
-    // travels to its slot after release, even when partly outside the monitor.
+function anchoredFrame(from, to, t, x, y, {u, v}) {
+    const frame = interpolate(from, to, t * t * (3 - 2 * t));
+    // Invert the perspective transform so the grabbed pixel stays under
+    // the pointer, even when the window extends beyond the monitor.
     const depth = u * frame.tilt;
     frame.x = x - u * frame.width * (1 + frame.tilt) / (1 + depth);
     frame.y = y - v * frame.height + (y - frame.horizon) * depth;
     return frame;
+}
+
+export function pullOffset(rect) {
+    return {x: Math.min(48, rect.width / 4), y: Math.min(24, rect.height / 4)};
+}
+
+export function pullFrame(full, card, x, y, anchor, layout) {
+    const t = Math.max(0, Math.min(1, (x - anchor.startX) / (layout.width * 1.5)));
+    const frame = anchoredFrame(card, full, t, x, y, anchor);
+    // Ease from the pressed spot to the title bar during the first half
+    // strip width. Reversing the drag retraces the same path to the card.
+    const p = Math.min(1, t * 3);
+    const blend = p * p * (3 - 2 * p);
+    const left = card.x + x - anchor.startX;
+    const top = card.y + y - anchor.startY;
+    frame.x = left + (frame.x - left) * blend;
+    frame.y = top + (frame.y - top) * blend;
+    return frame;
+}
+
+export function dragFrame(full, card, x, y, anchor, layout) {
+    // Keep the trigger near the strip even for very wide windows.
+    const begin = Math.min(anchor.startX, layout.x + layout.width * 1.5);
+    const end = Math.min(begin - 1, layout.x + layout.width * 0.35);
+    const t = Math.max(0, Math.min(1, (begin - x) / (begin - end)));
+    return t === 0 ? null : anchoredFrame(full, card, t, x, y, anchor);
 }
 
 // The right edge follows the easing curve. The left edge swings inward as

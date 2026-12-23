@@ -1,6 +1,7 @@
 import Clutter from 'gi://Clutter';
 import GLib from 'gi://GLib';
 import Meta from 'gi://Meta';
+import Shell from 'gi://Shell';
 
 import {Extension} from 'resource:///org/gnome/shell/extensions/extension.js';
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
@@ -14,6 +15,17 @@ function check(condition, description) {
     if (!condition)
         throw new Error(description);
     console.log('Stage test passed', description);
+}
+
+function findPreview(actor, window) {
+    if (actor instanceof Shell.WindowPreview && actor.metaWindow === window && actor.is_mapped())
+        return actor;
+    for (const child of actor.get_children()) {
+        const preview = findPreview(child, window);
+        if (preview)
+            return preview;
+    }
+    return null;
 }
 
 export default class StageTest extends Extension {
@@ -76,30 +88,101 @@ export default class StageTest extends Extension {
         const view = ext._views.get(0);
         const preview = view.previews.get(calc);
         const mode = Clutter.AnimationMode;
-        check(preview.timeline?.get_progress_mode() === mode.EASE_OUT_QUART &&
-            preview.frame.tilt > preview.target.tilt, 'parking turns and eases out');
+        check(preview.timeline?.get_progress_mode() === mode.EASE_OUT_EXPO &&
+            preview.timeline.get_duration() === 460 && preview.frame.tilt > preview.target.tilt,
+            'parking turns and decelerates exponentially');
         check(view.buttons[0].get_first_child().get_transition('opacity')?.get_progress_mode() === mode.EASE_OUT_CUBIC,
             'badge fades in with easing');
-        await sleep(450);
+        const parking = preview.timeline;
+        await move(50, 410, 65);
+        check(preview.timeline === parking && preview.flight?.target.width > preview.target.width,
+            'hover enlarges the destination without interrupting parking');
+        await move(700, 400, 150);
+        await move(50, 410, 290);
+        check(!preview.timeline && !preview.hoverTimeline &&
+            Math.abs(preview.frame.width - preview.target.width * 1.04) < 0.01,
+            'late hover finishes across landing without a second animation');
+        await move(700, 400, 250);
         check(calc.minimized && !notes.minimized, 'park background window');
+        const raise = view.layer.set_child_above_sibling;
+        let restacks = 0;
+        view.layer.set_child_above_sibling = function (...args) {
+            restacks++;
+            return raise.apply(this, args);
+        };
+        ext._render(view);
+        delete view.layer.set_child_above_sibling;
+        check(restacks === 0 && view.layer.get_last_child() === view.buttons[0],
+            'unchanged cards keep hit targets on top without restacking');
         const original = preview.frame;
+        const corners = preview.shade.get_parent().get_effect('card-corners');
+        check(corners?.get_enabled() && !preview.source.get_effect('card-corners'),
+            'only the preview gets the card corner mask');
         check(preview.shade.opacity === 255, 'idle card is shaded');
+        const button = view.buttons[0];
+        let firstWidth;
+        const hoverId = button.connect_after('notify::hover', () => {
+            firstWidth = preview.frame.width;
+        });
         await move(50, 410);
-        check(preview.timeline?.get_progress_mode() === mode.EASE_OUT_QUART,
-            'hover decelerates into the target size');
+        button.disconnect(hoverId);
+        check(firstWidth > original.width && firstWidth < original.width * 1.04,
+            'a settled card starts growing in the pointer entry event');
+        check(preview.timeline?.get_progress_mode() === mode.EASE_OUT_EXPO &&
+            preview.timeline.get_duration() === 180,
+            'hover grows quickly and settles exponentially');
         await sleep(200);
         check(preview.shade.opacity === 0, 'hover brightens card');
-        check(preview.frame.width > original.width && preview.frame.width < original.width * 1.06,
-            'hover slightly enlarges card');
+        check(corners.get_enabled(), 'hover retains rounded corners without the shade');
+        const enlarged = original.width * 1.04;
+        check(Math.abs(preview.frame.width - enlarged) < 0.01, 'hover enlarges the card by four percent');
+        await move(700, 400, 65);
+        check(preview.timeline?.get_progress_mode() === mode.EASE_OUT_QUART &&
+            preview.frame.width < enlarged && preview.frame.width > original.width,
+            'leaving retains the original shrink curve');
+        await move(50, 410, 70);
+        check(preview.timeline?.get_progress_mode() === mode.EASE_OUT_EXPO &&
+            preview.frame.width <= enlarged, 're-entering reverses the shrink without overshoot');
         await sleep(800);
-        check(preview.shade.opacity === 0 && calc.minimized, 'brightness holds without activation');
+        check(Math.abs(preview.frame.width - enlarged) < 0.01 &&
+            preview.shade.opacity === 0 && calc.minimized, 'size and brightness hold without activation');
         press(true);
         await sleep(70);
+        const startWidth = preview.frame.width;
+        const cardRect = calc.get_frame_rect();
+        const cardBuffer = calc.get_buffer_rect();
+        const checkPull = (x, y) => {
+            const [ok, u, v] = preview.clone.transform_stage_point(x, y);
+            check(ok && Math.hypot(u + cardBuffer.x - cardRect.x - 48, v + cardBuffer.y - cardRect.y - 24) < 1,
+                'pull anchors the pointer near the visible upper-left corner');
+        };
+        await move(140, 390);
+        const halfway = preview.frame.width;
+        check(halfway > startWidth && halfway < preview.source.width &&
+            preview.frame.tilt > 0 && preview.frame.tilt < original.tilt,
+            'card grows and straightens before release');
+        checkPull(140, 390);
+        const shadow = preview.pull.shadow;
+        check(shadow?.is_mapped() && shadow.get_next_sibling() === preview.shade.get_parent() &&
+            shadow.width === cardRect.width && shadow.height === cardRect.height,
+            'drag shadow follows the visible frame outside the clipped surface');
         await move(450, 350);
+        check(preview.frame.width === preview.source.width && preview.frame.tilt === 0 &&
+            preview.shade.opacity === 0 && calc.minimized, 'pull reaches full size and brightness while held');
+        checkPull(450, 350);
+        const [shadowX, shadowY] = shadow.get_transformed_position();
+        check(Math.abs(shadowX - 402) < 1 && Math.abs(shadowY - 326) < 1,
+            'drag shadow stays aligned at full size');
+        await move(140, 390);
+        check(Math.abs(preview.frame.width - halfway) < 0.01, 'pulling back reverses the same curve');
         await move(50, 410);
+        check(Math.abs(preview.frame.width - startWidth) < 0.01 && calc.minimized,
+            'a full-size preview shrinks back to card size before release');
         press(false);
         await sleep(400);
-        check(!ext._drag && calc.minimized && view.model.active[0] === notes,
+        check(!ext._drag && calc.minimized && view.model.active[0] === notes &&
+            preview.clone.get_parent() === view.layer && preview.frame.x === original.x &&
+            preview.clone.get_n_children() === 1,
             'dragging back to the start does not switch windows');
         await move(700, 400);
         await sleep(200);
@@ -148,7 +231,8 @@ export default class StageTest extends Extension {
             view.layer.translation_x < 0 && view.layer.translation_x > -width && preview.frame.tilt > 0,
             'last fifth slides out with easing before switching to a flat layout');
         await sleep(340);
-        check(view.layer.translation_x <= -view.layout.width, 'a fifth remaining hides strip');
+        check(view.layer.translation_x <= -view.layout.width && !preview.clone.is_mapped(),
+            'a fifth remaining unmaps live cards after the slide');
         await move(2, 410);
         await sleep(300);
         check(view.layer.translation_x <= -view.layout.width, 'near edge stays hidden');
@@ -158,7 +242,8 @@ export default class StageTest extends Extension {
         check(view.layer.translation_x < 0 && view.layer.translation_x > view.shift - view.layout.width,
             'left edge outside card starts slide');
         await sleep(350);
-        check(view.layer.translation_x === 0 && preview.frame.tilt === 0, 'strip slides in flat');
+        check(view.layer.translation_x === 0 && preview.frame.tilt === 0 && preview.clone.is_mapped(),
+            'strip slides in flat with live cards mapped again');
         await move(50, 410);
         await sleep(250);
         check(preview.shade.opacity === 0 && view.layer.translation_x === 0, 'move onto revealed card');
@@ -177,20 +262,23 @@ export default class StageTest extends Extension {
         await sleep(350);
         check(view.layer.translation_x === 0 && preview.frame.tilt === 0,
             'left edge reveals flat cards over maximized window');
-        await move(700, 400);
-        notes.unmaximize();
-        await sleep(500);
         notes.make_fullscreen();
         await sleep(650);
-        check(notes.is_fullscreen() && view.layer.translation_x <= -view.layout.width,
-            'fullscreen keeps cards off screen');
+        check(notes.is_fullscreen() && view.layer.translation_x <= -view.layout.width &&
+            !view.edge.visible && !view.watch, 'fullscreen closes an open strip and releases the edge');
+        await move(700, 400);
         await move(0, 410);
         await sleep(350);
-        check(view.layer.translation_x === 0 && preview.frame.tilt === 0 && preview.shade.opacity === 0,
-            'reveal flat cards in fullscreen');
+        check(!view.watch && view.collapsed && !preview.clone.is_mapped(),
+            'moving to the left edge in fullscreen leaves the cards hidden');
+        await move(700, 400);
+        notes.unmake_fullscreen();
+        await sleep(650);
+        await move(0, 410, 390);
         await move(50, 410);
         await sleep(250);
-        check(preview.hovered && preview.frame.tilt === 0, 'fullscreen hover stays flat');
+        check(preview.hovered && preview.frame.tilt === 0, 'leaving fullscreen restores flat hover when maximized');
+        check(preview.shade.get_parent().get_effect('card-corners')?.get_enabled(), 'flat cards keep rounded corners');
         down();
         await sleep(100);
         slide(60, 414);
@@ -199,10 +287,16 @@ export default class StageTest extends Extension {
         up();
         await sleep(620);
         check(!calc.minimized && notes.minimized && global.display.focus_window === calc && !ext._drag,
-            'lift finger on flat card to switch out of fullscreen');
-        await click(50, 410);
-        check(notes.is_fullscreen() && !notes.minimized && calc.minimized, 'return to fullscreen');
-        notes.unmake_fullscreen();
+            'lift finger on flat card to switch away from a maximized window');
+        Main.activateWindow(notes);
+        await sleep(260);
+        const outgoing = view.previews.get(calc);
+        check(view.collapsed && outgoing?.flight && outgoing.clone.is_mapped(),
+            'the outgoing window keeps flying after the strip has slid away');
+        await sleep(370);
+        check(!outgoing.clone.is_mapped(), 'the completed flight sleeps off screen');
+        check(notes.is_maximized() && !notes.minimized && calc.minimized, 'return to maximized window');
+        notes.unmaximize();
         await sleep(650);
         await move(800, 350);
         down();
@@ -212,10 +306,16 @@ export default class StageTest extends Extension {
         up(1);
         await sleep(80);
         check(ext._drag && calc.minimized, 'another finger cannot end the active contact');
+        const pulled = view.previews.get(calc);
+        const touchWidth = pulled.frame.width;
+        slide(145, 380);
+        await sleep(100);
+        check(pulled.frame.width > touchWidth && pulled.frame.width < pulled.source.width,
+            'finger drag gradually enlarges a card');
         slide(360, 320);
         await sleep(260);
-        check(ext._drag?.moved && view.previews.get(calc).frame.x > 300,
-            'preview follows the finger outside its slot');
+        check(ext._drag?.moved && pulled.frame.width === pulled.source.width && pulled.frame.tilt === 0,
+            'touch preview reaches window size before lifting the finger');
         slide(50, 410);
         await sleep(90);
         up();
@@ -228,18 +328,49 @@ export default class StageTest extends Extension {
         check(!calc.minimized && notes.minimized && !ext._drag, 'tap a perspective card');
         down();
         await sleep(80);
-        slide(540, 400);
+        slide(480, 180);
         await sleep(100);
+        const dropFrame = view.previews.get(notes).frame;
         up();
+        await sleep(70);
+        check(view.previews.get(notes)?.frame.tilt === 0, 'a full-size drop does not turn again');
         await sleep(620);
+        const dropped = notes.get_buffer_rect();
+        const visible = notes.get_frame_rect();
+        check(visible.x === 480 - 48 && visible.y === 180 - 24,
+            'touch drop uses the upper-left anchor, excluding shadow margins');
+        check(Math.hypot(dropped.x - dropFrame.x, dropped.y - dropFrame.y) < 2,
+            'release keeps the preview position within the work area');
         check(!calc.minimized && !notes.minimized && !ext._drag && view.model.active.length === 2,
             'touch drag to join');
         await click(1210, 715);
         check(calc.minimized && notes.minimized, 'show desktop');
         await click(1210, 715);
         check(!calc.minimized && !notes.minimized, 'restore group');
-        notes.activate(global.get_current_time());
-        await sleep(400);
+        const topWindow = () => global.display.sort_windows_by_stacking([notes, calc]).at(-1);
+        const topPreview = (front, back) => {
+            const actors = view.container.get_children();
+            const behind = actors.indexOf(view.previews.get(back)?.incoming);
+            return behind >= 0 && actors.indexOf(view.previews.get(front)?.incoming) > behind;
+        };
+        await click(1210, 715);
+        Main.activateWindow(calc);
+        await sleep(140);
+        check(topPreview(calc, notes) && topWindow() === calc,
+            'Dock target is above restored siblings during group expansion');
+        await sleep(500);
+        check(global.display.focus_window === calc && topWindow() === calc && !notes.minimized,
+            'Dock target stays on top after the group settles');
+        await click(1210, 715);
+        Main.activateWindow(calc);
+        await sleep(110);
+        Main.activateWindow(notes);
+        await sleep(110);
+        check(topPreview(notes, calc) && topWindow() === notes,
+            'second Dock click raises the newly focused preview mid-flight');
+        await sleep(440);
+        check(global.display.focus_window === notes && topWindow() === notes,
+            'last Dock click wins after expansion');
         const buffer = notes.get_buffer_rect();
         const {rect: before, x: grabX, y: grabY} = await startMove();
         const checkAnchor = label => {
@@ -279,11 +410,82 @@ export default class StageTest extends Extension {
         await sleep(350);
         ext._settings.set_boolean('active', true);
         await sleep(500);
+        check(ext._views.get(0).previews.get(calc)?.clone && calc.minimized,
+            'windows minimized before enabling are available as cards');
         ext._settings.set_boolean('active', false);
         check(calc.minimized && !notes.minimized, 'preserve user minimization');
 
+        // Dash to Dock activates the Meta.Window before the next focus sync.
+        ext._settings.set_boolean('active', true);
+        await sleep(550);
+        const dockView = ext._views.get(0);
+        const source = calc.get_compositor_private();
+        const destination = calc.get_buffer_rect();
+        let painted = false;
+        let conflict = false;
+        const paintId = global.stage.connect('before-paint', () => {
+            if (calc.minimized || !dockView.previews.has(calc))
+                return;
+            painted = true;
+            conflict ||= source.opacity !== 0 || source.scale_x !== 1 || source.scale_y !== 1 ||
+                source.x !== destination.x || source.y !== destination.y;
+        });
+        Main.activateWindow(calc);
+        await sleep(150);
+        const incomingCard = dockView.previews.get(calc);
+        check(incomingCard?.incoming && incomingCard.flight?.full.x === destination.x &&
+            incomingCard.flight.full.y === destination.y, 'Dock activation expands toward the real window');
+        await sleep(500);
+        global.stage.disconnect(paintId);
+        check(painted && !conflict, 'no native restore animation or first-frame flash during Dock activation');
+        check(source.opacity === 255 && !dockView.previews.has(calc) && global.display.focus_window === calc,
+            'Dock activation returns visibility and focus to the source');
+        const activeGroup = dockView.model.active;
+        Main.overview.show();
+        await sleep(550);
+        check(!ext._views.size, 'overview unmaps the strip');
+        Main.overview.hide();
+        for (let i = 0; i < 60 && !ext._views.size; i++)
+            await sleep(20);
+        const returned = ext._views.get(0);
+        check(returned?.layer.translation_x < 0 &&
+            returned.layer.get_transition('translation-x')?.get_progress_mode() === mode.EASE_OUT_QUART,
+            'returning from overview slides cards in from the left');
+        await sleep(350);
+        check(returned.layer.translation_x === 0 && returned.model.active === activeGroup &&
+            returned.previews.get(notes)?.clone.is_mapped(), 'overview keeps the active stage and restores its cards');
+        const selectInOverview = async (target, previous, selected) => {
+            Main.overview.show();
+            await sleep(550);
+            const card = findPreview(Main.layoutManager.overviewGroup, target);
+            check(card, 'overview shows the requested window');
+            const [x, y] = card.get_transformed_position();
+            const [width, height] = card.get_transformed_size();
+            let prepared = false;
+            const hiding = Main.overview.connect('hiding', () => {
+                prepared = previous.every(w => w.minimized) && selected.every(w => !w.minimized);
+            });
+            let sliding = false;
+            let secondFlight = false;
+            const paint = global.stage.connect('before-paint', () => {
+                const v = ext._views.get(0);
+                if (!v)
+                    return;
+                sliding ||= v.layer.translation_x < 0;
+                secondFlight ||= [...v.previews.values()].some(p => p.flight || p.incoming);
+            });
+            await click(Math.round(x + width / 2), Math.round(y + height / 2));
+            global.stage.disconnect(paint);
+            Main.overview.disconnect(hiding);
+            check(prepared && global.display.focus_window === target &&
+                ext._views.get(0)?.model.active[0] === target,
+                'overview selects the full group before the workspace zooms back');
+            check(sliding && !secondFlight, 'overview reveals cards without replaying the window flight');
+        };
+        await selectInOverview(notes, [calc], [notes]);
+        ext._settings.set_boolean('active', false);
+
         // Use three slots to catch unintended movement of neighbouring cards.
-        calc.unminimize();
         GLib.file_set_contents(dir + '/more', '');
         let windows;
         for (let i = 0; i < 60; i++) {
@@ -296,13 +498,30 @@ export default class StageTest extends Extension {
         await sleep(450);
         ext._settings.set_boolean('active', true);
         await sleep(550);
-        const stacks = ext._views.get(0);
+        let stacks = ext._views.get(0);
         const editors = stacks.model.groupOf(notes);
         check(editors.length === 3, 'group editor windows by app');
         if (stacks.model.active !== editors)
             await click(50, 410);
+        const front = editors[0];
+        let lastY, landingDelta;
+        const trackBadge = global.stage.connect('before-paint', () => {
+            const p = stacks.previews.get(front);
+            if (!p?.badge || !p.hovered)
+                return;
+            const y = p.badge.get_transformed_position()[1];
+            if (p.flight)
+                lastY = y;
+            else if (lastY !== undefined)
+                landingDelta ??= Math.abs(y - lastY);
+        });
         await click(50, 410);
+        global.stage.disconnect(trackBadge);
+        check(landingDelta < 1, 'hovered three-window badge lands without a vertical jump');
         check(stacks.model.active[0] === calc, 'switch from editors to calculator');
+        await selectInOverview(editors[1], [calc], editors);
+        await selectInOverview(calc, editors, [calc]);
+        stacks = ext._views.get(0);
         const clickBadge = async () => {
             const badge = stacks.buttons[0].get_first_child();
             const [x, y] = badge.get_transformed_position();
@@ -379,10 +598,62 @@ export default class StageTest extends Extension {
         press(false);
         await sleep(100);
         check(reopened.previews.get(calc)?.incoming, 'calculator is expanding before close');
+        const next = reopened.model.recent[0];
         calc.delete(global.get_current_time());
-        await sleep(800);
+        await sleep(250);
+        check(reopened.model.active === next && reopened.previews.get(next[0])?.incoming,
+            'closing the last window expands the next card during a switch');
+        await sleep(600);
+        check(!next[0].minimized && global.display.focus_window === next[0],
+            'the next stage receives keyboard focus');
         check(!ext._owned.has(calc) && !ext._watched.has(calc) && !reopened.previews.has(calc) &&
             reopened.container.get_n_children() === 0 && reopened.base.get_n_children() === 1, 'close during animation removes both overlays');
+        const foreground = next[0];
+        const parked = reopened.model.recent;
+        foreground.minimize();
+        await sleep(160);
+        check(reopened.previews.get(foreground)?.timeline?.get_progress_mode() === mode.EASE_OUT_EXPO &&
+            reopened.previews.get(foreground).flight && !reopened.model.active &&
+            parked.every(group => group[0].minimized && !reopened.previews.get(group[0])?.incoming),
+            'manual minimize flies to the strip without opening another card');
+        await sleep(450);
+        check(!reopened.model.active && reopened.model.recent[0] === next &&
+            parked.every((group, i) => reopened.model.recent[i + 1] === group &&
+                group[0].minimized && global.display.focus_window !== group[0]),
+            'desktop stays clear and the other cards keep their order and stay unfocused');
+        await click(50, Math.round(reopened.layout.y + reopened.layout.height / 2));
+        check(!foreground.minimized && global.display.focus_window === foreground,
+            'click restores a manually minimized window');
+        await sleep(550);
+        const restoredGroup = reopened.model.active;
+        const sibling = reopened.model.recent[0][0];
+        ext._activate(reopened, sibling, true);
+        await sleep(600);
+        sibling.minimize();
+        await sleep(600);
+        check(reopened.model.active === restoredGroup && !foreground.minimized &&
+            reopened.model.recent[0][0] === sibling && reopened.previews.get(sibling)?.clone,
+            'minimizing one member parks it without switching groups');
+        ext._activate(reopened, sibling, true);
+        await sleep(600);
+        const remaining = reopened.model.recent[0];
+        sibling.delete(global.get_current_time());
+        await sleep(650);
+        check(reopened.model.active === restoredGroup && restoredGroup.length === 1 && !foreground.minimized &&
+            remaining[0].minimized, 'closing one member keeps the rest of the stage visible');
+        foreground.delete(global.get_current_time());
+        await sleep(800);
+        check(reopened.model.active === remaining && !remaining[0].minimized &&
+            global.display.focus_window === remaining[0], 'closing a settled stage reveals the final card');
+        remaining[0].minimize();
+        await sleep(550);
+        check(!reopened.model.active && reopened.buttons.length === 1 &&
+            reopened.previews.get(remaining[0])?.clone, 'last window stays accessible on the strip');
+        await click(50, 410);
+        check(!remaining[0].minimized, 'last card can be restored');
+        remaining[0].delete(global.get_current_time());
+        await sleep(500);
+        check(!ext._views.size, 'closing the final stage leaves the desktop clear');
         ext._settings.set_boolean('active', false);
     }
 }

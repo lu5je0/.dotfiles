@@ -36,7 +36,7 @@ done
 test -e ready
 gnome-text-editor --new-window &
 gnome-calculator &
-for i in {1..600}; do
+for i in {1..800}; do
     if [ -e more ]; then
         mv more started
         gnome-text-editor --new-window &
@@ -52,7 +52,7 @@ then
     tail -80 session.log
     exit 1
 fi
-if grep -E 'JS ERROR|GNOME Shell-CRITICAL|Gjs-CRITICAL|Clutter-CRITICAL' session.log; then
+if grep -Ei 'JS ERROR|GNOME Shell-CRITICAL|Gjs-CRITICAL|Clutter-CRITICAL|Cogl-CRITICAL|failed to (compile|link).*shader|shader.*compilation failed' session.log; then
     exit 1
 fi
 grep 'Stage test passed' session.log

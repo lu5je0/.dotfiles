@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {Stages, strip, thumbnail, hoverFrame, projection, interpolate, flightFrame, dragAnchor, dragFrame} from '../model.js';
+import {Stages, strip, thumbnail, cardRadius, hoverFrame, projection, interpolate, flightFrame, dragAnchor, dragFrame, pullFrame, pullOffset} from '../model.js';
 const app = w => w[0];
 
 test('the old group takes the selected slot, independent of tab-list order', () => {
@@ -61,6 +61,33 @@ test('clicking the wallpaper keeps the previous group first until restored', () 
     assert.equal(model.recent[0][0], a);
     model.sync([], null, app, false);
     assert.deepEqual(model.groups, []);
+});
+
+test('pre-minimized windows stay on cards even when the same app has focus', () => {
+    const a = {minimized: false};
+    const b = {minimized: true};
+    for (const windows of [[a, b], [b, a]]) {
+        const model = new Stages();
+        model.sync(windows, a, () => 'editor', true);
+        assert.deepEqual(model.active, [a]);
+        assert.deepEqual(model.recent, [[b]]);
+    }
+});
+
+test('minimize parks one member or the whole stage without opening another card', () => {
+    const model = new Stages();
+    model.sync(['a1', 'a2', 'b'], 'a1', app, true);
+    model.parkMinimized(['a1']);
+    assert.deepEqual(model.active, ['a2']);
+    assert.deepEqual(model.recent, [['a1'], ['b']]);
+    model.join('a1');
+    model.parkMinimized(['a1', 'a2']);
+    assert.equal(model.active, null);
+    assert.deepEqual(model.recent, [['a1', 'a2'], ['b']]);
+    model.sync(['b'], 'b', app, true);
+    model.parkMinimized(['b']);
+    assert.equal(model.active, null);
+    assert.deepEqual(model.recent, [['b']]);
 });
 
 test('pull one window out of a stack and return it to the same app', () => {
@@ -136,6 +163,18 @@ test('edge overlay has level edges, shared left alignment and natural window pro
     }
 });
 
+test('card corners follow the visible short edge across orientations and hover', () => {
+    const base = {width: 180, height: 130, y: 0};
+    const hover = hoverFrame(base);
+    const radius = cardRadius(base.width, base.height);
+    assert.ok(Math.abs(radius - 9.1) < 1e-6);
+    assert.equal(cardRadius(base.height, base.width), radius);
+    assert.ok(Math.abs(cardRadius(hover.width, hover.height) - radius * 1.04) < 1e-6);
+    assert.equal(cardRadius(64, 120), 7);
+    assert.equal(cardRadius(210, 160), 11);
+    assert.equal(cardRadius(10, 150), 5);
+});
+
 test('hover preserves the left midpoint and perspective without accumulating scale', () => {
     const layout = strip({x: -1280, y: 32, width: 1280, height: 768}, 3);
     const base = thumbnail(layout, 0, 0, {width: 860, height: 600});
@@ -175,6 +214,42 @@ test('the window turns in depth while its right edge keeps advancing', () => {
     assert.ok(Math.abs(mid.x - 150) < 15);
     assert.ok(Math.abs(mid.height - 441) < 20);
     assert.ok(Math.abs(mid.height / (1 + mid.tilt) - 314) < 15);
+});
+
+test('all press positions converge on the upper-left anchor and reverse to the original card', () => {
+    for (const flat of [true, false]) {
+        const layout = strip({x: -1280, y: 32, width: 1280, height: 768}, 3, flat);
+        const full = {x: -1000, y: 80, width: 900, height: 600, tilt: 0, horizon: 380};
+        const card = thumbnail(layout, 0, 0, full);
+        const offset = pullOffset(full);
+        assert.deepEqual(offset, {x: 48, y: 24});
+        const u = offset.x / full.width;
+        const v = offset.y / full.height;
+        for (const [pressU, pressV] of [[0, 0], [0.23, 0.89], [1, 0], [1, 1]]) {
+            const [startX, startY] = point(projection(card, 1, 1), pressU, pressV);
+            const at = t => {
+                const x = startX + layout.width * 1.5 * t;
+                const y = startY + t * 140;
+                const frame = pullFrame(full, card, x, y, {u, v, startX, startY}, layout);
+                if (t >= 1 / 3) {
+                    const [px, py] = point(projection(frame, 1, 1), u, v);
+                    assert.ok(Math.hypot(px - x, py - y) < 1e-6);
+                }
+                return frame;
+            };
+            const partial = at(0.15);
+            const widths = [0, 0.25, 0.5, 0.75, 1].map(t => at(t).width);
+            assert.ok(widths.every((w, i) => !i || w > widths[i - 1]));
+            assert.ok(widths[1] - widths[0] < widths[2] - widths[1]);
+            assert.ok(widths[4] - widths[3] < widths[3] - widths[2]);
+            assert.equal(at(1.5).width, full.width);
+            assert.equal(at(1.5).tilt, 0);
+            assert.deepEqual(at(0.15), partial);
+            assert.ok(Math.hypot(at(0).x - card.x, at(0).y - card.y) < 1e-6);
+            assert.equal(at(0.25).width, widths[1]);
+            assert.equal(at(-0.1).width, card.width);
+        }
+    }
 });
 
 test('dragging a title bar shrinks continuously to card size on either monitor', () => {
