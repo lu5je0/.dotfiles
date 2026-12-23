@@ -43,6 +43,16 @@ function box(x1, y1, x2, y2) {
     return new Clutter.ActorBox({x1, y1, x2, y2});
 }
 
+// A Wayland title bar can be a subsurface above the main buffer (e.g. kitty).
+// Keep the entire visible frame, including its negative local coordinates.
+function localFrame(actor) {
+    const win = actor.meta_window;
+    const frame = win.get_frame_rect();
+    const buffer = win.get_buffer_rect();
+    return {x: frame.x - buffer.x, y: frame.y - buffer.y,
+        width: frame.width, height: frame.height};
+}
+
 function makeTarget(context, width, height, scale) {
     // Clutter's generic offscreen effect rounds fractional scale up to an
     // integer. Use the stage view density to avoid resampling text twice.
@@ -57,17 +67,22 @@ function makeTarget(context, width, height, scale) {
     const pipeline = Cogl.Pipeline.new(context);
     pipeline.set_layer_texture(0, texture);
     pipeline.set_layer_wrap_mode(0, Cogl.PipelineWrapMode.CLAMP_TO_EDGE);
+    // Both passes sample the same full-resolution texture.
+    const content = pipeline.copy();
     pipeline.add_snippet(Cogl.Snippet.new(Cogl.SnippetHook.FRAGMENT, DECLARATIONS, FRAGMENT));
-    return {buffer, pipeline, width, height, scale, sw: pw / scale, sh: ph / scale};
+    return {buffer, pipeline, content, width, height, scale, sw: pw / scale, sh: ph / scale};
 }
 
 export const WindowEffect = GObject.registerClass({
-    GTypeName: 'Lu5je0WindowDecorationEffect',
+    GTypeName: 'Lu5je0WindowFrameEffect',
 }, class WindowEffect extends Clutter.Effect {
     vfunc_modify_paint_volume(volume) {
         const actor = this.get_actor();
-        if (actor && this.style?.strength)
-            volume.union_box(box(-MARGIN, -MARGIN, actor.width + MARGIN, actor.height + MARGIN));
+        if (actor) {
+            const {x, y, width, height} = localFrame(actor);
+            const pad = this.style?.strength ? MARGIN : 0;
+            volume.union_box(box(x - pad, y - pad, x + width + pad, y + height + pad));
+        }
         return true;
     }
 
@@ -87,7 +102,7 @@ export const WindowEffect = GObject.registerClass({
     }
 
     _draw(actor, node, paintContext, flags) {
-        const {width, height, meta_window: win} = actor;
+        const {x, y, width, height} = localFrame(actor);
         const views = actor.peek_stage_views() ?? [];
         const view = views.reduce((best, v) => !best || v.get_scale() > best.get_scale() ? v : best, null);
         const scale = view?.get_scale() ?? this.target?.scale ?? actor.get_resource_scale();
@@ -98,35 +113,50 @@ export const WindowEffect = GObject.registerClass({
         }
         const {buffer, pipeline, sw, sh} = this.target;
         const layout = view?.layout;
-        const phase = x => x - Math.floor(x * scale) / scale;
-        const dx = phase(actor.x - (layout?.x ?? 0));
-        const dy = phase(actor.y - (layout?.y ?? 0));
-        if (this.target.dx !== dx || this.target.dy !== dy) {
-            buffer.orthographic(-dx, -dy, sw - dx, sh - dy, -1, 1);
-            Object.assign(this.target, {dx, dy});
+        const phase = value => value - Math.floor(value * scale) / scale;
+        const dx = phase(actor.x + x - (layout?.x ?? 0));
+        const dy = phase(actor.y + y - (layout?.y ?? 0));
+        const left = x - dx;
+        const top = y - dy;
+        if (this.target.left !== left || this.target.top !== top) {
+            buffer.orthographic(left, top, left + sw, top + sh, -1, 1);
+            Object.assign(this.target, {left, top});
             dirty = true;
         }
-        const r = win.get_frame_rect();
-        const b = win.get_buffer_rect();
-        const cx = r.x - b.x + r.width / 2;
-        const cy = r.y - b.y + r.height / 2;
         const {radius, smoothing, strength} = this.style;
-        const focused = win.has_focus();
+        const focused = actor.meta_window.has_focus();
+        const opacity = actor.get_paint_opacity();
         const uniform = (name, values) =>
             pipeline.set_uniform_float(pipeline.get_uniform_location(name), values.length, 1, values);
         uniform('surface', [sw, sh]);
-        uniform('frame', [cx + dx, cy + dy, r.width / 2, r.height / 2]);
-        uniform('style', [Math.min(radius, r.width / 2, r.height / 2), 2 + 2 * smoothing,
+        uniform('frame', [width / 2 + dx, height / 2 + dy, width / 2, height / 2]);
+        uniform('style', [Math.min(radius, width / 2, height / 2), 2 + 2 * smoothing,
             strength * (focused ? 1 : 0.55), focused ? 8 : 4]);
-        uniform('opacity', [actor.get_paint_opacity() / 255]);
+        uniform('opacity', [opacity / 255]);
 
         const layer = dirty ? Clutter.LayerNode.new_to_framebuffer(buffer, pipeline)
             : Clutter.PipelineNode.new(pipeline);
         if (dirty)
             layer.add_child(Clutter.ActorNode.new(actor, 255));
         const pad = strength ? MARGIN : 0;
-        layer.add_texture_rectangle(box(-pad, -pad, width + pad, height + pad),
-            (dx - pad) / sw, (dy - pad) / sh, (width + dx + pad) / sw, (height + dy + pad) / sh);
+        const rect = (target, x1, y1, x2, y2) =>
+            target.add_texture_rectangle(box(x + x1, y + y1, x + x2, y + y2),
+                (dx + x1) / sw, (dy + y1) / sh, (dx + x2) / sw, (dy + y2) / sh);
+        // Leave the antialiasing fringe and all corners in the decorated border.
+        const inset = radius + 2;
+        const right = width - inset;
+        const bottom = height - inset;
         node.add_child(layer);
+        if (opacity !== 255 || right <= inset || bottom <= inset) {
+            rect(layer, -pad, -pad, width + pad, height + pad);
+            return;
+        }
+        rect(layer, -pad, -pad, width + pad, inset);
+        rect(layer, -pad, bottom, width + pad, height + pad);
+        rect(layer, -pad, inset, inset, bottom);
+        rect(layer, right, inset, width + pad, bottom);
+        const content = Clutter.PipelineNode.new(this.target.content);
+        rect(content, inset, inset, right, bottom);
+        node.add_child(content);
     }
 });

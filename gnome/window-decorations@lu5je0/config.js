@@ -10,7 +10,7 @@ export function getWindowIdentifiers(win) {
         .filter(Boolean))];
 }
 
-let rules = [];
+let rules = null;
 let monitor = null;
 let timeoutId = 0;
 let service = null;
@@ -32,24 +32,23 @@ export function startRuleConfig(dir, onChanged) {
     });
     service.export(Gio.DBus.session, '/org/gnome/Shell/Extensions/WindowDecorations');
     const path = GLib.build_filenamev([
-        GLib.get_home_dir(), '.dotfiles', 'nix', 'nixos', 'pkgs', 'window-decorations', 'config.json',
+        GLib.get_home_dir(), '.dotfiles', 'gnome', 'window-decorations@lu5je0', 'config.json',
     ]);
     const file = Gio.File.new_for_path(path);
     const bundled = dir.get_child('config.json');
-    rules = parseRules(bundled.query_exists(null)
-        ? new TextDecoder().decode(bundled.load_contents(null)[1])
-        : '{"rules":[{"match":["*"],"radius":16}]}');
-    const reload = () => {
+    const read = source => parseRules(new TextDecoder().decode(source.load_contents(null)[1]));
+    const defaults = () => bundled.query_exists(null) ? read(bundled) : parseRules('{"rules":[]}');
+    const load = previous => {
+        if (!file.query_exists(null))
+            return defaults();
         try {
-            const [, contents] = file.load_contents(null);
-            rules = parseRules(new TextDecoder().decode(contents));
-            onChanged();
+            return read(file);
         } catch (error) {
             console.warn(`[WindowDecorations] ${path}: ${String(error)}. Keeping last valid rules.`);
+            return previous ?? defaults();
         }
     };
-    if (file.query_exists(null))
-        reload();
+    rules = load(null);
     if (!file.get_parent().query_exists(null))
         return;
     try {
@@ -59,7 +58,8 @@ export function startRuleConfig(dir, onChanged) {
             if (timeoutId) GLib.source_remove(timeoutId);
             timeoutId = GLib.timeout_add(GLib.PRIORITY_DEFAULT, 200, () => {
                 timeoutId = 0;
-                reload();
+                rules = load(rules);
+                onChanged();
                 return GLib.SOURCE_REMOVE;
             });
         });
@@ -75,5 +75,5 @@ export function stopRuleConfig() {
     monitor = null;
     if (timeoutId) GLib.source_remove(timeoutId);
     timeoutId = 0;
-    rules = [];
+    rules = null;
 }

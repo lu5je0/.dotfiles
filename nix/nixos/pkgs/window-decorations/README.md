@@ -7,16 +7,19 @@ GNOME Shell 51 扩展 `window-decorations@lu5je0` 的源码和测试在
 ## 按应用配置
 
 `window-decorations apps` 列出窗口和应用标识。编辑
-`~/.dotfiles/nix/nixos/pkgs/window-decorations/config.json` 后，已打开的窗口自动应用新规则。
-扩展还携带构建时的配置副本。加载失败时保留上一份有效规则，并在 GNOME Shell 日志中提示。
+`~/.dotfiles/gnome/window-decorations@lu5je0/config.json` 后，已打开的窗口自动应用新规则。
+扩展优先读取 dotfiles 中的配置。文件不存在时使用构建时打包的副本。
+保存的规则无效时保留上一份有效规则，并在 GNOME Shell 日志中提示。
 
+未最大化时按白名单生效。在 `rules` 中为需要装饰的应用添加 `match` 标识数组。
 匹配忽略大小写和 `.desktop` 后缀。第一条匹配规则生效，包括禁用的规则。
-`match` 是非空标识数组，单独的 `"*"` 匹配任意应用。将专用规则写在通用规则之前。
-没有匹配规则的窗口不添加效果。桌面图标、菜单、工具提示和弹出窗口不处理。
+Codex 在 Linux 上也使用 `chatgpt` 标识。`"*"` 会匹配任意应用，白名单中应使用具体标识。
+最大化时所有应用窗口默认使用 12px 圆角。没有匹配规则或匹配规则已禁用时，最大化窗口使用 `defaults`，还原后移除效果。
+真正全屏不会触发最大化规则。桌面图标、菜单、工具提示和弹出窗口不处理。
 
 | 字段 | 含义 |
 | --- | --- |
-| `enabled` | 为 false 时停用该规则的装饰 |
+| `enabled` | 为 false 时停用该规则，最大化时改用默认值 |
 | `corners` | 是否裁切圆角 |
 | `radius` | 半径，0 至 50 的整数，单位为逻辑像素 |
 | `smoothing` | 圆角平滑程度，0 为圆弧，1 接近方圆形 |

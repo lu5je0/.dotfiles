@@ -1,8 +1,36 @@
 import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
 import {test} from 'node:test';
 import {decoration, parseRules, selectRule} from '../rules.js';
 
-test('desktop IDs are case insensitive; unlisted applications bypass the effect', () => {
+test('all configured apps and maximized unlisted windows use the same 12px radius', () => {
+    const rules = parseRules(readFileSync(new URL('../config.json', import.meta.url), 'utf8'));
+    for (const id of ['chatgpt.desktop', 'Codex', 'antigravity', 'PeaZip', '2048']) {
+        const rule = selectRule(rules, [id]);
+        assert.equal(decoration(rule, false, false).radius, 12);
+        assert.equal(decoration(rule, true, false).radius, 12);
+    }
+    for (const ids of [['unlisted.desktop'], []]) {
+        const rule = selectRule(rules, ids);
+        assert.equal(rule, null);
+        assert.equal(decoration(rule, false, false, rules.defaults), null);
+        assert.deepEqual(decoration(rule, true, false, rules.defaults),
+            {radius: 12, smoothing: 0.25, strength: 0});
+        assert.equal(decoration(rule, true, true, rules.defaults), null);
+    }
+});
+
+test('maximizing without an enabled rule uses the current defaults, even with an empty list', () => {
+    for (const rules of [[], [{match: ['editor'], enabled: false}]]) {
+        const config = parseRules(JSON.stringify({defaults: {radius: 17, smoothing: 0.5}, rules}));
+        const rule = selectRule(config, ['editor']);
+        assert.deepEqual(decoration(rule, true, false, config.defaults),
+            {radius: 17, smoothing: 0.5, strength: 0});
+        assert.equal(decoration(rule, false, false, config.defaults), null);
+    }
+});
+
+test('desktop IDs are case insensitive; unlisted applications have no matching rule', () => {
     const rules = parseRules(JSON.stringify({rules: [{match: ['Codex.desktop'], radius: 6}]}));
     assert.equal(selectRule(rules, ['codex'])?.radius, 6);
     assert.equal(selectRule(rules, ['kitty']), null);
@@ -23,7 +51,7 @@ test('per-app values inherit defaults independently; first disabled match blocks
 });
 
 test('corners and shadow may be configured separately, with zero shadow allocating no shadow', () => {
-    const [rule] = parseRules(JSON.stringify({rules: [{match: ['editor'], corners: true, radius: 5, shadowStrength: 0}]}));
+    const {rules: [rule]} = parseRules(JSON.stringify({rules: [{match: ['editor'], corners: true, radius: 5, shadowStrength: 0}]}));
     assert.deepEqual(decoration(rule, false, false), {radius: 5, smoothing: 0.25, strength: 0});
     assert.equal(decoration({...rule, corners: false}, false, false), null);
 });
@@ -37,7 +65,7 @@ test('reject invalid rules instead of silently broadening the affected applicati
     ]) assert.throws(() => parseRules(JSON.stringify({rules: [entry]})));
     assert.throws(() => parseRules('{'));
     assert.throws(() => parseRules(JSON.stringify({default: {}, rules: []})));
-    assert.equal(parseRules(JSON.stringify({rules: []})).length, 0);
+    assert.equal(parseRules(JSON.stringify({rules: []})).rules.length, 0);
 });
 
 test('maximized apps retain rounded corners without shadow and fullscreen is independent', () => {
@@ -49,5 +77,5 @@ test('maximized apps retain rounded corners without shadow and fullscreen is ind
     assert.equal(decoration(files, true, true), null);
     assert.equal(decoration({...files, fullscreen: true}, true, true).radius, 16);
     assert.equal(decoration(selectRule(rules, ['terminal']), true, false), null);
-    assert.equal(decoration(null, true, false), null);
+    assert.deepEqual(decoration(null, true, false), {radius: 12, smoothing: 0.25, strength: 0});
 });

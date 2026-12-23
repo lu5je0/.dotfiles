@@ -10,10 +10,15 @@ export XDG_CONFIG_HOME="$work/config" XDG_STATE_HOME="$work/state" XDG_CACHE_HOM
 export XDG_SESSION_TYPE=wayland XDG_CURRENT_DESKTOP=GNOME GSETTINGS_BACKEND=keyfile
 export GTK_A11Y=none GSK_RENDERER=cairo DECORATION_TEST_ROOT="$work"
 mkdir -m 700 "$XDG_RUNTIME_DIR"
-mkdir -p "$HOME/.dotfiles/nix/nixos/pkgs/window-decorations"
+config="$HOME/.dotfiles/gnome/window-decorations@lu5je0"
+mkdir -p "$config"
+echo '{"rules":[{"match":["*"],"radius":23}]}' > "$config/config.json"
 gnome-extensions pack --out-dir="$work" --extra-source=effect.js --extra-source=config.js \
-    --extra-source=rules.js "$tests/.."
+    --extra-source=rules.js --extra-source=config.json "$tests/.."
 gnome-extensions install "$work/window-decorations@lu5je0.shell-extension.zip"
+bundled="$XDG_DATA_HOME/gnome-shell/extensions/window-decorations@lu5je0/config.json"
+cmp "$tests/../config.json" "$bundled"
+echo '{"rules":[{"match":["*"],"radius":12}]}' > "$bundled"
 driver="$XDG_DATA_HOME/gnome-shell/extensions/decoration-test@local"
 mkdir -p "$driver"
 cp "$tests/session.js" "$driver/extension.js"
@@ -34,6 +39,12 @@ done
 test -e ready
 gnome-text-editor --new-window &
 for i in {1..220}; do
+    if [ -e terminal ]; then
+        mv terminal started
+        kitty -c NONE -o linux_display_server=wayland -o native_titlebar_tabs=yes \
+            -o remember_window_size=no -o initial_window_width=720 -o initial_window_height=420 \
+            -o confirm_os_window_close=0 sleep 20 &
+    fi
     if [ -e result ]; then grep -qx PASS result; exit; fi
     sleep 0.1
 done

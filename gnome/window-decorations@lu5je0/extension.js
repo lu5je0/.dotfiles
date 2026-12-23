@@ -43,8 +43,9 @@ export default class WindowDecorations extends Extension {
         const {win} = state;
         const eligible = TYPES.includes(win.get_window_type()) && !win.customJS_ding?.desktopWindow &&
             win.get_gtk_application_id() !== 'com.desktop.ding' && !win.is_override_redirect();
-        const rule = eligible && selectRule(currentRules(), getWindowIdentifiers(win));
-        const style = decoration(rule, win.is_maximized(), win.is_fullscreen());
+        const config = currentRules();
+        const style = eligible && decoration(selectRule(config, getWindowIdentifiers(win)),
+            win.is_maximized(), win.is_fullscreen(), config.defaults);
         if (!style) {
             if (state.effect)
                 actor.remove_effect(state.effect);

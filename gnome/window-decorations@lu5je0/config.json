@@ -1,7 +1,7 @@
 {
   "defaults": {
     "corners": true,
-    "radius": 6,
+    "radius": 12,
     "smoothing": 0.25,
     "shadow": true,
     "shadowStrength": 100,
@@ -24,10 +24,6 @@
     {
       "match": ["2048"],
       "enabled": true
-    },
-    {
-      "match": ["*"],
-      "radius": 16
     }
   ]
 }

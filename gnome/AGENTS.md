@@ -168,9 +168,10 @@ Dash to Dock 从全屏恢复显示时仅在主题变动后重建图标，避免�
 
 ## 窗口圆角和阴影
 
-`window-decorations@lu5je0/` 支持 GNOME Shell 51。普通窗口按焦点绘制阴影，最大化保留圆角，真正全屏默认不处理。
+`window-decorations@lu5je0/` 支持 GNOME Shell 51。未最大化时仅为白名单应用添加圆角和焦点阴影。最大化时所有普通应用窗口默认使用 12px 圆角，不绘制阴影。真正全屏默认不处理。
 渲染时按显示器的实际缩放和窗口原点对齐物理像素。调整渲染代码后，在分数缩放下对比启用和停用时的文字清晰度。
-规则和命令行工具在 `nix/nixos/pkgs/window-decorations/`，配置方法见该目录的 README。
+优先读取并监听 `~/.dotfiles/gnome/window-decorations@lu5je0/config.json`，文件不存在时使用扩展内的配置副本。
+命令行工具和配置说明见 `nix/nixos/pkgs/window-decorations/`。
 运行 `node gnome/window-decorations@lu5je0/tests/rules.test.mjs` 和 `bash gnome/window-decorations@lu5je0/tests/session.sh` 验证规则及真实窗口生命周期。
 
 ## 台前调度
