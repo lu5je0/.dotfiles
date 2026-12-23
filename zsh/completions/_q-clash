@@ -1,0 +1,5 @@
+#compdef q-clash
+
+_arguments -s \
+  '(-h --help)'{-h,--help}'[显示帮助]' \
+  '1:子命令:((status\:输出控制器和策略组状态))'
