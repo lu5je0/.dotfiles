@@ -88,9 +88,9 @@ export default class StageTest extends Extension {
         const view = ext._views.get(0);
         const preview = view.previews.get(calc);
         const mode = Clutter.AnimationMode;
-        check(preview.timeline?.get_progress_mode() === mode.EASE_OUT_EXPO &&
-            preview.timeline.get_duration() === 460 && preview.frame.tilt > preview.target.tilt,
-            'parking turns and decelerates exponentially');
+        check(preview.timeline?.get_duration() === 520 && preview.frame.tilt > preview.target.tilt &&
+            preview.flight.phase > 0.2 && preview.flight.phase < 0.65,
+            'parking accelerates into the turn before settling');
         check(view.buttons[0].get_first_child().get_transition('opacity')?.get_progress_mode() === mode.EASE_OUT_CUBIC,
             'badge fades in with easing');
         const parking = preview.timeline;
@@ -386,7 +386,16 @@ export default class StageTest extends Extension {
         await move(145, 235, 180);
         const midway = ext._moving?.preview?.frame.width;
         check(midway > view.layout.width && midway < before.width, 'title drag shrinks before release');
+        check(ext._moving.preview.frame.tilt === 0, 'first part of the shrink stays flat');
         checkAnchor('midway');
+        await move(123, 235, 120);
+        const turning = ext._moving.preview.frame;
+        check(turning.width < midway && turning.tilt > 0 && turning.tilt < 0.145,
+            'title drag gradually turns near the strip');
+        checkAnchor('while turning');
+        await move(145, 235, 120);
+        check(ext._moving.preview.frame.tilt === 0 && ext._moving.preview.frame.width === midway,
+            'reversing the title drag retraces the flat frame');
         await move(grabX, grabY, 200);
         check(!ext._moving?.preview && notes.get_compositor_private().opacity === 255,
             'pulling back restores the real window while still dragging');
@@ -422,11 +431,26 @@ export default class StageTest extends Extension {
         const source = calc.get_compositor_private();
         const destination = calc.get_buffer_rect();
         let painted = false;
+        let sample = null;
+        let travel = null;
         let conflict = false;
         const paintId = global.stage.connect('before-paint', () => {
             if (calc.minimized || !dockView.previews.has(calc))
                 return;
             painted = true;
+            const incoming = dockView.previews.get(calc);
+            const outgoing = dockView.previews.get(notes);
+            if (!travel && incoming.flight && outgoing?.flight) {
+                const ms = incoming.timeline.get_elapsed_time();
+                const enter = incoming.flight.phase;
+                const park = 1 - outgoing.flight.phase;
+                if (sample && sample.ms < 100 && ms >= 100) {
+                    const t = (100 - sample.ms) / (ms - sample.ms);
+                    travel = [sample.enter + (enter - sample.enter) * t,
+                        sample.park + (park - sample.park) * t];
+                }
+                sample = {ms, enter, park};
+            }
             conflict ||= source.opacity !== 0 || source.scale_x !== 1 || source.scale_y !== 1 ||
                 source.x !== destination.x || source.y !== destination.y;
         });
@@ -437,6 +461,9 @@ export default class StageTest extends Extension {
             incomingCard.flight.full.y === destination.y, 'Dock activation expands toward the real window');
         await sleep(500);
         global.stage.disconnect(paintId);
+        check(travel && Math.abs(travel[0] - 0.525) < 0.02 &&
+            Math.abs(travel[1] - 0.459) < 0.02 && travel[0] > travel[1],
+            'expansion leads parking at the measured 100 ms mark');
         check(painted && !conflict, 'no native restore animation or first-frame flash during Dock activation');
         check(source.opacity === 255 && !dockView.previews.has(calc) && global.display.focus_window === calc,
             'Dock activation returns visibility and focus to the source');
@@ -612,7 +639,7 @@ export default class StageTest extends Extension {
         const parked = reopened.model.recent;
         foreground.minimize();
         await sleep(160);
-        check(reopened.previews.get(foreground)?.timeline?.get_progress_mode() === mode.EASE_OUT_EXPO &&
+        check(reopened.previews.get(foreground)?.timeline?.get_duration() === 520 &&
             reopened.previews.get(foreground).flight && !reopened.model.active &&
             parked.every(group => group[0].minimized && !reopened.previews.get(group[0])?.incoming),
             'manual minimize flies to the strip without opening another card');

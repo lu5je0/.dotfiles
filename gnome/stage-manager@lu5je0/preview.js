@@ -3,12 +3,13 @@ import Cogl from 'gi://Cogl';
 import Graphene from 'gi://Graphene';
 import St from 'gi://St';
 
-import {cardRadius, flightFrame, hoverFrame, interpolate, projection, pullFrame, pullOffset} from './model.js';
+import {FLIGHT_MS, cardRadius, flightFrame, flightProgress, hoverFrame, interpolate,
+    projection, pullFrame, pullOffset} from './model.js';
 
 const Mode = Clutter.AnimationMode;
 export const Motion = {
-    park: {duration: 460, mode: Mode.EASE_OUT_EXPO},
-    enter: {duration: 480, mode: Mode.EASE_OUT_QUART},
+    park: {duration: FLIGHT_MS, mode: Mode.LINEAR},
+    enter: {duration: FLIGHT_MS, mode: Mode.LINEAR},
     rearrange: {duration: 220, mode: Mode.EASE_OUT_CUBIC},
     reveal: {duration: 240, mode: Mode.EASE_OUT_QUART},
     hide: {duration: 190, mode: Mode.EASE_IN_OUT_CUBIC},
@@ -188,7 +189,10 @@ export class Preview {
         const phase = previous?.phase ?? (entering ? 0 : 1);
         const full = previous?.full ?? bounds(this.source);
         this._stop();
-        const draw = progress => {
+        const draw = t => {
+            // The flight clock is linear so hover retargeting reuses the same
+            // timestamp without applying Clutter easing to the spring twice.
+            const progress = flying ? flightProgress(t * motion.duration, entering) : t;
             const base = interpolate(start, this.flight?.target ?? target, progress);
             if (flying) {
                 this.flight.base = base;
@@ -241,7 +245,8 @@ export class Preview {
         if (this.target && Object.keys(target).every(k => target[k] === this.target[k]))
             return;
         this.target = target;
-        this.shade.ease({opacity: this.hovered || !target.tilt ? 0 : 255, ...motion});
+        this.shade.ease({opacity: this.hovered || !target.tilt ? 0 : 255, ...motion,
+            mode: motion === Motion.park ? Mode.EASE_OUT_EXPO : motion.mode});
         this.settle(motion);
     }
 

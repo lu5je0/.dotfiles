@@ -174,8 +174,11 @@ export function dragAnchor(initial, moved, x, y) {
     return {u, v, startX: initial.x + u * initial.width};
 }
 
-function anchoredFrame(from, to, t, x, y, {u, v}) {
-    const frame = interpolate(from, to, t * t * (3 - 2 * t));
+function smoothstep(t) {
+    return t * t * (3 - 2 * t);
+}
+
+function anchoredFrame(frame, x, y, {u, v}) {
     // Invert the perspective transform so the grabbed pixel stays under
     // the pointer, even when the window extends beyond the monitor.
     const depth = u * frame.tilt;
@@ -190,11 +193,11 @@ export function pullOffset(rect) {
 
 export function pullFrame(full, card, x, y, anchor, layout) {
     const t = Math.max(0, Math.min(1, (x - anchor.startX) / (layout.width * 1.5)));
-    const frame = anchoredFrame(card, full, t, x, y, anchor);
+    const frame = anchoredFrame(interpolate(card, full, smoothstep(t)), x, y, anchor);
     // Ease from the pressed spot to the title bar during the first half
     // strip width. Reversing the drag retraces the same path to the card.
     const p = Math.min(1, t * 3);
-    const blend = p * p * (3 - 2 * p);
+    const blend = smoothstep(p);
     const left = card.x + x - anchor.startX;
     const top = card.y + y - anchor.startY;
     frame.x = left + (frame.x - left) * blend;
@@ -202,12 +205,56 @@ export function pullFrame(full, card, x, y, anchor, layout) {
     return frame;
 }
 
+// The measured title-bar drag has nearly constant scale velocity between
+// a short acceleration and a longer deceleration. Integrate both ramps.
+function dragProgress(t) {
+    const start = 0.06;
+    const end = 0.16;
+    const distance = 1 - (start + end) / 2;
+    if (t < start)
+        return t * t / (2 * start * distance);
+    if (t > 1 - end)
+        return 1 - (1 - t) ** 2 / (2 * end * distance);
+    return (t - start / 2) / distance;
+}
+
 export function dragFrame(full, card, x, y, anchor, layout) {
     // Keep the trigger near the strip even for very wide windows.
     const begin = Math.min(anchor.startX, layout.x + layout.width * 1.5);
-    const end = Math.min(begin - 1, layout.x + layout.width * 0.35);
+    const end = layout.x + (begin - layout.x) / 2;
+    if (begin <= end || x >= begin)
+        return null;
     const t = Math.max(0, Math.min(1, (begin - x) / (begin - end)));
-    return t === 0 ? null : anchoredFrame(full, card, t, x, y, anchor);
+    const frame = interpolate(full, card, dragProgress(t));
+    // Kitty stayed flat until its height fell from 694 to about 235 px.
+    // Turn and foreshorten together, then invert the final projection.
+    const turn = smoothstep(Math.max(0, Math.min(1, (t - 0.74) / 0.22)));
+    frame.tilt = card.tilt * turn;
+    const flatWidth = full.width * frame.height / full.height;
+    frame.width = flatWidth + (frame.width - flatWidth) * turn;
+    return anchoredFrame(frame, x, y, anchor);
+}
+
+// Fit the right edge, which is independent of the perspective bend. The
+// expansion is critically damped. Parking accelerates a little more slowly.
+export const FLIGHT_MS = 520;
+
+function spring(entering, seconds) {
+    if (entering) {
+        const t = 17.57 * seconds;
+        return 1 - (1 + t) * Math.exp(-t);
+    }
+    const angle = 4 * seconds;
+    return 1 - Math.exp(-14.6 * seconds) * (Math.cos(angle) + 3.65 * Math.sin(angle));
+}
+
+// Normalize the truncated tail so the last frame hits the destination exactly.
+const enterEnd = spring(true, FLIGHT_MS / 1000);
+const parkEnd = spring(false, FLIGHT_MS / 1000);
+
+export function flightProgress(elapsedMs, entering) {
+    const seconds = Math.max(0, Math.min(FLIGHT_MS, elapsedMs)) / 1000;
+    return spring(entering, seconds) / (entering ? enterEnd : parkEnd);
 }
 
 // The right edge follows the easing curve. The left edge swings inward as

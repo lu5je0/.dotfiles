@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {Stages, strip, thumbnail, cardRadius, hoverFrame, projection, interpolate, flightFrame, dragAnchor, dragFrame, pullFrame, pullOffset} from '../model.js';
+import {FLIGHT_MS, Stages, strip, thumbnail, cardRadius, hoverFrame, projection, interpolate,
+    flightFrame, flightProgress, dragAnchor, dragFrame, pullFrame, pullOffset} from '../model.js';
 const app = w => w[0];
 
 test('the old group takes the selected slot, independent of tab-list order', () => {
@@ -198,6 +199,25 @@ test('animation endpoints and reversing in flight preserve the projected frame',
         assert.ok(Math.abs(interpolate(middle, full, 1)[k] - full[k]) < 1e-6);
 });
 
+test('right-edge travel follows the recorded macOS switch in both directions', () => {
+    // Median of five switches. The expanding window occludes the other
+    // right edge between 100 and 283 ms.
+    for (const [ms, enter, park] of [
+        [17, 0.035, 0.027], [50, 0.221, 0.176], [100, 0.525, 0.459],
+        [150, 0.740], [200, 0.865], [300, 0.967, 0.954], [400, 0.993, 0.988],
+    ]) {
+        assert.ok(Math.abs(flightProgress(ms, true) - enter) < 0.006);
+        if (park !== undefined)
+            assert.ok(Math.abs(flightProgress(ms, false) - park) < 0.006);
+    }
+    for (const entering of [false, true]) {
+        assert.equal(flightProgress(0, entering), 0);
+        for (let ms = 1; ms <= FLIGHT_MS; ms++)
+            assert.ok(flightProgress(ms, entering) > flightProgress(ms - 1, entering));
+        assert.equal(flightProgress(FLIGHT_MS + 10, entering), 1);
+    }
+});
+
 test('the window turns in depth while its right edge keeps advancing', () => {
     const full = {x: 51, y: 20, width: 1177, height: 700, tilt: 0, horizon: 370};
     const card = thumbnail(strip({x: 0, y: 20, width: 1280, height: 700}, 2), 0, 0, full);
@@ -277,6 +297,24 @@ test('dragging a title bar shrinks continuously to card size on either monitor',
     }
 });
 
+test('title drag stays flat through most of the shrink before turning into a card', () => {
+    const layout = strip({x: 0, y: 0, width: 1440, height: 900}, 4);
+    const full = {x: 261, y: 93, width: 990, height: 723, tilt: 0, horizon: 455};
+    const card = thumbnail(layout, 0, 0, full);
+    const anchor = dragAnchor(full, full, 837, 108);
+    const at = t => dragFrame(full, card, layout.width * 1.5 * (1 - t / 2), 205, anchor, layout);
+    const flat = at(0.74);
+    assert.equal(flat.tilt, 0);
+    assert.ok(Math.abs(flat.width / flat.height - full.width / full.height) < 1e-6);
+    assert.ok(Math.abs(flat.height / full.height - 235 / 694) < 0.04);
+    const turning = at(0.85);
+    assert.ok(turning.tilt > 0 && turning.tilt < card.tilt);
+    assert.ok(turning.width / turning.height < full.width / full.height);
+    assert.equal(at(1).tilt, card.tilt);
+    assert.deepEqual(at(0.85), turning);
+    assert.deepEqual(at(0.74), flat);
+});
+
 test('the same source pixel stays under the pointer through shrink, tilt and reversal', () => {
     const full = {x: -1040, y: 85, width: 840, height: 540, tilt: 0, horizon: 355};
     const layout = strip({x: -1280, y: 32, width: 1280, height: 768}, 4);
@@ -286,7 +324,7 @@ test('the same source pixel stays under the pointer through shrink, tilt and rev
             const moved = {...full, x: full.x - 30, y: full.y + 12};
             const anchor = dragAnchor(full, moved, moved.x + dx, moved.y + dy);
             assert.equal(anchor.startX, full.x + dx);
-            for (const offset of [210, 155, 80, 0, 50, 160, 210]) {
+            for (const offset of [210, 155, 123, 80, 0, 50, 123, 160, 210]) {
                 const x = layout.x + offset;
                 const y = 260 + offset;
                 const frame = dragFrame(full, card, x, y, anchor, layout);
