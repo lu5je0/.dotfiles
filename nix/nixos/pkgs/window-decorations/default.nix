@@ -1,61 +1,45 @@
 {
   lib,
-  buildNpmPackage,
-  fetchzip,
-  glib,
+  stdenvNoCC,
+  nodejs,
 }:
 
-buildNpmPackage {
+let
+  uuid = "window-decorations@lu5je0";
+in
+stdenvNoCC.mkDerivation {
   pname = "gnome-shell-extension-window-decorations";
-  version = "0.1.3";
-
-  # 按实际分数缩放密度渲染，避免 GLSLEffect 整数离屏缩放导致文字模糊。
-  # 应用规则直接读取 ~/.dotfiles/nix/nixos/pkgs/window-decorations/config.json，保存后热更新。
-  src = fetchzip {
-    url = "https://codeload.github.com/sssxks/smooth-shell-corners/tar.gz/b8e3aaa8240b2e9ccadf25d421eca2384ea503dc";
-    extension = "tar.gz";
-    hash = "sha256-ncBkyjZco2BUJ/yWJeyziPKbGtpXnykt2ioZ5nVmTNU=";
-  };
-  npmDepsHash = "sha256-DTEALGyR+pkCfYaa2R87GSXggZP60Ew3n6c2FNq6CFI=";
-  npmFlags = [ "--ignore-scripts" ];
-  dontNpmInstall = true;
-  nativeBuildInputs = [ glib ];
-  patches = [
-    ./per-app-rules.patch
-    ./gnome-51.patch
-  ];
-  postPatch = ''
-    cp ${./app-rules.ts} src/settings/app-rules.ts
-    cp ${./rule-config.ts} src/settings/rule-config.ts
-    cp ${./app-rules.test.mjs} tests/unit/app-rules.test.mjs
-  '';
-
-  buildPhase = ''
-    runHook preBuild
-    npm run build
-    runHook postBuild
-  '';
-
+  version = "1";
+  src = lib.cleanSource (../../../../gnome + "/${uuid}");
+  dontBuild = true;
   doCheck = true;
+  nativeCheckInputs = [ nodejs ];
+
   checkPhase = ''
     runHook preCheck
-    node --test tests/unit/*.test.mjs
+    for file in *.js; do
+      node --check "$file"
+    done
+    node --test tests/*.test.mjs
+    node --input-type=module -e "import {parseRules} from './rules.js';
+      import {readFileSync} from 'node:fs';
+      parseRules(readFileSync('${./config.json}', 'utf8'))"
     runHook postCheck
   '';
 
   installPhase = ''
     runHook preInstall
-    mkdir -p "$out/share/gnome-shell/extensions"
-    cp -r dist "$out/share/gnome-shell/extensions/smooth-shell-corners@xks"
+    dest="$out/share/gnome-shell/extensions/${uuid}"
+    mkdir -p "$dest"
+    cp *.js metadata.json "$dest/"
+    install -m644 ${./config.json} "$dest/config.json"
     install -Dm755 ${./window-decorations.sh} "$out/bin/window-decorations"
     runHook postInstall
   '';
 
-  passthru.extensionUuid = "smooth-shell-corners@xks";
+  passthru.extensionUuid = uuid;
   meta = {
-    description = "Per-application window corners and shadows on GNOME Wayland";
-    homepage = "https://github.com/sssxks/smooth-shell-corners";
-    license = lib.licenses.gpl3Plus;
+    description = "Rounded windows and focus-sensitive shadows for GNOME Shell";
     mainProgram = "window-decorations";
     platforms = lib.platforms.linux;
   };

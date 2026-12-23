@@ -166,6 +166,13 @@ Mark Shot 由 NixOS desktop 配置安装，包定义在 `nix/nixos/pkgs/mark-sho
 该扩展跳过截图覆盖窗口的 GNOME 窗口动画，并将其从任务栏窗口列表中隐藏，避免 Dash to Dock 临时插入图标。
 Dash to Dock 从全屏恢复显示时仅在主题变动后重建图标，避免图标容器宽度短暂变化。
 
+## 窗口圆角和阴影
+
+`window-decorations@lu5je0/` 支持 GNOME Shell 51。普通窗口按焦点绘制阴影，最大化保留圆角，真正全屏默认不处理。
+渲染时按显示器的实际缩放和窗口原点对齐物理像素。调整渲染代码后，在分数缩放下对比启用和停用时的文字清晰度。
+规则和命令行工具在 `nix/nixos/pkgs/window-decorations/`，配置方法见该目录的 README。
+运行 `node gnome/window-decorations@lu5je0/tests/rules.test.mjs` 和 `bash gnome/window-decorations@lu5je0/tests/session.sh` 验证规则及真实窗口生命周期。
+
 ## 台前调度
 
 `stage-manager@lu5je0/` 支持 GNOME Shell 51。NixOS desktop 安装扩展，快速设置里的「台前调度」默认开启。

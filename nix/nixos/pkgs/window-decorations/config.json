@@ -5,7 +5,7 @@
     "smoothing": 0.25,
     "shadow": true,
     "shadowStrength": 100,
-    "maximized": false,
+    "maximized": true,
     "fullscreen": false
   },
   "rules": [
@@ -24,6 +24,10 @@
     {
       "match": ["2048"],
       "enabled": true
+    },
+    {
+      "match": ["*"],
+      "radius": 16
     }
   ]
 }

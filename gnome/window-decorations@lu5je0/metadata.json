@@ -1,0 +1,7 @@
+{
+  "uuid": "window-decorations@lu5je0",
+  "name": "Window Decorations",
+  "description": "窗口圆角与阴影。支持按应用调整和最大化圆角。",
+  "shell-version": ["51"],
+  "version": 1
+}

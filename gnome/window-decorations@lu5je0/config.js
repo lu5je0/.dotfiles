@@ -1,17 +1,24 @@
 import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
-import {parseRules, type AppRule} from './app-rules.js';
-import {getWindowIdentifiers} from '../shell/window-filter.js';
+import Shell from 'gi://Shell';
+import {parseRules} from './rules.js';
 
-let rules: AppRule[] = [];
-let monitor: Gio.FileMonitor | null = null;
+export function getWindowIdentifiers(win) {
+    const app = Shell.WindowTracker.get_default().get_window_app(win);
+    return [...new Set([win.get_wm_class_instance(), win.get_wm_class(),
+        win.get_gtk_application_id(), win.get_sandboxed_app_id?.(), app?.get_id(), app?.get_name()]
+        .filter(Boolean))];
+}
+
+let rules = [];
+let monitor = null;
 let timeoutId = 0;
-let service: Gio.DBusExportedObject | null = null;
+let service = null;
 
-export function currentRules(): AppRule[] { return rules; }
+export function currentRules() { return rules; }
 
 /** Watch the rules directory so atomic saves also reload. */
-export function startRuleConfig(onChanged: () => void): void {
+export function startRuleConfig(dir, onChanged) {
     stopRuleConfig();
     service = Gio.DBusExportedObject.wrapJSObject(`<node>
       <interface name="org.gnome.Shell.Extensions.WindowDecorations">
@@ -19,7 +26,7 @@ export function startRuleConfig(onChanged: () => void): void {
       </interface>
     </node>`, {
         ListApps: () => JSON.stringify(global.get_window_actors().flatMap(actor => {
-            const win = actor.metaWindow;
+            const win = actor.meta_window;
             return win ? [{title: win.title, identifiers: getWindowIdentifiers(win)}] : [];
         })),
     });
@@ -28,18 +35,25 @@ export function startRuleConfig(onChanged: () => void): void {
         GLib.get_home_dir(), '.dotfiles', 'nix', 'nixos', 'pkgs', 'window-decorations', 'config.json',
     ]);
     const file = Gio.File.new_for_path(path);
+    const bundled = dir.get_child('config.json');
+    rules = parseRules(bundled.query_exists(null)
+        ? new TextDecoder().decode(bundled.load_contents(null)[1])
+        : '{"rules":[{"match":["*"],"radius":16}]}');
     const reload = () => {
         try {
             const [, contents] = file.load_contents(null);
             rules = parseRules(new TextDecoder().decode(contents));
             onChanged();
         } catch (error) {
-            console.error(`[WindowDecorations] ${path}: ${String(error)}; keeping last valid rules`);
+            console.warn(`[WindowDecorations] ${path}: ${String(error)}. Keeping last valid rules.`);
         }
     };
-    reload();
+    if (file.query_exists(null))
+        reload();
+    if (!file.get_parent().query_exists(null))
+        return;
     try {
-        monitor = file.get_parent()!.monitor_directory(Gio.FileMonitorFlags.WATCH_MOVES, null);
+        monitor = file.get_parent().monitor_directory(Gio.FileMonitorFlags.WATCH_MOVES, null);
         monitor.connect('changed', (_monitor, changed, other) => {
             if (!changed.equal(file) && !other?.equal(file)) return;
             if (timeoutId) GLib.source_remove(timeoutId);
@@ -54,7 +68,7 @@ export function startRuleConfig(onChanged: () => void): void {
     }
 }
 
-export function stopRuleConfig(): void {
+export function stopRuleConfig() {
     service?.unexport();
     service = null;
     monitor?.cancel();

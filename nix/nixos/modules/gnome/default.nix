@@ -27,7 +27,6 @@ in
     ./nautilus.nix
     ./profile-applications
     ./vicinae.nix
-    ../../pkgs/window-decorations/module.nix
   ];
 
   nixpkgs.overlays = [
