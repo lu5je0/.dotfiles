@@ -220,8 +220,6 @@ export class Preview {
 
     park(target, motion, content) {
         this.following = false;
-        // An external activation can be superseded before focus settles.
-        this._restoreSource();
         if (!this.clone) {
             this.hovered = false;
             this.shade = new St.Widget({
@@ -413,7 +411,7 @@ export class Preview {
         }
     }
 
-    _restoreSource() {
+    restoreSource() {
         if (this.originalOpacity !== undefined) {
             this.source.opacity = this.originalOpacity;
             this.originalOpacity = undefined;
@@ -426,7 +424,7 @@ export class Preview {
         if (this.source) {
             // Removing the last clone of a closing window may destroy its actor.
             this.source.disconnect(this._destroyId);
-            this._restoreSource();
+            this.restoreSource();
             this.clone?.destroy();
             this.source = null;
         }

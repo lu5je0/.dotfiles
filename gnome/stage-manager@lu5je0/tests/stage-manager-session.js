@@ -404,12 +404,27 @@ export default class StageTest extends Extension {
         check(ext._moving?.preview?.frame.width < midway && !Main.wm._tilePreview?.visible &&
             !notes.minimized, 'left edge reserves a card without showing half-screen tiling');
         checkAnchor('at the edge');
+        // Exercise Steam's retained-frame path without an XWayland client.
+        const retain = ext._retainFrame;
+        let captureOpacity, content;
+        ext._retainFrame = function (w, actor) {
+            if (w !== notes)
+                return retain.call(this, w, actor);
+            captureOpacity = actor.opacity;
+            content = actor.paint_to_content(null);
+            this._watched.get(w).steamFrame = content;
+        };
         press(false);
         await sleep(660);
+        ext._retainFrame = retain;
+        check(captureOpacity === 255, `drag release restores opacity before retaining the card (got ${captureOpacity})`);
+        const droppedSurface = view.previews.get(notes).clone.get_first_child().get_first_child();
+        check(content && droppedSurface.content === content, 'dropped card uses the retained window frame');
         check(notes.minimized && !calc.minimized && view.model.active[0] === calc &&
             !notes.maximized_vertically && !ext._moving &&
             view.model.recent[0].includes(notes), 'release at screen edge parks the dragged window');
         await click(50, Math.round(view.layout.y + view.layout.height / 2));
+        check(!ext._watched.get(notes).steamFrame, 'restoring a dropped window releases its retained frame');
         const restored = notes.get_frame_rect();
         check(!notes.minimized && !notes.maximized_vertically && !notes.maximized_horizontally &&
             restored.width === before.width && restored.height === before.height &&

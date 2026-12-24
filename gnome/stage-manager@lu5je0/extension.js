@@ -482,14 +482,19 @@ export default class StageManager extends Extension {
                     continue;
                 const state = this._watched.get(w);
                 const parking = !w.minimized || state?.parking;
+                // Drag and interrupted activation previews hide the real window.
+                // Restore it before paint_to_content can bake in zero opacity.
+                let preview = previews.get(w);
+                preview?.restoreSource();
                 if (parking)
                     this._retainFrame(w, actor);
                 if (visible.has(w)) {
-                    if (!previews.has(w))
-                        previews.set(w, new Preview(view, actor));
+                    if (!preview) {
+                        preview = new Preview(view, actor);
+                        previews.set(w, preview);
+                    }
                     const target = thumbnail(layout, i - view.offset + reserve, depth,
                         layout.flat ? w.get_frame_rect() : actor);
-                    const preview = previews.get(w);
                     const motion = this._revealAfterOverview ? Motion.instant :
                         preview.following ? Motion.rearrange :
                         parking ? Motion.park : preview.clone ? Motion.rearrange : Motion.instant;
