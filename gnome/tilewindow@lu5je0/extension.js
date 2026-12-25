@@ -72,55 +72,8 @@ const layoutConfig = {
     },
 };
 
-const DOCK_ACTOR_NAME = 'dashtodockContainer';
-
-// Autohide docks (dash-to-dock with dock-fixed=false) set no struts, so mutter's
-// work area still spans under them. dash-to-dock keeps the geometry the dock
-// occupies when shown in `staticBox`, which stays valid while it is slid out.
-function getDockRects() {
-    const rects = [];
-    for (const actor of Main.layoutManager.uiGroup.get_children()) {
-        if (actor.name !== DOCK_ACTOR_NAME || !actor.visible)
-            continue;
-        const box = actor.staticBox ?? actor.get_allocation_box();
-        const width = box.x2 - box.x1;
-        const height = box.y2 - box.y1;
-        if (width > 0 && height > 0)
-            rects.push({x: box.x1, y: box.y1, width, height});
-    }
-    return rects;
-}
-
-// Push `area` out of `rect`, cutting only the edge the dock hugs. A fixed dock
-// already sets struts, so its rect no longer overlaps and nothing is cut; same
-// goes for a dock living on another monitor
-function trimAreaByRect(area, rect) {
-    const ax2 = area.x + area.width;
-    const ay2 = area.y + area.height;
-    const rx2 = rect.x + rect.width;
-    const ry2 = rect.y + rect.height;
-    const overlapX = Math.min(ax2, rx2) - Math.max(area.x, rect.x);
-    const overlapY = Math.min(ay2, ry2) - Math.max(area.y, rect.y);
-    if (overlapX <= 0 || overlapY <= 0)
-        return area;
-
-    // the dock's thin axis tells left/right apart from top/bottom
-    if (overlapX <= overlapY) {
-        if (rect.x - area.x <= ax2 - rx2)
-            return {x: rx2, y: area.y, width: Math.max(1, ax2 - rx2), height: area.height};
-        return {x: area.x, y: area.y, width: Math.max(1, rect.x - area.x), height: area.height};
-    }
-    if (rect.y - area.y <= ay2 - ry2)
-        return {x: area.x, y: ry2, width: area.width, height: Math.max(1, ay2 - ry2)};
-    return {x: area.x, y: area.y, width: area.width, height: Math.max(1, rect.y - area.y)};
-}
-
 function getWorkArea(win) {
-    let area = win.get_work_area_current_monitor();
-    for (const rect of getDockRects())
-        area = trimAreaByRect(area, rect);
-
-    // optional manual trim on top of the detected docks
+    const area = win.get_work_area_current_monitor();
     const insets = loadFileConfig()?.['insets'];
     if (!insets)
         return area;
@@ -582,10 +535,7 @@ export default class TileWindowExtension extends Extension {
                 return;
             const geo = client.get_frame_rect();
             const area = getWorkArea(client);
-            const docks = getDockRects()
-                .map(r => `${r.width}x${r.height}+${r.x}+${r.y}`)
-                .join(' ') || 'none';
-            console.log(`TileWindow: X:${geo.x} Y:${geo.y} W:${geo.width} H:${geo.height} | ${getWmClass(client)} | Area:${area.width}x${area.height}+${area.x}+${area.y} | Dock:${docks}`);
+            console.log(`TileWindow: X:${geo.x} Y:${geo.y} W:${geo.width} H:${geo.height} | ${getWmClass(client)} | Area:${area.width}x${area.height}+${area.x}+${area.y}`);
         });
     }
 

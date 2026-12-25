@@ -99,7 +99,7 @@ export default class TrayShelf extends Extension {
         this._arrange();
     }
 
-    // Called by Dash to Dock only for a plain primary click on a non-running app.
+    // Called by the Dock only for a plain primary click on a non-running app.
     activateWineApp(app) {
         if (!this._watcher || app.state !== Shell.AppState.STOPPED)
             return false;

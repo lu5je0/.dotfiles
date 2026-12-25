@@ -439,7 +439,7 @@ export default class StageTest extends Extension {
         ext._settings.set_boolean('active', false);
         check(calc.minimized && !notes.minimized, 'preserve user minimization');
 
-        // Dash to Dock activates the Meta.Window before the next focus sync.
+        // The Dock activates the Meta.Window before the next focus sync.
         ext._settings.set_boolean('active', true);
         await sleep(550);
         const dockView = ext._views.get(0);

@@ -32,10 +32,9 @@ Rust 采样服务维护历史数据，按需启动与 macOS 共用的 GPUI 弹�
 `tray-shelf@lu5je0/` 是 GNOME 51 的独立托盘扩展，自己提供 `org.kde.StatusNotifierWatcher`。
 仅管理 StatusNotifierItem，不接管其他 Shell 扩展的按钮或旧式 XEmbed 图标。不要与 AppIndicator 同时启用。
 本地 Wine 包将 Windows 托盘图标发布为带 `XWine` 标记的 StatusNotifierItem。
-在 Dash to Dock 普通左键点击无窗口且已停止的 `wine-*` 启动项时，Tray Shelf 按 `StartupWMClass` 忽略大小写匹配唯一的 Wine 托盘程序名。
+Dock 调用 `activateWineApp()` 处理已停止的 `wine-*` 启动项时，Tray Shelf 按 `StartupWMClass` 忽略大小写匹配唯一的 Wine 托盘程序名。
 匹配后调用托盘 `Activate`，1.5 秒内合并同程序的重复点击，并聚焦重新出现的同名 X11 普通任务栏窗口。
 未匹配、同名多图标或 D-Bus 调用失败时按原启动项启动。中键和 Shift/Ctrl 点击沿用 Dock 的设置。
-入口补丁位于 `nix/nixos/pkgs/dash-to-dock/activate-wine-tray.patch`，停用 Tray Shelf 后 Dock 保留原行为。
 右键后 800 毫秒内，扩展将同名应用新映射的无边框、不可调整大小、跳过任务栏的 X11 普通窗口定位到图标下方。
 NixOS 通过 `nix/nixos/pkgs/tray-shelf/` 打包并默认启用。自定义过扩展列表时，重建系统并重新登录后执行
 `gnome-extensions enable tray-shelf@lu5je0`。
@@ -131,19 +130,8 @@ hammerspoon/kwin/gnome 共用的统一配置（JSONC，支持 `//` 与 `/* */` �
   不写 `x/y` 时自动居中
 - `side` 给左右贴边用，放置与 kwin 一致（窗口居中在各自半屏内）；`width`/`height` 是上限，
   实际会夹到 workArea（宽 ≤ 半屏、高 ≤ workArea 高），否则固定像素值会压到顶栏和 dock 上
-- `insets`（可选，`top`/`bottom`/`left`/`right`）在自动 dock 检测之后再手动扣一圈，
-  一般不需要，仅用于自动检测失效或想额外留白的场景
+- `insets`（可选，`top`/`bottom`/`left`/`right`）在 Mutter 提供的当前显示器工作区内额外留白。居中和贴边共用该区域。
 - 内置 fallback 与 `kwin/tilewindow/contents/code/main.js` 的 `layoutConfig` 保持同步
-
-## dock 排除
-
-`getWorkArea()` 在 mutter workArea 基础上动态排除 dock，居中与左右贴边都生效：
-
-- 从 `Main.layoutManager.uiGroup` 里找 name 为 `dashtodockContainer` 的 actor
-- 用它的 `staticBox`（dash-to-dock 记录的「显示时」矩形，滑出隐藏时依然有效）与 workArea 求交
-- 只裁 dock 贴的那一条边，边的方向由重叠区的细轴推断，所以 dock 换到任意一侧都自动跟随
-- 固定 dock（`dock-fixed=true`）自带 struts，workArea 已排除它，交集为 0 不会重复裁；
-  其他显示器上的 dock 同理不相交
 
 ## 注意
 
@@ -163,8 +151,7 @@ hammerspoon/kwin/gnome 共用的统一配置（JSONC，支持 `//` 与 `/* */` �
 
 Mark Shot 由 NixOS desktop 配置安装，包定义在 `nix/nixos/pkgs/mark-shot/`。首次初始化用户配置时启用托盘，关闭登录自启动和内置全局快捷键。GNOME 通过 `Super+Shift+S` 按需调用系统版 Mark Shot，Wayland 截图使用桌面门户和 PipeWire。
 贴图由 GNOME 扩展 `mark-shot-pin@jswysnemc` 置顶，扩展随包安装并加入默认启用列表。
-该扩展跳过截图覆盖窗口的 GNOME 窗口动画，并将其从任务栏窗口列表中隐藏，避免 Dash to Dock 临时插入图标。
-Dash to Dock 从全屏恢复显示时仅在主题变动后重建图标，避免图标容器宽度短暂变化。
+该扩展跳过截图覆盖窗口的 GNOME 窗口动画，并将其从任务栏窗口列表中隐藏，避免程序坞临时插入图标。
 
 ## 窗口圆角和阴影
 
