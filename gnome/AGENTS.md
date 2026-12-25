@@ -161,6 +161,27 @@ Mark Shot 由 NixOS desktop 配置安装，包定义在 `nix/nixos/pkgs/mark-sho
 命令行工具和配置说明见 `nix/nixos/pkgs/window-decorations/`。
 运行 `node gnome/window-decorations@lu5je0/tests/rules.test.mjs` 和 `bash gnome/window-decorations@lu5je0/tests/session.sh` 验证规则及真实窗口生命周期。
 
+## Glass Dock
+
+`glass-dock@lu5je0/` 是 GNOME Shell 51 的独立扩展。NixOS 桌面默认安装并启用 Glass Dock，使用 GNOME 收藏夹。
+
+- 默认在每块屏幕右侧显示。右键任一图标的菜单仅保留「拓展坞设置」，集中调整位置、大小、多屏、下载和废纸篓、自动避让、启动弹跳、悬停放大和折射。
+  末尾的九宫格打开 GNOME 应用网格。拖动应用到收藏区可固定或排序，各显示器共用 GNOME 收藏夹。
+  从 GNOME 文件或 DING 桌面拖动本地文件时，废纸篓接收区高亮。左键在图标上松开后通过 Nautilus 的 TrashURIs 移入废纸篓，可在文件管理器中撤销。
+  「自动避让」默认关闭。开启后取消固定预留区，只在窗口与程序坞重叠的屏幕收起。指针悬停在对应边缘可临时唤出，全屏与概览中停用边缘唤出。
+  多屏和避让策略保存在 `~/.config/glass-dock.json`，设置窗口和 Shell 通过文件变更通知同步。
+- 启用 Tray Shelf 时，普通左键点击已停止的 Wine 程序会先按 `StartupWMClass` 匹配托盘。
+  默认图标槽为 40 个逻辑像素，按主题图标的透明边距将可见图形调整到约 32 像素，中心距 42 像素。主窗口组在玻璃下方实时投影，着色器按圆角法线折射边缘并保留亮边和阴影。
+  运行圆点直径在图标槽小于 33 像素时为 3 像素，否则为 4 像素。数字角标优先取 Unity LauncherEntry 的可见计数，缺失时按 GNOME 通知源汇总，同一应用不重复相加。
+  概览和全屏时滑出，退出后滑回。点击打开或还原，中键或 Ctrl、Shift 点击已运行的应用打开新窗口。
+  固定显示时，最大化窗口与玻璃内缘间隔 1 个逻辑像素，预留区域不参与概览拖放命中。分隔线按显示器缩放对齐到物理像素，玻璃着色器将线内各 RGB 通道减去 57（按 8 位色值计算，最低为 0）。
+- 启动动画每次 700 毫秒，峰值为图标尺寸的 32.5%。应用就绪后完成当前弹跳。再次点开已运行的应用仅压暗。
+  启动序列存在时只暂时屏蔽 Mutter 的全局等待光标，保留应用设置的光标。停用时释放信号、工作区预留空间并恢复概览原生 Dock。
+- 系统包的设置命令示例为 `gsettings --schemadir /run/current-system/sw/share/gnome-shell/extensions/glass-dock@lu5je0/schemas set org.gnome.shell.extensions.glass-dock position bottom`。
+  `position` 支持 `right`、`bottom`、`left`，`icon-size` 支持 28 至 80。默认关闭 `magnification`，开启 `launch-animation`、`show-folders` 和 `refraction`。
+- `nix build .#glass-dock --no-link` 单独构建。运行 `node gnome/glass-dock@lu5je0/tests/glass-dock.test.mjs` 检查布局和曲线，
+  `bash gnome/glass-dock@lu5je0/tests/glass-dock-session.sh` 在临时 HOME 与独立双屏 GNOME Shell 中验证玻璃、运行圆点、通知角标、光标、设置、拖动、窗口避让、托盘与文件管理器。
+
 ## 台前调度
 
 `stage-manager@lu5je0/` 支持 GNOME Shell 51。NixOS desktop 安装扩展，快速设置里的「台前调度」默认开启。

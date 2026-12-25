@@ -1,0 +1,13 @@
+<schemalist>
+  <schema id="org.gnome.shell.extensions.glass-dock" path="/org/gnome/shell/extensions/glass-dock/">
+    <key name="position" type="s">
+      <choices><choice value="right"/><choice value="bottom"/><choice value="left"/></choices>
+      <default>'right'</default>
+    </key>
+    <key name="icon-size" type="i"><range min="28" max="80"/><default>40</default></key>
+    <key name="magnification" type="b"><default>false</default></key>
+    <key name="launch-animation" type="b"><default>true</default></key>
+    <key name="show-folders" type="b"><default>true</default></key>
+    <key name="refraction" type="b"><default>true</default></key>
+  </schema>
+</schemalist>

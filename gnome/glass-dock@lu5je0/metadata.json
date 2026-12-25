@@ -1,0 +1,7 @@
+{
+    "uuid": "glass-dock@lu5je0",
+    "name": "Glass Dock",
+    "description": "带实时玻璃折射、应用启动弹跳和运行指示点的独立程序坞。",
+    "shell-version": ["51"],
+    "settings-schema": "org.gnome.shell.extensions.glass-dock"
+}

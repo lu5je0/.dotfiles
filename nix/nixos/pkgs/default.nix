@@ -13,6 +13,7 @@ commonPkgs
   dsh-desktop = pkgs.callPackage ./dsh-desktop { };
   fcitx-rime-ice = pkgs.callPackage ./fcitx-rime-ice { };
   fcitx5-wetypex = pkgs.callPackage ./fcitx5-wetypex { flake = inputs.fcitx5-wetypex; };
+  glass-dock = pkgs.callPackage ./glass-dock { };
   ibus = pkgs.callPackage ./ibus { };
   kimpanel = pkgs.callPackage ./kimpanel { };
   mark-shot = pkgs.callPackage ./mark-shot { };
