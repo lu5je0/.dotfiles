@@ -1,16 +1,17 @@
+import Gio from 'gi://Gio';
 import Meta from 'gi://Meta';
 
 import {Extension} from 'resource:///org/gnome/shell/extensions/extension.js';
 import {currentRules, getWindowIdentifiers, startRuleConfig, stopRuleConfig} from './config.js';
 import {decoration, selectRule} from './rules.js';
-import {WindowEffect} from './effect.js';
+import {createWindowEffect} from './effect.js';
 
 const TYPES = [Meta.WindowType.NORMAL, Meta.WindowType.DIALOG, Meta.WindowType.MODAL_DIALOG];
 
 export default class WindowDecorations extends Extension {
     enable() {
         this._windows = new Map();
-        startRuleConfig(this.dir, () => {
+        startRuleConfig(Gio.File.new_for_uri(import.meta.url).get_parent(), () => {
             for (const actor of this._windows.keys())
                 this._refresh(actor);
         });
@@ -53,7 +54,7 @@ export default class WindowDecorations extends Extension {
             return;
         }
         if (!state.effect) {
-            state.effect = new WindowEffect();
+            state.effect = createWindowEffect();
             state.effect.style = style;
             actor.add_effect_with_name('window-decorations', state.effect);
         } else {

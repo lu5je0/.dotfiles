@@ -38,12 +38,18 @@ for i in {1..100}; do
 done
 test -e ready
 gnome-text-editor --new-window &
-for i in {1..220}; do
+for i in {1..350}; do
     if [ -e terminal ]; then
         mv terminal started
         kitty -c NONE -o linux_display_server=wayland -o native_titlebar_tabs=yes \
             -o remember_window_size=no -o initial_window_width=720 -o initial_window_height=420 \
             -o confirm_os_window_close=0 sleep 20 &
+    fi
+    if [ -e chrome ]; then
+        mv chrome chrome-started
+        google-chrome-stable --user-data-dir="$HOME/chrome-profile" --ozone-platform=wayland \
+            --no-first-run --no-default-browser-check --disable-background-networking \
+            --disable-sync --disable-gpu --password-store=basic about:blank &
     fi
     if [ -e result ]; then grep -qx PASS result; exit; fi
     sleep 0.1

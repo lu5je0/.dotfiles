@@ -2,12 +2,15 @@ import Clutter from 'gi://Clutter';
 import Cogl from 'gi://Cogl';
 import GObject from 'gi://GObject';
 
+import * as Main from 'resource:///org/gnome/shell/ui/main.js';
+
 const MARGIN = 52;
 const DECLARATIONS = `
 uniform vec2 surface;
 uniform vec4 frame;
 uniform vec4 style;
 uniform float opacity;
+uniform float maximized;
 
 // Signed distance in window-local logical pixels. Only curve the corner
 // squares so straight edges and text inside the window stay untouched.
@@ -33,7 +36,11 @@ const FRAGMENT = `
         // Soft directional penumbra plus a shorter contact shadow.
         float drop = max(0.0, edgeDistance(p - vec2(0.0, style.w), frame.zw, style.x, 2.0));
         float contact = max(0.0, distance);
-        float shadow = 0.23 * exp(-drop * drop / 330.0) + 0.16 * exp(-contact * contact / 22.0);
+        // On a maximized window the top edge meets the menu bar. Keep
+        // the contact line narrow and let a softer shadow reach into it.
+        float shadow = maximized > 0.5
+            ? 0.123 * exp(-drop * drop / 620.0) + 0.27 * exp(-contact * contact / 0.24)
+            : 0.23 * exp(-drop * drop / 330.0) + 0.16 * exp(-contact * contact / 22.0);
         color.a += style.z * shadow * (1.0 - coverage);
     }
     cogl_color_out = color * opacity;
@@ -73,8 +80,11 @@ function makeTarget(context, width, height, scale) {
     return {buffer, pipeline, content, width, height, scale, sw: pw / scale, sh: ph / scale};
 }
 
-export const WindowEffect = GObject.registerClass({
-    GTypeName: 'Lu5je0WindowFrameEffect',
+// GTypes live for the lifetime of Shell. Keep the vfunc bridge registered
+// once and bind the current renderer to each new effect instance.
+const typeName = 'Lu5je0WindowFrameEffect';
+const frameType = GObject.type_from_name(typeName) ?? GObject.registerClass({
+    GTypeName: typeName,
 }, class WindowEffect extends Clutter.Effect {
     vfunc_modify_paint_volume(volume) {
         const actor = this.get_actor();
@@ -100,63 +110,82 @@ export const WindowEffect = GObject.registerClass({
         }
         node.add_child(Clutter.ActorNode.new(actor, -1));
     }
+}).$gtype;
 
-    _draw(actor, node, paintContext, flags) {
-        const {x, y, width, height} = localFrame(actor);
-        const views = actor.peek_stage_views() ?? [];
-        const view = views.reduce((best, v) => !best || v.get_scale() > best.get_scale() ? v : best, null);
-        const scale = view?.get_scale() ?? this.target?.scale ?? actor.get_resource_scale();
-        let dirty = flags & Clutter.EffectPaintFlags.ACTOR_DIRTY;
-        if (this.target?.width !== width || this.target.height !== height || this.target.scale !== scale) {
-            this.target = makeTarget(paintContext.get_framebuffer().get_context(), width, height, scale);
-            dirty = true;
-        }
-        const {buffer, pipeline, sw, sh} = this.target;
-        const layout = view?.layout;
-        const phase = value => value - Math.floor(value * scale) / scale;
-        const dx = phase(actor.x + x - (layout?.x ?? 0));
-        const dy = phase(actor.y + y - (layout?.y ?? 0));
-        const left = x - dx;
-        const top = y - dy;
-        if (this.target.left !== left || this.target.top !== top) {
-            buffer.orthographic(left, top, left + sw, top + sh, -1, 1);
-            Object.assign(this.target, {left, top});
-            dirty = true;
-        }
-        const {radius, smoothing, strength} = this.style;
-        const focused = actor.meta_window.has_focus();
-        const opacity = actor.get_paint_opacity();
-        const uniform = (name, values) =>
-            pipeline.set_uniform_float(pipeline.get_uniform_location(name), values.length, 1, values);
-        uniform('surface', [sw, sh]);
-        uniform('frame', [width / 2 + dx, height / 2 + dy, width / 2, height / 2]);
-        uniform('style', [Math.min(radius, width / 2, height / 2), 2 + 2 * smoothing,
-            strength * (focused ? 1 : 0.55), focused ? 8 : 4]);
-        uniform('opacity', [opacity / 255]);
+export function createWindowEffect() {
+    const effect = GObject.Object.new(frameType, {});
+    effect._draw = draw;
+    return effect;
+}
 
-        const layer = dirty ? Clutter.LayerNode.new_to_framebuffer(buffer, pipeline)
-            : Clutter.PipelineNode.new(pipeline);
-        if (dirty)
-            layer.add_child(Clutter.ActorNode.new(actor, 255));
-        const pad = strength ? MARGIN : 0;
-        const rect = (target, x1, y1, x2, y2) =>
-            target.add_texture_rectangle(box(x + x1, y + y1, x + x2, y + y2),
-                (dx + x1) / sw, (dy + y1) / sh, (dx + x2) / sw, (dy + y2) / sh);
-        // Leave the antialiasing fringe and all corners in the decorated border.
-        const inset = radius + 2;
-        const right = width - inset;
-        const bottom = height - inset;
-        node.add_child(layer);
-        if (opacity !== 255 || right <= inset || bottom <= inset) {
-            rect(layer, -pad, -pad, width + pad, height + pad);
-            return;
-        }
-        rect(layer, -pad, -pad, width + pad, inset);
-        rect(layer, -pad, bottom, width + pad, height + pad);
-        rect(layer, -pad, inset, inset, bottom);
-        rect(layer, right, inset, width + pad, bottom);
-        const content = Clutter.PipelineNode.new(this.target.content);
-        rect(content, inset, inset, right, bottom);
-        node.add_child(content);
+function draw(actor, node, paintContext, flags) {
+    const {x, y, width, height} = localFrame(actor);
+    const views = actor.peek_stage_views() ?? [];
+    const view = views.reduce((best, v) => !best || v.get_scale() > best.get_scale() ? v : best, null);
+    const scale = view?.get_scale() ?? this.target?.scale ?? actor.get_resource_scale();
+    let dirty = flags & Clutter.EffectPaintFlags.ACTOR_DIRTY;
+    if (this.target?.width !== width || this.target.height !== height || this.target.scale !== scale) {
+        this.target = makeTarget(paintContext.get_framebuffer().get_context(), width, height, scale);
+        dirty = true;
     }
-});
+    const {buffer, pipeline, sw, sh} = this.target;
+    const layout = view?.layout;
+    const phase = value => value - Math.floor(value * scale) / scale;
+    const dx = phase(actor.x + x - (layout?.x ?? 0));
+    const dy = phase(actor.y + y - (layout?.y ?? 0));
+    const left = x - dx;
+    const top = y - dy;
+    if (this.target.left !== left || this.target.top !== top) {
+        buffer.orthographic(left, top, left + sw, top + sh, -1, 1);
+        Object.assign(this.target, {left, top});
+        dirty = true;
+    }
+    const {radius, smoothing, strength} = this.style;
+    const focused = actor.meta_window.has_focus();
+    const maximized = actor.meta_window.is_maximized();
+    const opacity = actor.get_paint_opacity();
+    const uniform = (name, values) =>
+        pipeline.set_uniform_float(pipeline.get_uniform_location(name), values.length, 1, values);
+    uniform('surface', [sw, sh]);
+    uniform('frame', [width / 2 + dx, height / 2 + dy, width / 2, height / 2]);
+    uniform('style', [Math.min(radius, width / 2, height / 2), 2 + 2 * smoothing,
+        strength * (focused ? 1 : 0.55), maximized ? 19 : focused ? 8 : 4]);
+    uniform('maximized', [maximized ? 1 : 0]);
+    uniform('opacity', [opacity / 255]);
+
+    const layer = dirty ? Clutter.LayerNode.new_to_framebuffer(buffer, pipeline)
+        : Clutter.PipelineNode.new(pipeline);
+    if (dirty)
+        layer.add_child(Clutter.ActorNode.new(actor, 255));
+    const pad = strength ? MARGIN : 0;
+    let x1 = -pad, y1 = -pad, x2 = width + pad, y2 = height + pad;
+    // Only cast into the space reserved for the panel or Dock. Do not
+    // spill over a shared monitor edge onto an adjacent desktop.
+    const monitor = maximized && pad && Main.layoutManager.monitors[actor.meta_window.get_monitor()];
+    if (monitor) {
+        const frame = actor.meta_window.get_frame_rect();
+        x1 = -Math.min(pad, Math.max(0, frame.x - monitor.x));
+        y1 = -Math.min(pad, Math.max(0, frame.y - monitor.y));
+        x2 = Math.min(x2, Math.max(width, monitor.x + monitor.width - frame.x));
+        y2 = Math.min(y2, Math.max(height, monitor.y + monitor.height - frame.y));
+    }
+    const rect = (target, x1, y1, x2, y2) =>
+        target.add_texture_rectangle(box(x + x1, y + y1, x + x2, y + y2),
+            (dx + x1) / sw, (dy + y1) / sh, (dx + x2) / sw, (dy + y2) / sh);
+    // Leave the antialiasing fringe and all corners in the decorated border.
+    const inset = radius + 2;
+    const right = width - inset;
+    const bottom = height - inset;
+    node.add_child(layer);
+    if (opacity !== 255 || right <= inset || bottom <= inset) {
+        rect(layer, x1, y1, x2, y2);
+        return;
+    }
+    rect(layer, x1, y1, x2, inset);
+    rect(layer, x1, bottom, x2, y2);
+    rect(layer, x1, inset, inset, bottom);
+    rect(layer, right, inset, x2, bottom);
+    const content = Clutter.PipelineNode.new(this.target.content);
+    rect(content, inset, inset, right, bottom);
+    node.add_child(content);
+}

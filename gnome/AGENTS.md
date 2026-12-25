@@ -155,7 +155,7 @@ Mark Shot 由 NixOS desktop 配置安装，包定义在 `nix/nixos/pkgs/mark-sho
 
 ## 窗口圆角和阴影
 
-`window-decorations@lu5je0/` 支持 GNOME Shell 51。未最大化时仅为白名单应用添加圆角和焦点阴影。最大化时所有普通应用窗口默认使用 12px 圆角，不绘制阴影。真正全屏默认不处理。
+`window-decorations@lu5je0/` 支持 GNOME Shell 51。未最大化时仅为白名单应用添加圆角和焦点阴影。最大化时所有普通应用窗口默认使用 12px 圆角和柔和的焦点阴影，阴影限制在所在显示器内。真正全屏默认不处理。
 渲染时按显示器的实际缩放和窗口原点对齐物理像素。调整渲染代码后，在分数缩放下对比启用和停用时的文字清晰度。
 优先读取并监听 `~/.dotfiles/gnome/window-decorations@lu5je0/config.json`，文件不存在时使用扩展内的配置副本。
 命令行工具和配置说明见 `nix/nixos/pkgs/window-decorations/`。

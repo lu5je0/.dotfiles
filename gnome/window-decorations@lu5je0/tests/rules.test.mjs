@@ -15,7 +15,7 @@ test('all configured apps and maximized unlisted windows use the same 12px radiu
         assert.equal(rule, null);
         assert.equal(decoration(rule, false, false, rules.defaults), null);
         assert.deepEqual(decoration(rule, true, false, rules.defaults),
-            {radius: 12, smoothing: 0.25, strength: 0});
+            {radius: 12, smoothing: 0.25, strength: 1});
         assert.equal(decoration(rule, true, true, rules.defaults), null);
     }
 });
@@ -25,7 +25,7 @@ test('maximizing without an enabled rule uses the current defaults, even with an
         const config = parseRules(JSON.stringify({defaults: {radius: 17, smoothing: 0.5}, rules}));
         const rule = selectRule(config, ['editor']);
         assert.deepEqual(decoration(rule, true, false, config.defaults),
-            {radius: 17, smoothing: 0.5, strength: 0});
+            {radius: 17, smoothing: 0.5, strength: 1});
         assert.equal(decoration(rule, false, false, config.defaults), null);
     }
 });
@@ -68,14 +68,17 @@ test('reject invalid rules instead of silently broadening the affected applicati
     assert.equal(parseRules(JSON.stringify({rules: []})).rules.length, 0);
 });
 
-test('maximized apps retain rounded corners without shadow and fullscreen is independent', () => {
+test('maximized apps retain rounded corners and shadow and fullscreen is independent', () => {
     const rules = parseRules(JSON.stringify({rules: [
         {match: ['terminal'], maximized: false}, {match: ['*'], radius: 16},
     ]}));
     const files = selectRule(rules, ['org.gnome.Nautilus']);
-    assert.deepEqual(decoration(files, true, false), {radius: 16, smoothing: 0.25, strength: 0});
+    assert.deepEqual(decoration(files, true, false), {radius: 16, smoothing: 0.25, strength: 1});
+    assert.equal(decoration({...files, shadow: false}, true, false).strength, 0);
+    assert.equal(decoration({...files, shadowStrength: 70}, true, false).strength, 0.7);
+    assert.equal(decoration({...files, fullscreen: true}, true, true).strength, 0);
     assert.equal(decoration(files, true, true), null);
     assert.equal(decoration({...files, fullscreen: true}, true, true).radius, 16);
     assert.equal(decoration(selectRule(rules, ['terminal']), true, false), null);
-    assert.deepEqual(decoration(null, true, false), {radius: 12, smoothing: 0.25, strength: 0});
+    assert.deepEqual(decoration(null, true, false), {radius: 12, smoothing: 0.25, strength: 1});
 });

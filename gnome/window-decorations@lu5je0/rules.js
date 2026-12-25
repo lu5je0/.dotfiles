@@ -67,6 +67,6 @@ export function decoration(rule, maximized, fullscreen, defaults = DEFAULTS) {
     if (!rule?.enabled || (fullscreen ? !rule.fullscreen : maximized && !rule.maximized))
         return null;
     const radius = rule.corners ? rule.radius : 0;
-    const strength = rule.shadow && !maximized && !fullscreen ? rule.shadowStrength / 100 : 0;
+    const strength = rule.shadow && !fullscreen ? rule.shadowStrength / 100 : 0;
     return radius || strength ? {radius, smoothing: rule.smoothing, strength} : null;
 }

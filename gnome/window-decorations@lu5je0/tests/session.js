@@ -1,5 +1,9 @@
+import GdkPixbuf from 'gi://GdkPixbuf';
+import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
 import Meta from 'gi://Meta';
+import Shell from 'gi://Shell';
+import St from 'gi://St';
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 import {Extension} from 'resource:///org/gnome/shell/extensions/extension.js';
 
@@ -12,6 +16,28 @@ function check(ok, message) {
     if (!ok)
         throw new Error(message);
     console.log('Decoration test passed', message);
+}
+
+async function sample(win, name) {
+    const stream = Gio.MemoryOutputStream.new_resizable();
+    await new Shell.Screenshot().screenshot(false, stream);
+    stream.close(null);
+    const bytes = stream.steal_as_bytes();
+    const out = GLib.getenv('DECORATION_TEST_OUTPUT');
+    if (out)
+        GLib.file_set_contents(out + '/' + name + '.png', bytes.toArray());
+    const image = GdkPixbuf.Pixbuf.new_from_stream(Gio.MemoryInputStream.new_from_bytes(bytes), null);
+    const pixels = image.get_pixels();
+    const scale = image.width / global.stage.width;
+    const rect = win.get_frame_rect();
+    const red = (x, y) => pixels[Math.floor(y * scale) * image.rowstride +
+        Math.floor(x * scale) * image.n_channels];
+    const x = rect.x + rect.width / 4;
+    const top = [2, 10, 24].map(distance => red(x, rect.y - distance));
+    const side = [2, 35].map(distance => red(rect.x + rect.width + distance, rect.y + 40));
+    check(top[0] < top[1] && top[1] < top[2] && top[2] >= 248 && top[0] >= 230,
+        name + ' soft top edge ' + top);
+    check(side[0] < side[1] && side[1] >= 247, name + ' shadow in reserved Dock space ' + side);
 }
 
 export default class Test extends Extension {
@@ -32,6 +58,12 @@ export default class Test extends Extension {
         Main.overview.hide();
         await sleep(400);
         const ext = Main.extensionManager.lookup('window-decorations@lu5je0').stateObj;
+        Main.panel.set_style('background-color: transparent; box-shadow: none;');
+        const background = new St.Widget({width: global.stage.width, height: global.stage.height,
+            style: 'background-color: white;'});
+        Main.layoutManager._backgroundGroup.add_child(background);
+        const reserve = new St.Widget({x: global.stage.width - 60, width: 60, height: global.stage.height});
+        Main.layoutManager.addChrome(reserve, {affectsStruts: true});
         GLib.file_set_contents(dir + '/ready', '');
         let win;
         for (let i = 0; i < 75 && !win; i++) {
@@ -46,13 +78,14 @@ export default class Test extends Extension {
         check(effect().style.radius === 23, 'dotfiles take priority over bundled rules at startup');
         win.maximize();
         await sleep(660);
-        check(win.is_maximized() && effect()?.style.radius > 0 && effect().style.strength === 0 &&
-            effect().target.width === win.get_frame_rect().width, 'maximized with corners and no shadow');
+        check(win.is_maximized() && effect()?.style.radius > 0 && effect().style.strength > 0 &&
+            effect().target.width === win.get_frame_rect().width, 'maximized with corners and shadow');
+        await sample(win, 'editor');
         const path = dir + '/.dotfiles/gnome/window-decorations@lu5je0/config.json';
         GLib.file_set_contents(path, '{"rules":[{"match":["chatgpt","codex"],"radius":12}]}');
         await sleep(520);
-        check(effect()?.style.radius === 12 && effect().style.strength === 0 && !effect().failed,
-            'maximized editor keeps 12px corners without an allowlist entry');
+        check(effect()?.style.radius === 12 && effect().style.strength > 0 && !effect().failed,
+            'maximized editor keeps 12px corners and shadow without an allowlist entry');
         win.unmaximize();
         await sleep(650);
         check(!effect(), 'restoring an unlisted window removes the entire effect');
@@ -115,7 +148,35 @@ export default class Test extends Extension {
         checkTitle('kitty title bar above the main surface is in the render target');
         kitty.maximize();
         await sleep(650);
-        checkTitle('maximized kitty keeps the title bar without shadow padding');
+        checkTitle('maximized kitty keeps the title bar with shadow');
+        await sample(kitty, 'kitty');
         kitty.delete(global.get_current_time());
+        if (GLib.getenv('DECORATION_TEST_CHROME') !== '1')
+            return;
+        GLib.file_set_contents(path, '{"rules":[]}');
+        GLib.file_set_contents(dir + '/chrome', '');
+        let chrome;
+        for (let i = 0; i < 80 && !chrome; i++) {
+            await sleep(100);
+            chrome = global.display.get_tab_list(Meta.TabList.NORMAL_ALL, null)
+                .find(w => /chrome/i.test(w.get_wm_class()));
+        }
+        check(chrome, 'Chrome mapped');
+        const fx = () => chrome.get_compositor_private().get_effect('window-decorations');
+        chrome.unmaximize();
+        await sleep(700);
+        check(!fx(), 'unlisted Chrome is untouched when restored');
+        chrome.maximize();
+        await sleep(750);
+        check(chrome.is_maximized() && fx()?.style.radius === 12 && fx().style.strength > 0 &&
+            !fx().failed, 'maximized Chrome has 12px corners and shadow');
+        await sample(chrome, 'chrome');
+        chrome.make_fullscreen();
+        await sleep(680);
+        check(chrome.is_fullscreen() && !fx(), 'fullscreen Chrome bypasses decorations');
+        chrome.unmake_fullscreen();
+        await sleep(680);
+        check(chrome.is_maximized() && fx()?.style.strength > 0, 'Chrome shadow returns after fullscreen');
+        chrome.delete(global.get_current_time());
     }
 }
