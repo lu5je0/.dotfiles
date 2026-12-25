@@ -3,22 +3,36 @@ import Cogl from 'gi://Cogl';
 import Graphene from 'gi://Graphene';
 import St from 'gi://St';
 
-import {FLIGHT_MS, cardRadius, flightFrame, flightProgress, hoverFrame, interpolate,
-    projection, pullFrame, pullOffset} from './model.js';
+import {CARD_MS, FLIGHT_MS, cardMotion, cardRadius, flightFrame, flightProgress, hoverFrame, interpolate,
+    liftProgress, pressedFrame, projection, pullFrame, pullOffset} from './model.js';
 
 const Mode = Clutter.AnimationMode;
 export const Motion = {
     park: {duration: FLIGHT_MS, mode: Mode.LINEAR},
     enter: {duration: FLIGHT_MS, mode: Mode.LINEAR},
+    drop: {duration: FLIGHT_MS, mode: Mode.LINEAR},
+    lift: {duration: 240, mode: Mode.LINEAR},
     rearrange: {duration: 220, mode: Mode.EASE_OUT_CUBIC},
     reveal: {duration: 240, mode: Mode.EASE_OUT_QUART},
+    edgeReveal: {duration: 390, mode: Mode.EASE_OUT_QUART},
+    edgeHide: {duration: 230, delay: 20, mode: Mode.EASE_IN_OUT_QUAD},
+    uncover: {duration: 390, delay: 140, mode: Mode.EASE_OUT_QUART},
     hide: {duration: 190, mode: Mode.EASE_IN_OUT_CUBIC},
-    hoverIn: {duration: 180, mode: Mode.EASE_OUT_EXPO},
-    hoverOut: {duration: 150, mode: Mode.EASE_OUT_QUART},
+    hoverIn: {duration: CARD_MS, mode: Mode.LINEAR, curve: cardMotion.grow},
+    hoverOut: {duration: CARD_MS, mode: Mode.LINEAR, curve: cardMotion.shrink},
+    press: {duration: CARD_MS, mode: Mode.LINEAR, curve: cardMotion.press},
+    release: {duration: CARD_MS, mode: Mode.LINEAR, curve: cardMotion.grow},
+    badgeOut: {duration: 150, mode: Mode.EASE_OUT_QUART},
     shade: {duration: 120, mode: Mode.EASE_IN_OUT_SINE},
     badge: {duration: 190, delay: 90, mode: Mode.EASE_OUT_CUBIC},
     instant: {duration: 0, mode: Mode.EASE_OUT_CUBIC},
 };
+
+// Fraction of the unfinished response traversed over the next dt ms.
+function remaining(curve, elapsed, dt) {
+    const progress = curve(elapsed);
+    return progress < 1 ? (curve(elapsed + dt) - progress) / (1 - progress) : 1;
+}
 
 // Mask the window and its shade together, before the perspective transform.
 const corners = Cogl.Snippet.new(Cogl.SnippetHook.FRAGMENT, `
@@ -169,19 +183,21 @@ export class Preview {
         // attached to the stage for the lifetime of the animation.
         const timeline = new Clutter.Timeline({actor: this.view.base, duration});
         timeline.set_progress_mode(mode);
-        timeline.connect('new-frame', () => draw(timeline.get_progress()));
+        const tick = () => draw(timeline.get_progress());
+        timeline.connect('new-frame', tick);
         timeline.connect('completed', finish);
         timeline.start();
-        if (motion === Motion.hoverIn) {
+        if (motion.curve) {
             // Clutter's first tick normally repeats the unchanged start frame.
             timeline.advance(8);
-            draw(timeline.get_progress());
+            tick();
         }
         return timeline;
     }
 
-    _fly(actor, target, motion, done) {
+    _fly(actor, target, motion, done, trigger = null) {
         const entering = motion === Motion.enter;
+        const dropping = motion === Motion.drop;
         const flying = entering || motion === Motion.park;
         // Preserve the unprojected frame and turn angle on rapid reversals.
         const previous = flying && this.flight;
@@ -192,7 +208,8 @@ export class Preview {
         const draw = t => {
             // The flight clock is linear so hover retargeting reuses the same
             // timestamp without applying Clutter easing to the spring twice.
-            const progress = flying ? flightProgress(t * motion.duration, entering) : t;
+            const progress = flying || dropping
+                ? flightProgress(t * motion.duration, entering || dropping, trigger === 'card') : t;
             const base = interpolate(start, this.flight?.target ?? target, progress);
             if (flying) {
                 this.flight.base = base;
@@ -206,7 +223,10 @@ export class Preview {
         };
         if (flying)
             this.flight = {base: start, phase, full, target, draw};
-        this.timeline = this._animate(motion, draw, () => {
+        // Compress the timeline, but sample the entire original spring.
+        const clock = flying && trigger === 'alt-tab'
+            ? {...motion, duration: Math.round(motion.duration / 1.5)} : motion;
+        this.timeline = this._animate(clock, draw, () => {
             this.timeline = null;
             this.frame = this.flight?.target ?? target;
             this.flight = null;
@@ -214,22 +234,23 @@ export class Preview {
                 this.badge.set_translation(0, 0, 0);
             done();
         });
-        if (this.timeline && motion !== Motion.hoverIn)
+        if (this.timeline)
             place(actor, this.frame);
     }
 
-    park(target, motion, content) {
+    park(target, motion, content, trigger = null) {
         this.following = false;
         if (!this.clone) {
             this.hovered = false;
             this.shade = new St.Widget({
                 opacity: 0,
                 style: 'border-radius: 16px; background-gradient-direction: horizontal;' +
-                    'background-gradient-start: rgba(0,0,0,0.04); background-gradient-end: rgba(0,0,0,0.32);',
+                    'background-gradient-start: rgba(0,0,0,0.03); background-gradient-end: rgba(0,0,0,0.21);',
             });
             this.clone = makeClone(this.source, this.shade, content);
             this.layer.add_child(this.clone);
         }
+        const visibleHeight = target.height;
         if (!target.tilt) {
             // The actor includes invisible client-side shadow margins. Align the
             // visible frames, preserving their original aspect ratios.
@@ -243,9 +264,12 @@ export class Preview {
         if (this.target && Object.keys(target).every(k => target[k] === this.target[k]))
             return;
         this.target = target;
+        this.visibleHeight = visibleHeight;
+        if (this.badge)
+            this.badge.ease({y: this._badgeY(), ...Motion.rearrange});
         this.shade.ease({opacity: this.hovered || !target.tilt ? 0 : 255, ...motion,
-            mode: motion === Motion.park ? Mode.EASE_OUT_EXPO : motion.mode});
-        this.settle(motion);
+            mode: motion === Motion.park || motion === Motion.drop ? Mode.EASE_OUT_EXPO : motion.mode});
+        this.settle(motion, trigger);
     }
 
     syncVisibility() {
@@ -255,20 +279,34 @@ export class Preview {
             this.clone.visible = !this.view.collapsed || !!this.timeline;
     }
 
-    settle(motion = Motion.rearrange) {
-        const target = this.hovered ? hoverFrame(this.target) : this.target;
-        this._fly(this.clone, target, motion, () => {
-            place(this.clone, this.frame);
-            if (this.clone.get_parent() === this.container) {
-                this.container.remove_child(this.clone);
-                this.layer.insert_child_below(this.clone, this.badge?.get_parent() ?? null);
-            }
-            this.syncVisibility();
-        });
+    _cardFrame() {
+        if (this.pressed)
+            return pressedFrame(this.target);
+        return this.hovered && !this.waiting ? hoverFrame(this.target) : this.target;
     }
 
-    attachBadge(row) {
+    settle(motion = Motion.rearrange, trigger = null) {
+        const target = this._cardFrame();
+        this._fly(this.clone, target, motion, () => this._settled(), trigger);
+    }
+
+    _settled() {
+        place(this.clone, this.frame);
+        if (this.clone.get_parent() === this.container) {
+            this.container.remove_child(this.clone);
+            this.layer.insert_child_below(this.clone, this.badge?.get_parent() ?? null);
+        }
+        this.syncVisibility();
+    }
+
+    _badgeY() {
+        return Math.round((this.view.layout.height + this.visibleHeight) / 2 - this.badgeSize * 0.85);
+    }
+
+    attachBadge(row, size) {
         this.badge = row;
+        this.badgeSize = size;
+        row.y = this._badgeY();
         row.connect('destroy', () => {
             if (this.badge === row)
                 this.badge = null;
@@ -296,20 +334,39 @@ export class Preview {
         if (!this.source || !this.clone || this.hovered === hovered)
             return;
         this.hovered = hovered;
-        if (this.pull)
+        if (this.pull || this.pressed || this.waiting)
             return;
-        this.shade.ease({opacity: hovered || !this.target.tilt ? 0 : 255, ...Motion.shade});
-        const motion = hovered ? Motion.hoverIn : Motion.hoverOut;
-        if (!this.flight) {
-            this.settle(motion);
+        this._retarget(hovered ? Motion.hoverIn : Motion.hoverOut);
+    }
+
+    setPressed(pressed, waiting = false) {
+        if (!this.source || !this.clone || (!!this.pressed === pressed && !!this.waiting === waiting))
             return;
-        }
-        // Animate the destination while the window is still shrinking. A late
-        // hover can continue past landing without restarting either curve.
-        this.hoverTimeline?.stop();
-        const start = this.flight.target;
-        const target = hovered ? hoverFrame(this.target) : this.target;
-        const update = frame => {
+        // During parking, shrink the destination without restarting the flight.
+        this.pressed = pressed;
+        this.waiting = waiting;
+        if (!this.pull)
+            this._retarget(pressed ? Motion.press : Motion.release);
+    }
+
+    _retarget(motion) {
+        // A hover can begin during parking and finish after landing. Animate
+        // the destination without restarting the window's flight clock.
+        const track = this.flight ? 'hoverTimeline' : 'timeline';
+        const prior = (this.hoverTimeline ?? this.timeline)?.feedback;
+        if (this.flight)
+            this.hoverTimeline?.stop();
+        else
+            this._stop();
+        this.shade.remove_transition('opacity');
+        const start = this.flight?.target ?? this.frame;
+        const target = this._cardFrame();
+        const from = this.shade.opacity;
+        const to = this.pressed || (this.hovered && !this.waiting) || !this.target.tilt ? 0 : 255;
+        const light = to < from ? cardMotion.brighten : cardMotion.dim;
+        const feedback = {target, to, curve: motion.curve, light, ms: 0};
+        const update = (frame, opacity) => {
+            this.shade.opacity = Math.round(opacity);
             if (this.flight) {
                 this.flight.target = frame;
                 this.flight.draw(this.timeline.get_progress());
@@ -318,10 +375,30 @@ export class Preview {
                 place(this.clone, frame);
             }
         };
-        this.hoverTimeline = this._animate(motion, t => update(interpolate(start, target, t)), () => {
-            this.hoverTimeline = null;
-            update(target);
+        const draw = t => {
+            const ms = t * motion.duration;
+            feedback.ms = ms;
+            // Carry a short sweep's momentum through the reversal. Use only
+            // the last target, so repeated crossings never queue animations.
+            let base = start;
+            let shade = from;
+            if (prior) {
+                const coast = Math.min(ms, 56, prior.ms);
+                base = interpolate(start, prior.target, remaining(prior.curve, prior.ms, coast));
+                const dt = prior.to === to ? ms : coast;
+                shade += (prior.to - from) * remaining(prior.light, prior.ms, dt);
+            }
+            const opacity = prior?.to === to ? shade : shade + (to - shade) * light(ms);
+            update(interpolate(base, target, motion.curve(ms)), opacity);
+        };
+        this[track] = this._animate(motion, draw, () => {
+            this[track] = null;
+            update(target, to);
+            if (!this.flight)
+                this._settled();
         });
+        if (this[track])
+            this[track].feedback = feedback;
     }
 
     _lift() {
@@ -332,25 +409,46 @@ export class Preview {
         }
     }
 
-    drag(x, y, {x: startX, y: startY, view}) {
+    drag(x, y, {x: startX, y: startY, view, slot}) {
         if (!this.clone || !this.source)
             return;
         if (!this.pull) {
             const rect = this.source.meta_window.get_frame_rect();
             const buffer = this.source.meta_window.get_buffer_rect();
             const offset = pullOffset(rect);
-            this.pull = {startX, startY, card: this.frame, shadow: this.clone.addDragShadow(),
+            this.waiting = false;
+            this.pull = {startX, startY, x, y, lift: 1, card: this.frame, shadow: this.clone.addDragShadow(),
                 u: (rect.x - buffer.x + offset.x) / buffer.width,
                 v: (rect.y - buffer.y + offset.y) / buffer.height};
             this._stop();
             this._lift();
             this.shade.ease({opacity: 0, ...Motion.shade});
+            if (slot === null && !view.layout.flat) {
+                const pull = this.pull;
+                pull.lift = 0;
+                this.timeline = this._animate(Motion.lift, t => {
+                    pull.lift = liftProgress(t);
+                    this._drawPull();
+                }, () => {
+                    this.timeline = null;
+                    pull.lift = 1;
+                    this._drawPull();
+                });
+            }
         }
-        this.frame = pullFrame(bounds(this.source), this.pull.card, x, y, this.pull, view.layout);
+        this.pull.x = x;
+        this.pull.y = y;
+        this._drawPull();
+    }
+
+    _drawPull() {
+        const {x, y, card, lift} = this.pull;
+        this.frame = pullFrame(bounds(this.source), card, x, y, this.pull, this.view.layout, lift);
         place(this.clone, this.frame);
     }
 
     _releasePull() {
+        this._stop();
         const {shadow} = this.pull;
         this.pull = null;
         shadow.ease({opacity: 0, ...Motion.rearrange, onComplete: () => shadow.destroy()});
@@ -359,7 +457,7 @@ export class Preview {
     cancelPull() {
         this._releasePull();
         this.shade.ease({opacity: this.hovered || !this.target.tilt ? 0 : 255, ...Motion.shade});
-        this.settle();
+        this.settle(Motion.drop);
     }
 
     hideSource() {
@@ -381,26 +479,29 @@ export class Preview {
         place(this.incoming, frame);
     }
 
-    enter(done) {
+    enter(done, trigger = null) {
         // Fly above the outgoing group, independently of the strip sliding away.
-        const motion = this.pull ? Motion.rearrange : Motion.enter;
+        this.pressed = null;
+        this.waiting = false;
+        const motion = this.pull ? Motion.drop : Motion.enter;
         if (this.pull)
             this._releasePull();
         this._lift();
         this.incoming = this.clone;
         if (this.badge) {
             const button = this.badge.get_parent();
+            this.badge.remove_transition('y');
             this.badge.set_position(button.x + this.badge.x, button.y + this.badge.y);
             button.remove_child(this.badge);
             this.container.add_child(this.badge);
-            this.badge.ease({opacity: 0, ...Motion.hoverOut});
+            this.badge.ease({opacity: 0, ...Motion.badgeOut});
         }
         this.clone = null;
         this.shade.ease({opacity: 0, ...Motion.shade});
         this.shade = null;
         this.target = null;
         this.hideSource();
-        this._fly(this.incoming, bounds(this.source), motion, done);
+        this._fly(this.incoming, bounds(this.source), motion, done, trigger);
     }
 
     _clearIncoming() {

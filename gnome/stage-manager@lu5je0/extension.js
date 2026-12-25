@@ -5,11 +5,12 @@ import Meta from 'gi://Meta';
 import Shell from 'gi://Shell';
 import St from 'gi://St';
 
+import * as AltTab from 'resource:///org/gnome/shell/ui/altTab.js';
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 import {Ornament} from 'resource:///org/gnome/shell/ui/popupMenu.js';
 import * as QuickSettings from 'resource:///org/gnome/shell/ui/quickSettings.js';
-import {Extension} from 'resource:///org/gnome/shell/extensions/extension.js';
-import {Stages, dragAnchor, dragFrame, pullOffset, strip, thumbnail} from './model.js';
+import {Extension, InjectionManager} from 'resource:///org/gnome/shell/extensions/extension.js';
+import {Stages, SwitchHistory, dragAnchor, dragFrame, pastStrip, pullOffset, shouldLift, strip, thumbnail} from './model.js';
 import {bounds, Motion, Preview} from './preview.js';
 
 function appFor(window) {
@@ -31,6 +32,18 @@ function eligible(window) {
 function monitorFor(x, y) {
     return Main.layoutManager.monitors.find(m => x >= m.x && x < m.x + m.width &&
         y >= m.y && y < m.y + m.height);
+}
+
+function coversMonitor(w, monitor) {
+    if (w.is_fullscreen())
+        return true;
+    // Undecorated games can cover the display without requesting fullscreen.
+    if (w.decorated || w.is_maximized())
+        return false;
+    const rect = w.get_frame_rect();
+    return rect.x <= monitor.x && rect.y <= monitor.y &&
+        rect.x + rect.width >= monitor.x + monitor.width &&
+        rect.y + rect.height >= monitor.y + monitor.height;
 }
 
 function focusedWindow() {
@@ -83,6 +96,7 @@ export default class StageManager extends Extension {
         this._watched = new Map();
         this._signals = [];
         this._views = new Map();
+        this._watchSwitcher();
         this._revealAfterOverview = false;
         const queue = () => this._queue();
         const listen = (object, name, callback = queue) =>
@@ -91,7 +105,12 @@ export default class StageManager extends Extension {
         this._desktop = new St.Widget({layout_manager: new Clutter.FixedLayout()});
         global.window_group.add_child(this._desktop);
         listen(global.display, 'restacked', () => this._stackCards());
-        listen(global.display, 'notify::focus-window');
+        this._history = new SwitchHistory();
+        this._history.focus(focusedWindow());
+        listen(global.display, 'notify::focus-window', () => {
+            this._history.focus(focusedWindow());
+            queue();
+        });
         listen(global.display, 'window-created', (_display, w) => {
             if (w.get_window_type() === Meta.WindowType.NORMAL)
                 this._watch(w, true);
@@ -140,6 +159,58 @@ export default class StageManager extends Extension {
         listen(Main.sessionMode, 'updated');
         listen(global.stage, 'captured-event', (_stage, event) => this._event(event));
         this._queue();
+    }
+
+    _orderSwitcher(list) {
+        if (!this._owned.size)
+            return;
+        const compare = (a, b) => this._history.compare(a, b, this._owned);
+        // Keep Shell's filtering and app grouping. The popup indexes its
+        // icons, clickable buttons and thumbnail arrows in the same order.
+        const rows = list.icons.map((icon, i) => {
+            icon.cachedWindows?.sort(compare);
+            return {icon, button: list._items[i], arrow: list._arrows?.[i],
+                window: icon.cachedWindows?.[0] ?? icon.window};
+        });
+        rows.sort((a, b) => compare(a.window, b.window));
+        rows.forEach(({icon, button, arrow, window}, i) => {
+            list.icons[i] = icon;
+            list._items[i] = button;
+            if (list._arrows)
+                list._arrows[i] = arrow;
+            if (list.windows)
+                list.windows[i] = window;
+            if (list._list.get_child_at_index(i) !== button)
+                list._list.set_child_at_index(button, i);
+        });
+    }
+
+    _watchSwitcher() {
+        // The same popup handles Super+Tab and Alt+`. Only a committed Alt+Tab
+        // selection should affect the next pair of flights, including quick taps.
+        const manager = this;
+        const altTab = new WeakSet();
+        this._switcher = new InjectionManager();
+        for (const popup of [AltTab.AppSwitcherPopup, AltTab.WindowSwitcherPopup]) {
+            this._switcher.overrideMethod(popup.prototype, '_initialSelection', original =>
+                function (backward, binding) {
+                    manager._orderSwitcher(this._switcherList);
+                    if (this._modifierMask === Clutter.ModifierType.MOD1_MASK &&
+                        /^switch-(applications|windows)(-backward)?$/.test(binding))
+                        altTab.add(this);
+                    return original.call(this, backward, binding);
+                });
+            this._switcher.overrideMethod(popup.prototype, '_finish', original =>
+                function (...args) {
+                    if (altTab.has(this)) {
+                        const item = this._items[this._selectedIndex];
+                        manager._altTabTarget = item?.cachedWindows?.[Math.max(0, this._currentWindow)] ??
+                            item?.window;
+                        manager._queue();
+                    }
+                    return original.apply(this, args);
+                });
+        }
     }
 
     _watch(w, created = false) {
@@ -239,7 +310,39 @@ export default class StageManager extends Extension {
         }
     }
 
+    _deferFullscreenSwitch(view, list, focus) {
+        const {active} = view.model;
+        const switching = focus && !focus.minimized && list.includes(focus) &&
+            active && !active.includes(focus) &&
+            active.some(w => list.includes(w) && !w.minimized && coversMonitor(w, view.monitor));
+        if (view.pendingFocus && (!switching || view.pendingFocus !== focus)) {
+            if (view.focusTimer)
+                GLib.source_remove(view.focusTimer);
+            view.focusTimer = 0;
+            view.pendingFocus = null;
+        }
+        if (!switching)
+            return false;
+        // A helper can briefly take focus while a game is presenting. Require
+        // stable focus before minimizing the game, without refocusing it or
+        // undoing an explicit minimize. Overview selections use their own path.
+        if (!view.pendingFocus) {
+            view.pendingFocus = focus;
+            view.focusTimer = GLib.timeout_add(GLib.PRIORITY_DEFAULT, 220, () => {
+                view.focusTimer = 0;
+                this._queue();
+                return GLib.SOURCE_REMOVE;
+            });
+        }
+        if (view.focusTimer)
+            return true;
+        view.pendingFocus = null;
+        return false;
+    }
+
     _sync() {
+        const altTabTarget = this._altTabTarget;
+        this._altTabTarget = null;
         if (Main.overview.visible || Main.sessionMode.isLocked || !Main.sessionMode.hasWindows) {
             this._clearViews();
             return;
@@ -281,6 +384,11 @@ export default class StageManager extends Extension {
                 continue;
             }
             const view = this._views.get(m.index) ?? this._newView(m, model);
+            if (this._deferFullscreenSwitch(view, list, focus)) {
+                if (focus === altTabTarget)
+                    this._altTabTarget = focus;
+                continue;
+            }
             // Only unmanaged windows leave _watched. Moving a window to
             // another workspace doesn't count as closing it.
             const closed = model.active?.every(w => !this._watched.has(w));
@@ -296,7 +404,7 @@ export default class StageManager extends Extension {
                 model.select(next);
             if (closed || parking.length)
                 view.offset = 0;
-            this._render(view);
+            this._render(view, altTabTarget && focus === altTabTarget && list.includes(focus) ? 'alt-tab' : null);
             for (const w of parking)
                 this._watched.get(w).parking = false;
             if (next && (!focus || focus.get_window_type() === Meta.WindowType.DESKTOP ||
@@ -329,8 +437,23 @@ export default class StageManager extends Extension {
         const edge = new St.Widget({reactive: true, width: 1, visible: false});
         Main.layoutManager.addChrome(edge);
         const view = {monitor, model, base, container, layer, edge, previews: new Map(), buttons: [], offset: 0};
+        const cancelReveal = () => {
+            if (view.dwell)
+                GLib.source_remove(view.dwell);
+            view.dwell = 0;
+        };
+        edge.connect('leave-event', () => {
+            cancelReveal();
+            return Clutter.EVENT_PROPAGATE;
+        });
+        edge.connect('destroy', cancelReveal);
         edge.connect('enter-event', () => {
-            if (!view.fullscreen && Main.actionMode === Shell.ActionMode.NORMAL && !this._moving && !view.watch) {
+            cancelReveal();
+            view.dwell = GLib.timeout_add(GLib.PRIORITY_DEFAULT, 240, () => {
+                view.dwell = 0;
+                if (!edge.visible || global.get_pointer()[0] !== monitor.x || view.fullscreen ||
+                    Main.actionMode !== Shell.ActionMode.NORMAL || this._moving || view.watch)
+                    return GLib.SOURCE_REMOVE;
                 // Client windows can consume motion events. Check the pointer only
                 // while the strip is temporarily open, including gaps between cards.
                 view.watch = GLib.timeout_add(GLib.PRIORITY_DEFAULT, 32, () => {
@@ -345,7 +468,8 @@ export default class StageManager extends Extension {
                     return GLib.SOURCE_REMOVE;
                 });
                 this._render(view);
-            }
+                return GLib.SOURCE_REMOVE;
+            });
             return Clutter.EVENT_PROPAGATE;
         });
         this._views.set(monitor.index, view);
@@ -374,7 +498,10 @@ export default class StageManager extends Extension {
             layer.get_parent().remove_child(layer);
             parent.insert_child_at_index(layer, 0);
         }
-        if (view.shift === x)
+        // Reparenting can cancel the edge animation while its target is
+        // unchanged. Resume the remaining distance on the desktop layer.
+        const resuming = view.shift === x;
+        if (resuming && (layer.translation_x === x || layer.get_transition('translation-x')))
             return;
         const initial = view.shift === undefined;
         const reveal = initial && this._revealAfterOverview && !hidden && view.cardCount > 0;
@@ -386,7 +513,15 @@ export default class StageManager extends Extension {
             for (const preview of view.previews.values())
                 preview.syncVisibility();
         }
-        const motion = initial && !reveal ? Motion.instant : hidden ? Motion.hide : Motion.reveal;
+        let motion;
+        if (initial && !reveal)
+            motion = Motion.instant;
+        else if (hidden)
+            motion = layer.get_parent() === view.container ? Motion.edgeHide : Motion.hide;
+        else if (view.watch)
+            motion = Motion.edgeReveal;
+        else
+            motion = reveal || resuming || this._moving ? Motion.reveal : Motion.uncover;
         layer.ease({translation_x: x, ...motion, onComplete: () => {
             if (!hidden || view.watch || view.shift !== x)
                 return;
@@ -400,9 +535,9 @@ export default class StageManager extends Extension {
         }});
     }
 
-    _render(view) {
+    _render(view, trigger = null) {
         const {monitor, model, previews, layer} = view;
-        const fullscreen = model.active?.some(w => w.is_fullscreen());
+        const fullscreen = model.active?.some(w => coversMonitor(w, monitor));
         view.fullscreen = fullscreen || monitor.inFullscreen;
         const area = fullscreen ? monitor : Main.layoutManager.getWorkAreaForMonitor(monitor.index);
         view.area = area;
@@ -428,6 +563,7 @@ export default class StageManager extends Extension {
                 w.is_maximized() || w.get_frame_rect().x <= regular.x + regular.width / 5));
         // Slide the original cards away without widening them underneath the window.
         const flat = view.autoHide && (view.watch || view.layout?.flat);
+        const revealingFlat = flat && view.watch && view.collapsed;
         const layout = flat ? strip(area, groups.length, true) : regular;
         if (flat && !view.layout?.flat && view.shift < 0)
             layer.translation_x = monitor.x - layout.x - layout.width - 12;
@@ -464,7 +600,7 @@ export default class StageManager extends Extension {
                         state.steamFrame = null;
                     preview.destroy();
                     previews.delete(w);
-                });
+                }, trigger);
             } else if (i === 0 && view.front !== w && preview?.incoming) {
                 // Another Dock click can change focus mid-flight.
                 view.container.set_child_above_sibling(preview.incoming, null);
@@ -495,10 +631,10 @@ export default class StageManager extends Extension {
                     }
                     const target = thumbnail(layout, i - view.offset + reserve, depth,
                         layout.flat ? w.get_frame_rect() : actor);
-                    const motion = this._revealAfterOverview ? Motion.instant :
-                        preview.following ? Motion.rearrange :
+                    const motion = this._revealAfterOverview || revealingFlat ? Motion.instant :
+                        preview.following ? Motion.drop :
                         parking ? Motion.park : preview.clone ? Motion.rearrange : Motion.instant;
-                    preview.park(target, motion, state?.steamFrame);
+                    preview.park(target, motion, state?.steamFrame, trigger);
                     if (preview.clone.get_parent() === layer)
                         order.push(preview.clone);
                 }
@@ -511,21 +647,23 @@ export default class StageManager extends Extension {
             view.key = key;
             if (this._drag?.view === view)
                 this._cancelDrag();
+            const inset = layout.flat ? 8 : 0;
             const old = new Map(view.buttons.map(b => [b.stageId, b]));
             view.buttons = shown.map((group, i) => {
                 const id = group.map(w => w.get_stable_sequence()).join(',');
                 let button = old.get(id);
-                if (button && button.width === layout.width && Math.abs(button.height - layout.height) < 0.01) {
+                if (button && button.width === layout.width - inset &&
+                    Math.abs(button.height - layout.height) < 0.01) {
                     old.delete(id);
                     // Keep the slots clickable while the badges move between them.
                     const y = layout.y + (i + reserve) * layout.height;
                     const badge = button.get_first_child();
                     badge.remove_transition('translation-y');
                     badge.translation_y += button.y - y;
-                    button.set_position(layout.x, y);
+                    button.set_position(layout.x + inset, y);
                     badge.ease({translation_y: 0, ...Motion.rearrange});
                 } else {
-                    button = this._button(view, group, i + reserve);
+                    button = this._button(view, group, i + reserve, inset);
                     button.stageId = id;
                 }
                 return button;
@@ -543,11 +681,13 @@ export default class StageManager extends Extension {
         }
     }
 
-    _button(view, group, i) {
+    _button(view, group, i, inset) {
         const {layout, layer} = view;
+        // Leave the outer edge available for revealing the strip without
+        // holding the adjacent card enlarged once the slide is complete.
         const button = new St.Widget({
             reactive: true, track_hover: true, accessible_name: group.map(w => w.title).join(', '),
-            x: layout.x, y: layout.y + i * layout.height, width: layout.width, height: layout.height,
+            x: layout.x + inset, y: layout.y + i * layout.height, width: layout.width - inset, height: layout.height,
             layout_manager: new Clutter.FixedLayout(),
         });
         layer.add_child(button);
@@ -555,12 +695,10 @@ export default class StageManager extends Extension {
         const size = Math.min(36, Math.round(layout.height * 0.23), Math.floor((layout.width - 8) / Math.max(1, apps.length)));
         const row = new St.BoxLayout({opacity: 0});
         button.add_child(row);
-        const frame = thumbnail(layout, i, 0, layout.flat
-            ? group[0].get_frame_rect() : group[0].get_compositor_private());
-        row.set_position(8, Math.round((layout.height + frame.height) / 2 - size * 0.85));
+        row.x = 8 - inset;
         for (const app of apps)
             row.add_child(app.create_icon_texture(size));
-        view.previews.get(group[0])?.attachBadge(row);
+        view.previews.get(group[0])?.attachBadge(row, size);
         row.ease({opacity: 255, ...Motion.badge});
         button.connect('notify::hover', () => {
             for (const w of group)
@@ -582,6 +720,8 @@ export default class StageManager extends Extension {
             this._drag = {view, group, x, y, badge,
                 slot: touch ? event.get_event_sequence().get_slot() : null,
                 grab: touch ? null : global.stage.grab(button)};
+            for (const w of group)
+                view.previews.get(w)?.setPressed(true);
             return Clutter.EVENT_STOP;
         });
         button.connect('scroll-event', (_b, event) => {
@@ -627,14 +767,24 @@ export default class StageManager extends Extension {
             const {view, group, badge, x: startX, y: startY} = this._drag;
             const w = group[0];
             // Once a drag has started, returning to its origin cancels it.
-            const moved = this._drag.moved || Math.hypot(x - startX, y - startY) > (touch ? 16 : 10);
+            const drag = this._drag;
+            const moved = drag.moved || Math.hypot(x - startX, y - startY) > (touch ? 16 : 5);
+            const lift = moved && (drag.lifted || touch || view.layout.flat ||
+                shouldLift(x - startX, y - startY, view.layout));
             if ((type === Clutter.EventType.MOTION || type === Clutter.EventType.TOUCH_UPDATE) && moved) {
-                this._drag.moved = true;
-                view.previews.get(w)?.drag(x, y, this._drag);
+                if (lift) {
+                    view.previews.get(w)?.drag(x, y, drag);
+                    drag.lifted = true;
+                }
+                if (!drag.moved) {
+                    drag.moved = true;
+                    for (const member of group)
+                        view.previews.get(member)?.setPressed(false, !lift && member === w);
+                }
             }
             if (type === Clutter.EventType.TOUCH_END ||
                 (type === Clutter.EventType.BUTTON_RELEASE && event.get_button() === 1)) {
-                const drop = moved && x > view.layout.x + view.layout.width && monitorFor(x, y) === view.monitor;
+                const drop = lift && pastStrip(x, view.layout, touch) && monitorFor(x, y) === view.monitor;
                 this._cancelDrag(drop);
                 const shift = !!(event.get_state() & Clutter.ModifierType.SHIFT_MASK);
                 const stack = view.model.groupOf(w);
@@ -665,7 +815,10 @@ export default class StageManager extends Extension {
             Main.actionMode === Shell.ActionMode.NORMAL) {
             const target = global.stage.get_event_actor(event);
             const view = this._views.get(monitorFor(x, y)?.index);
-            if (view && (target === global.stage || Main.layoutManager._backgroundGroup.contains(target))) {
+            // A fullscreen surface can disappear for one frame during a mode
+            // change. Its click must never turn into a show-desktop action.
+            if (view && !view.fullscreen && !view.monitor.inFullscreen &&
+                (target === global.stage || Main.layoutManager._backgroundGroup.contains(target))) {
                 if (view.expanded) {
                     view.expanded = null;
                     this._render(view);
@@ -681,11 +834,15 @@ export default class StageManager extends Extension {
     _cancelDrag(drop = false) {
         if (!this._drag)
             return;
-        const {grab, view, group, moved} = this._drag;
+        const {grab, view, group, lifted} = this._drag;
         this._drag = null;
         grab?.dismiss();
+        if (!lifted) {
+            for (const w of group)
+                view.previews.get(w)?.setPressed(false);
+        }
         const preview = view.previews.get(group[0]);
-        if (moved && preview?.source && preview.clone && !drop)
+        if (lifted && preview?.source && preview.pull && !drop)
             preview.cancelPull();
     }
 
@@ -697,7 +854,7 @@ export default class StageManager extends Extension {
             view.model.join(window);
         else
             view.model.select(window ? view.model.groupOf(window) : null, window);
-        this._render(view);
+        this._render(view, window && !join ? 'card' : null);
         window?.activate(global.get_current_time());
     }
 
@@ -708,11 +865,16 @@ export default class StageManager extends Extension {
         const actor = w.get_compositor_private();
         if (!actor || !actor.width || !actor.height)
             return;
-        if (!moving.anchor) {
+        if (!moving.anchor || moving.snapped) {
             const moved = w.get_buffer_rect();
             if (w.is_maximized() || (moved.x === initial.x && moved.y === initial.y))
                 return;
             moving.anchor = dragAnchor(initial, moved, x, y);
+            // Mutter can hold the first move flush against the work area.
+            // Re-read the grip when the edge releases, before shrinking.
+            const rect = w.get_frame_rect();
+            moving.snapped = rect.x === view.area.x ||
+                rect.x + rect.width === view.area.x + view.area.width;
         }
         if (moving.x === x && moving.y === y && moving.width === actor.width && moving.height === actor.height)
             return;
@@ -723,6 +885,7 @@ export default class StageManager extends Extension {
             !view.previews.has(w) && !w.is_maximized() &&
             dragFrame(bounds(actor), card, x, y, moving.anchor, layout);
         if (frame) {
+            moving.snapped = false;
             moving.preview ??= new Preview(view, actor);
             moving.preview.follow(frame);
         } else {
@@ -817,6 +980,8 @@ export default class StageManager extends Extension {
             preview.destroy();
         if (view.watch)
             GLib.source_remove(view.watch);
+        if (view.focusTimer)
+            GLib.source_remove(view.focusTimer);
         view.edge.destroy();
         view.base.destroy();
         view.container.destroy();
@@ -837,6 +1002,9 @@ export default class StageManager extends Extension {
         for (const [obj, id] of this._signals)
             obj.disconnect(id);
         this._signals = null;
+        this._switcher.clear();
+        this._switcher = null;
+        this._altTabTarget = null;
         this._endMove();
         for (const w of this._watched.keys())
             this._unwatch(w);

@@ -1,3 +1,24 @@
+// Mutter sorts minimized windows last. Only user-minimized windows belong
+// in that tier: the compositor also minimizes the windows behind our cards.
+export class SwitchHistory {
+    _order = new WeakMap();
+    _sequence = 0;
+
+    focus(window) {
+        if (window)
+            this._order.set(window, ++this._sequence);
+    }
+
+    compare(a, b, parked) {
+        const hidden = w => w.minimized && !parked.has(w);
+        if (hidden(a) !== hidden(b))
+            return hidden(a) ? 1 : -1;
+        const recent = (this._order.get(b) ?? 0) - (this._order.get(a) ?? 0);
+        // Windows already open at enable time have no focus history yet.
+        return recent || b.get_user_time() - a.get_user_time();
+    }
+}
+
 // Each display and workspace has its own ordered list. The first member is
 // the last focused window. Identity survives a change in stacking order.
 export class Stages {
@@ -111,11 +132,13 @@ export function strip(area, count, flat = false) {
     // Allow about 160 logical pixels per slot, with room to scroll on small screens.
     const slots = Math.min(count, 6, Math.max(3, Math.floor((area.height - 12) / 160)));
     const height = Math.min(190, (area.height - 12) / Math.max(slots, 5.45));
+    // The clickable slot includes the left inset and two pixels on the right.
+    const cardWidth = flat
+        ? Math.round(Math.min(area.width * 0.18, height * 1.8)) - 18
+        : Math.min(210, Math.round(area.width * 0.112), Math.round(height * 1.24));
     return {
         x: area.x, y: Math.round(area.y + (area.height - slots * height) / 2),
-        width: flat
-            ? Math.round(Math.min(area.width * 0.18, height * 1.8))
-            : Math.min(210, Math.round(area.width * 0.112), Math.round(height * 1.24)),
+        width: cardWidth + 18, cardWidth,
         height, slots, flat,
     };
 }
@@ -126,24 +149,75 @@ export function cardRadius(width, height) {
     return Math.min(short / 2, 11, Math.max(7, short * 0.07));
 }
 
-// Anchor the preview at the midpoint of its left edge, keeping the badge
-// and the pointer target stationary while the image grows.
+// Fit the card edges and the unshaded fraction separately. A cascade of
+// equal first-order filters gives a smooth start and a monotonic tail.
+export const CARD_MS = 440;
+
+function response(order, rate, taper = 0) {
+    const sample = t => {
+        // The last tenth of the brightness change takes longer than the zoom.
+        const x = t * rate / (1 + taper * t);
+        let term = 1;
+        let sum = 1;
+        for (let i = 1; i < order; i++) {
+            term *= x / i;
+            sum += term;
+        }
+        return 1 - Math.exp(-x) * sum;
+    };
+    const end = sample(CARD_MS / 1000);
+    return ms => sample(Math.min(CARD_MS, Math.max(0, ms)) / 1000) / end;
+}
+
+export const cardMotion = {
+    grow: response(5, 28.9),
+    shrink: response(5, 30.5),
+    brighten: response(4, 28.5, 0.86),
+    dim: response(3, 19.6),
+    press: response(4, 23.1),
+};
+
+function scaleCard(frame, scale) {
+    return {...frame, width: frame.width * scale, height: frame.height * scale,
+        x: frame.x + frame.width * (1 - scale) / 2,
+        y: frame.y + frame.height * (1 - scale) / 2};
+}
+
 export function hoverFrame(frame) {
-    return {...frame, width: frame.width * 1.04, height: frame.height * 1.04,
-        y: frame.y - frame.height * 0.02};
+    return scaleCard(frame, 1.08);
+}
+
+export function pressedFrame(frame) {
+    return scaleCard(frame, 0.92);
 }
 
 export function thumbnail(layout, index, depth, rect) {
-    const compression = layout.flat ? 1 : 0.84;
-    const scale = Math.min((layout.width - 18) / (rect.width * compression),
-        layout.height * 0.84 / rect.height);
-    const width = rect.width * scale * compression;
-    const height = rect.height * scale;
+    // The temporary strip shows a flat aspect-fit preview. Permanent cards
+    // use a minimum projected height for small windows and size-dependent
+    // perspective. Fit the width cap before projecting, so both edges of
+    // ultrawide windows scale together.
+    const maxWidth = layout.cardWidth;
+    let width, height, tilt;
+    if (layout.flat) {
+        const scale = Math.min(maxWidth / rect.width, layout.height * 0.84 / rect.height);
+        width = rect.width * scale;
+        height = rect.height * scale;
+        tilt = 0;
+    } else {
+        const ratio = rect.width / rect.height;
+        const depthScale = 0.103 / maxWidth;
+        const natural = Math.max(layout.height * 0.59, rect.height * 0.18);
+        const limit = maxWidth / (0.73 - depthScale * maxWidth);
+        height = Math.min(natural, layout.height * 0.89, limit / ratio);
+        const front = height * ratio;
+        width = 0.73 * front / (1 + depthScale * front);
+        tilt = width / (maxWidth * 6.8 - width);
+    }
     const offset = Math.min(depth, 2);
     return {
         x: layout.x + 16 - offset * 5,
         y: layout.y + layout.height * (index + 0.5) - height / 2 - offset * 7,
-        width, height, tilt: layout.flat ? 0 : 0.145,
+        width, height, tilt,
         horizon: layout.y + layout.height * layout.slots / 2,
     };
 }
@@ -187,29 +261,56 @@ function anchoredFrame(frame, x, y, {u, v}) {
     return frame;
 }
 
+// Small pointer movements cancel a click before they lift a window.
+// Measured thresholds on a 161 px wide strip are about 77 px horizontally
+// and 55 px vertically, with a shorter travel on diagonals.
+export function shouldLift(dx, dy, layout) {
+    const x = Math.abs(dx) / Math.min(77, layout.cardWidth * 0.48);
+    const y = Math.abs(dy) / Math.min(55, layout.height * 0.35);
+    return x ** 1.5 + y ** 1.5 >= 1;
+}
+
+const liftResponse = x => 1 - (1 + x) * Math.exp(-x);
+const liftEnd = liftResponse(5.7);
+export const liftProgress = t => liftResponse(t * 5.7) / liftEnd;
+
+// Reaching full size during a drag still allows a drop back on the strip.
+export function pastStrip(x, layout, touch) {
+    const margin = touch || layout.flat ? 0 : Math.min(46, layout.cardWidth * 0.285);
+    return x > layout.x + layout.width + margin;
+}
+
 export function pullOffset(rect) {
     return {x: Math.min(48, rect.width / 4), y: Math.min(24, rect.height / 4)};
 }
 
-export function pullFrame(full, card, x, y, anchor, layout) {
-    const t = Math.max(0, Math.min(1, (x - anchor.startX) / (layout.width * 1.5)));
-    const frame = anchoredFrame(interpolate(card, full, smoothstep(t)), x, y, anchor);
-    // Ease from the pressed spot to the title bar during the first half
-    // strip width. Reversing the drag retraces the same path to the card.
-    const p = Math.min(1, t * 3);
+export function pullFrame(full, card, x, y, anchor, layout, lift = 1) {
+    // On a 161 px strip, grabs at x=45, 78 and 112 all reached full
+    // width after about 120 px of travel. Reverse along the same path.
+    const travel = (layout.flat ? layout.width : layout.cardWidth) * 0.75;
+    const t = Math.max(0, Math.min(1, (x - anchor.startX) / travel));
+    const size = t + 0.085 * (1 - t) * smoothstep(Math.min(1, t * 5));
+    const frame = interpolate(card, full, size * lift);
+    frame.tilt = card.tilt * (1 - smoothstep(Math.min(1, t * lift / 0.6)));
+    anchoredFrame(frame, x, y, anchor);
+    // Move the grip from the pressed pixel to the upper-left title bar.
+    const p = Math.min(1, t * 2);
     const blend = smoothstep(p);
     const left = card.x + x - anchor.startX;
     const top = card.y + y - anchor.startY;
-    frame.x = left + (frame.x - left) * blend;
-    frame.y = top + (frame.y - top) * blend;
+    // Bridge the distance travelled while the pointer was still inside
+    // the lift threshold, then keep the grip fixed for the rest of the drag.
+    const follow = smoothstep(Math.min(1, lift * 2.5));
+    frame.x = card.x + (left + (frame.x - left) * blend - card.x) * follow;
+    frame.y = card.y + (top + (frame.y - top) * blend - card.y) * follow;
     return frame;
 }
 
 // The measured title-bar drag has nearly constant scale velocity between
-// a short acceleration and a longer deceleration. Integrate both ramps.
+// short acceleration and deceleration ramps. Integrate both ramps.
 function dragProgress(t) {
-    const start = 0.06;
-    const end = 0.16;
+    const start = 0.05;
+    const end = 0.04;
     const distance = 1 - (start + end) / 2;
     if (t < start)
         return t * t / (2 * start * distance);
@@ -220,15 +321,15 @@ function dragProgress(t) {
 
 export function dragFrame(full, card, x, y, anchor, layout) {
     // Keep the trigger near the strip even for very wide windows.
-    const begin = Math.min(anchor.startX, layout.x + layout.width * 1.5);
-    const end = layout.x + (begin - layout.x) / 2;
+    const begin = Math.min(anchor.startX, layout.x + layout.cardWidth * 1.9);
+    const end = layout.x + (begin - layout.x) * 0.516;
     if (begin <= end || x >= begin)
         return null;
     const t = Math.max(0, Math.min(1, (begin - x) / (begin - end)));
     const frame = interpolate(full, card, dragProgress(t));
     // Kitty stayed flat until its height fell from 694 to about 235 px.
     // Turn and foreshorten together, then invert the final projection.
-    const turn = smoothstep(Math.max(0, Math.min(1, (t - 0.74) / 0.22)));
+    const turn = smoothstep(Math.max(0, Math.min(1, (t - 0.79) / 0.20)));
     frame.tilt = card.tilt * turn;
     const flatWidth = full.width * frame.height / full.height;
     frame.width = flatWidth + (frame.width - flatWidth) * turn;
@@ -239,9 +340,9 @@ export function dragFrame(full, card, x, y, anchor, layout) {
 // expansion is critically damped. Parking accelerates a little more slowly.
 export const FLIGHT_MS = 520;
 
-function spring(entering, seconds) {
+function spring(entering, seconds, fromCard = false) {
     if (entering) {
-        const t = 17.57 * seconds;
+        const t = (fromCard ? 2 * Math.PI / 0.38 : 17.57) * seconds;
         return 1 - (1 + t) * Math.exp(-t);
     }
     const angle = 4 * seconds;
@@ -249,21 +350,34 @@ function spring(entering, seconds) {
 }
 
 // Normalize the truncated tail so the last frame hits the destination exactly.
+const clickEnd = spring(true, FLIGHT_MS / 1000, true);
 const enterEnd = spring(true, FLIGHT_MS / 1000);
 const parkEnd = spring(false, FLIGHT_MS / 1000);
 
-export function flightProgress(elapsedMs, entering) {
-    const seconds = Math.max(0, Math.min(FLIGHT_MS, elapsedMs)) / 1000;
+export function flightProgress(elapsedMs, entering, fromCard = false) {
+    let ms = Math.max(0, Math.min(FLIGHT_MS, elapsedMs));
+    if (fromCard) {
+        // Relative to button-up, a click accelerates more gently than an
+        // external activation. Remap the clock without delaying the first tick.
+        const ramp = entering ? 35 : 28;
+        ms *= (1 + ramp / FLIGHT_MS) * ms / (ms + ramp);
+    }
+    const seconds = ms / 1000;
+    if (entering && fromCard)
+        return spring(true, seconds, true) / clickEnd;
     return spring(entering, seconds) / (entering ? enterEnd : parkEnd);
 }
 
 // The right edge follows the easing curve. The left edge swings inward as
 // the window turns, then straightens. Phase runs from card (0) to window (1).
 export function flightFrame(base, full, phase) {
-    const bend = 4 * phase * (1 - phase) * (1.4 - 0.8 * phase);
-    const inset = Math.min(base.width * 0.4, full.width * 0.095 * bend);
-    const extra = full.height * 0.055 * bend;
+    // The near edge initially lags the linear height, then overtakes it.
+    // Both deviations vanish at the endpoints, including on reversal.
+    const envelope = 4 * phase * (1 - phase);
+    const bend = envelope * (1.18 - 0.36 * phase);
+    const inset = Math.min(base.width * 0.4, full.width * 0.101 * bend);
+    const extra = full.height * (-0.034 + phase * (0.043 + 0.063 * phase)) * envelope;
     return {...base, x: base.x + inset, width: base.width - inset,
         y: base.y - extra / 2, height: base.height + extra,
-        tilt: base.tilt + (0.43 - base.tilt) * bend};
+        tilt: base.tilt + (0.282 - base.tilt) * bend * (0.74 + 0.46 * phase)};
 }

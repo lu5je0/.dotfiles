@@ -3,7 +3,13 @@
 set -eu
 tests=$(cd "$(dirname "$0")" && pwd)
 work=$(mktemp -d)
-trap 'rm -rf -- "$work"' EXIT
+cleanup_test_home() {
+    # GVfs can flush metadata just after the private D-Bus session exits.
+    rm -rf -- "$work" 2>/dev/null && return 0
+    sleep 0.3
+    rm -rf -- "$work"
+}
+trap cleanup_test_home EXIT
 unset DBUS_SESSION_BUS_ADDRESS DISPLAY WAYLAND_DISPLAY SESSION_MANAGER
 export HOME="$work" XDG_RUNTIME_DIR="$work/runtime" XDG_DATA_HOME="$work/data"
 export XDG_CONFIG_HOME="$work/config" XDG_STATE_HOME="$work/state" XDG_CACHE_HOME="$work/cache"
@@ -23,6 +29,10 @@ if ! dbus-run-session -- bash -eu > session.log 2>&1 <<'SESSION'
 gsettings set org.gnome.desktop.interface enable-hot-corners false
 gsettings set org.gnome.mutter center-new-windows true
 gsettings set org.gnome.mutter edge-tiling true
+gsettings set org.gnome.mutter dynamic-workspaces true
+gsettings set org.gnome.shell.app-switcher current-workspace-only false
+gsettings set org.gnome.desktop.wm.keybindings switch-windows "[]"
+gsettings set org.gnome.desktop.wm.keybindings switch-applications "['<Super>Tab', '<Alt>Tab']"
 gsettings set org.gnome.shell welcome-dialog-last-shown-version "'51.1'"
 gsettings set org.gnome.shell enabled-extensions "['stage-manager@lu5je0', 'stage-test@local']"
 gnome-shell --headless --force-animations --virtual-monitor 1280x800 --no-x11 &
@@ -36,7 +46,11 @@ done
 test -e ready
 gnome-text-editor --new-window &
 gnome-calculator &
-for i in {1..800}; do
+for i in {1..950}; do
+    if [ -e third ]; then
+        mv third launched
+        kitty --config NONE sleep 20 &
+    fi
     if [ -e more ]; then
         mv more started
         gnome-text-editor --new-window &
