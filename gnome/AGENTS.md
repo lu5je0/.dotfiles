@@ -161,6 +161,13 @@ Mark Shot 由 NixOS desktop 配置安装，包定义在 `nix/nixos/pkgs/mark-sho
 命令行工具和配置说明见 `nix/nixos/pkgs/window-decorations/`。
 运行 `node gnome/window-decorations@lu5je0/tests/rules.test.mjs` 和 `bash gnome/window-decorations@lu5je0/tests/session.sh` 验证规则及真实窗口生命周期。
 
+## Gradient Panel
+
+`gradient-panel@lu5je0/` 使用 GNOME 51 的原生顶栏。NixOS 桌面默认安装并启用。已有自定义启用列表时，停用 `transparent-top-bar@ftpix.com` 后再启用此扩展。
+
+- 主显示器壁纸、屏幕布局或顶栏高度变化时，异步读取壁纸缩略图。顶部以浅色为主时用深色前景，深色时用白色前景，明暗混合时在壁纸上方绘制从 31% 黑色平滑淡出的渐变。概览沿用浅色前景。
+- `nix build .#gradient-panel --no-link` 构建并验证取样和曲线。`bash gnome/gradient-panel@lu5je0/tests/session.sh` 在独立 GNOME 会话检查壁纸切换、实际像素、概览和扩展停启。
+
 ## Glass Dock
 
 `glass-dock@lu5je0/` 是 GNOME Shell 51 的独立扩展。NixOS 桌面默认安装并启用 Glass Dock，使用 GNOME 收藏夹。

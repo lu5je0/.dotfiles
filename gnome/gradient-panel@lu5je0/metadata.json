@@ -1,0 +1,6 @@
+{
+    "uuid": "gradient-panel@lu5je0",
+    "name": "Gradient Panel",
+    "description": "按壁纸顶部明暗调整 GNOME 顶栏文字、图标与背景渐变。",
+    "shell-version": ["51"]
+}

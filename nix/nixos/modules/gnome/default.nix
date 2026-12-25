@@ -9,9 +9,9 @@
 let
   shellExtensions = [
     pkgs.gnomeExtensions.gtk4-desktop-icons-ng-ding
-    pkgs.gnomeExtensions.transparent-top-bar-adjustable-transparency
     pkgs.gnomeExtensions.chinese-calendar
     localPkgs.glass-dock
+    localPkgs.gradient-panel
     localPkgs.kimpanel
     localPkgs.show-desktop-corner
     localPkgs.stage-manager
