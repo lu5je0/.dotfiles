@@ -18,3 +18,4 @@ git/ignore
 /kitty/local.conf
 gnome/*/schemas/gschemas.compiled
 .pi/
+.codex-attachments/
