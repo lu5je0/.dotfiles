@@ -31,7 +31,8 @@ GLib.set_prgname('org.example.Lens');
 GLib.usleep(1740000);
 const app = new Gtk.Application({application_id: 'org.example.Lens'});
 app.connect('activate', () => {
-    const w = new Gtk.ApplicationWindow({application: app, title: 'Glass Dock test',
+    const title = app.get_windows().length ? 'Second Lens' : 'Glass Dock test';
+    const w = new Gtk.ApplicationWindow({application: app, title,
         default_width: 420, default_height: 255});
     w.child = new Gtk.Entry({placeholder_text: 'Input test', valign: Gtk.Align.CENTER});
     w.present();
@@ -44,6 +45,11 @@ Type=Application
 Name=Lens
 Icon=applications-graphics
 StartupNotify=true
+Exec=gjs "$work/start.js"
+Actions=extra;
+
+[Desktop Action extra]
+Name=Open another Lens
 Exec=gjs "$work/start.js"
 DESKTOP
 cat > "$XDG_DATA_HOME/applications/wine-glass-test.desktop" <<'DESKTOP'

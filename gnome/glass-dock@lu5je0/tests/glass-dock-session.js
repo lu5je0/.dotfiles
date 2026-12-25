@@ -187,18 +187,69 @@ export default class GlassTest extends Extension {
             press(false, button);
             await sleep(380);
         };
-        const openSettingsMenu = async item => {
-            await click(item.button, 3);
-            const actions = item.menu?._getMenuItems() ?? [];
-            check(item.menu?.isOpen && actions.length === 1 && actions[0].label.text === '拓展坞设置',
-                'only Dock settings on secondary click for ' + item.id);
+        const openSettingsMenu = async (index, offset = 0) => {
+            const g = dock.g;
+            const along = Math.floor(g.dividers[index].center) + offset;
+            const cross = Math.round(g.depth / 2);
+            move(g.x + (g.vertical ? cross : along), g.y + (g.vertical ? along : cross));
+            await sleep(110);
+            press(true, 3);
+            await sleep(85);
+            press(false, 3);
+            await sleep(380);
+            const actions = dock.menu?._getMenuItems() ?? [];
+            check(dock.menu?.isOpen && dock.menu.sourceActor === dock.dividers[index] &&
+                actions.length === 1 && actions[0].label.text === '拓展坞设置',
+            `only Dock settings at divider ${index} on ${dock.position} with offset ${offset}`);
             return actions[0];
         };
-        for (const item of [tile, launcher, dock.tiles.get('#downloads'), dock.tiles.get('#trash')]) {
-            await openSettingsMenu(item);
-            item.menu.close();
+        for (const item of [launcher, dock.tiles.get('#downloads'), dock.tiles.get('#trash')]) {
+            await click(item.button, 3);
+            check(!dock.menu?.isOpen, 'no settings on secondary click for ' + item.id);
+        }
+        const appMenu = async item => {
+            await click(item.button, 3);
+            const {menu} = item.dock;
+            check(menu?.isOpen && menu.sourceActor === item.button &&
+                !menu._getMenuItems().some(entry => entry.label?.text === '拓展坞设置'),
+            'app menu omits Dock settings on ' + item.dock.position);
+            return menu;
+        };
+        const menu = await appMenu(tile);
+        check(menu._quitItem.mapped && menu._toggleFavoriteItem.mapped &&
+            menu._windowSection._getMenuItems()[0].label.text === win.title,
+        'running app offers quit, favorites and its single window');
+        const [extra] = menu._actionSection._getMenuItems();
+        check(extra.mapped && extra.label.text === 'Open another Lens', 'desktop action appears in the menu');
+        await click(extra);
+        for (let i = 0; i < 40 && tile.app.get_n_windows() < 2; i++)
+            await sleep(100);
+        const second = tile.app.get_windows().find(w => w !== win);
+        check(second && !menu.isOpen, 'desktop action opens a second window');
+        win.minimize();
+        await sleep(400);
+        await appMenu(tile);
+        const windows = menu._windowSection._getMenuItems();
+        check(windows.length === 2, 'app menu lists both windows including the minimized one');
+        await click(windows.find(item => item.label.text === win.title));
+        check(!win.minimized && global.display.focus_window === win, 'menu activates the selected window');
+        second.delete(global.get_current_time());
+        await sleep(420);
+        await appMenu(tile);
+        const unpin = menu._toggleFavoriteItem.label.text;
+        await click(menu._toggleFavoriteItem);
+        check(!owner.favorites.isFavorite(id) && tile.button.mapped, 'unpin keeps the running app in the Dock');
+        check(dock.dividers.length === 2, 'running and folder groups have separate divider targets');
+        for (const i of [0, 1]) {
+            await openSettingsMenu(i);
+            dock.menu.close();
             await sleep(300);
         }
+        const pinMenu = await appMenu(tile);
+        check(pinMenu._toggleFavoriteItem.label.text !== unpin, 'favorite action updates after unpinning');
+        await click(pinMenu._toggleFavoriteItem);
+        check(owner.favorites.isFavorite(id), 'pin adds the app back to favorites');
+        check(dock.dividers.length === 1, 'pinning the last running app removes the extra target');
         dock.settings.set_int('icon-size', 54);
         await sleep(350);
         check(dock.g.size === 54 && dock.g.reserve === 79, 'icon size changes update the work area');
@@ -206,6 +257,14 @@ export default class GlassTest extends Extension {
         dock.settings.set_string('position', 'bottom');
         await sleep(500);
         check(dock.position === 'bottom' && dock.g.size === 40, 'move to bottom and restore default size');
+        await openSettingsMenu(0, 5);
+        dock.menu.close();
+        await sleep(300);
+        const bottomMenu = await appMenu(tile);
+        check(bottomMenu !== pinMenu && bottomMenu._windowSection._getMenuItems().length === 1,
+            'moving the Dock rebuilds the menu with only the remaining window');
+        bottomMenu.close();
+        await sleep(300);
         await click(launcher.button);
         await sleep(540);
         check(Main.overview.visible && Main.overview.dash.showAppsButton.checked && !dock.root.visible,
@@ -334,7 +393,7 @@ export default class GlassTest extends Extension {
         } finally {
             tray._entries.delete(item);
         }
-        const settingsAction = await openSettingsMenu(launcher);
+        const settingsAction = await openSettingsMenu(0);
         await click(settingsAction);
         const findPrefs = () => global.get_window_actors().map(a => a.meta_window)
             .find(w => w.title === '拓展坞设置');
@@ -426,10 +485,17 @@ export default class GlassTest extends Extension {
         await sleep(640);
         const reloaded = Main.extensionManager.lookup(uuid).stateObj.primary;
         check(reloaded.tiles.get(id).dot.visible && reloaded.root.mapped, 'enable attaches to running applications');
-        win.delete(global.get_current_time());
-        await sleep(850);
         const next = reloaded.tiles.get(id);
-        check(next.app.state === Shell.AppState.STOPPED, 'test application exits');
+        const quitMenu = await appMenu(next);
+        await click(quitMenu._quitItem);
+        await sleep(850);
+        check(next.app.state === Shell.AppState.STOPPED, 'quit exits the test application');
+        await appMenu(next);
+        check(!quitMenu._quitItem.visible && !quitMenu._windowSection._getMenuItems().length &&
+            quitMenu._actionSection._getMenuItems()[0].mapped && quitMenu._toggleFavoriteItem.mapped,
+        'stopped app keeps desktop and favorite actions without quit or stale windows');
+        quitMenu.close();
+        await sleep(300);
         next.activate(1);
         const cursor = reloaded.cursor;
         for (let i = 0; i < 30 && !(cursor.blocked && next.timeline); i++)

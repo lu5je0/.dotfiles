@@ -9,6 +9,7 @@ import St from 'gi://St';
 import {Extension} from 'resource:///org/gnome/shell/extensions/extension.js';
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 import * as AppFavorites from 'resource:///org/gnome/shell/ui/appFavorites.js';
+import {AppMenu} from 'resource:///org/gnome/shell/ui/appMenu.js';
 import * as DND from 'resource:///org/gnome/shell/ui/dnd.js';
 import * as PopupMenu from 'resource:///org/gnome/shell/ui/popupMenu.js';
 
@@ -75,6 +76,10 @@ class LaunchCursor {
     }
 }
 
+function slotStart(slot, span) {
+    return Math.round(slot.center - span / 2);
+}
+
 class Tile {
     constructor(dock, item) {
         this.dock = dock;
@@ -129,7 +134,7 @@ class Tile {
         this.slot = slot;
         const {size, pitch, vertical, depth} = g;
         const span = Math.ceil(pitch);
-        const pos = Math.round(slot.center - span / 2);
+        const pos = slotStart(slot, span);
         const w = vertical ? depth : span;
         const h = vertical ? span : depth;
         this.button.set_size(w, h);
@@ -330,21 +335,11 @@ class Tile {
     }
 
     popup() {
-        this.dock.clearTip();
-        if (!this.menu) {
-            const side = St.Side[this.dock.position.toUpperCase()];
-            this.menu = new PopupMenu.PopupMenu(this.button, 0.5, side);
-            this.menu.actor.hide();
-            this.menu.addAction('拓展坞设置', () => this.dock.owner.showPreferences());
-            this.menu.connect('open-state-changed', () => this.dock.checkPointer());
-            Main.uiGroup.add_child(this.menu.actor);
-            this.dock.menus.addMenu(this.menu);
-        }
-        this.menu.open();
+        if (this.app)
+            this.dock.popup(this.button, this.app);
     }
 
     destroy() {
-        this.menu?.destroy();
         this.button.destroy();
     }
 }
@@ -589,6 +584,7 @@ class DockView {
         Shell.util_set_hidden_from_pick(this.reserve, true);
         this.glass = new Glass(this.root);
         this.menus = new PopupMenu.PopupMenuManager(this.root);
+        this.dividers = [];
         Main.layoutManager.addChrome(this.reserve, {affectsStruts: true});
         Main.layoutManager.addChrome(this.root);
         this.tip = new St.Label({
@@ -611,6 +607,67 @@ class DockView {
         this.edge.connect('notify::hover', () => this.checkPointer());
     }
 
+    clearMenu() {
+        this.menu?.destroy();
+        this.menu = null;
+    }
+
+    popup(button, app = null) {
+        this.clearTip();
+        // Keep only one source registered so moving across the row cannot
+        // switch an application menu to settings without a secondary click.
+        if (this.menu?.sourceActor !== button) {
+            this.clearMenu();
+            const side = St.Side[this.position.toUpperCase()];
+            if (app) {
+                this.menu = new AppMenu(button, side, {
+                    favoritesSection: true,
+                    showSingleWindows: true,
+                });
+                this.menu.setApp(app);
+            } else {
+                this.menu = new PopupMenu.PopupMenu(button, 0.5, side);
+                this.menu.addAction('拓展坞设置', () => this.owner.showPreferences());
+            }
+            this.menu.actor.hide();
+            button.connectObject('destroy', () => this.clearMenu(), this.menu.actor);
+            this.menu.connect('open-state-changed', () => this.checkPointer());
+            Main.uiGroup.add_child(this.menu.actor);
+            this.menus.addMenu(this.menu);
+        }
+        this.menu.open();
+    }
+
+    layoutDividers(items) {
+        const {pitch, slots, vertical, depth} = this.g;
+        const span = Math.ceil(pitch);
+        let n = 0;
+        for (const [i, item] of items.entries()) {
+            if (!item.separator)
+                continue;
+            // The shader paints a hairline. Use exactly the space between
+            // neighbouring buttons for its secondary-click target.
+            const start = slotStart(slots[i - 1], span) + span;
+            const width = slotStart(slots[i], span) - start;
+            if (width <= 0)
+                continue;
+            if (!this.dividers[n]) {
+                const button = new St.Button({
+                    accessible_name: '拓展坞设置',
+                    button_mask: St.ButtonMask.SECONDARY,
+                });
+                button.connect('clicked', () => this.popup(button));
+                this.root.add_child(button);
+                this.dividers.push(button);
+            }
+            const button = this.dividers[n++];
+            button.set_position(vertical ? 0 : start, vertical ? start : 0);
+            button.set_size(vertical ? depth : width, vertical ? width : depth);
+        }
+        while (this.dividers.length > n)
+            this.dividers.pop().destroy();
+    }
+
     layout(monitor, items) {
         this.monitor = monitor;
         this.panelHeight = monitor.index === Main.layoutManager.primaryIndex
@@ -624,6 +681,8 @@ class DockView {
             this.g.width !== g.width || this.g.height !== g.height || sideChanged;
         if (moved)
             this.clearTip();
+        if (sideChanged)
+            this.clearMenu();
         this.g = g;
         this.position = position;
         this.root.set_size(g.width, g.height);
@@ -636,6 +695,7 @@ class DockView {
         this.edge.set_position(g.vertical ? edgeX : g.x, g.vertical ? g.y : monitor.y + monitor.height - 1);
         this.edge.set_size(g.vertical ? 1 : g.width, g.vertical ? g.height : 1);
         this.glass.layout(g, this.settings.get_boolean('refraction'), this.settings.get_boolean('magnification'));
+        this.layoutDividers(items);
         const old = this.tiles;
         this.tiles = new Map();
         for (const [i, item] of items.entries()) {
@@ -645,10 +705,6 @@ class DockView {
             if (reuse)
                 old.delete(item.id);
             this.tiles.set(item.id, tile);
-            if (sideChanged && tile.menu) {
-                tile.menu.destroy();
-                tile.menu = null;
-            }
             tile.layout(g, g.slots[i], !reuse || sideChanged);
             if (!this.settings.get_boolean('launch-animation'))
                 tile.stop();
@@ -712,7 +768,7 @@ class DockView {
         if (this.pointerTimer)
             GLib.source_remove(this.pointerTimer);
         this.pointerTimer = 0;
-        if (this.root.hover || this.owner.drag || [...this.tiles.values()].some(t => t.menu?.isOpen))
+        if (this.root.hover || this.owner.drag || this.menu?.isOpen)
             return;
         const atEdge = this.edge.hover;
         this.pointerTimer = GLib.timeout_add(GLib.PRIORITY_DEFAULT, atEdge ? 140 : 320, () => {
@@ -742,8 +798,7 @@ class DockView {
         if (!covered || force)
             this.revealed = false;
         this.edge.visible = covered;
-        const interacting = this.root.hover || this.owner.drag || this.owner.trashDrop.active ||
-            [...this.tiles.values()].some(t => t.menu?.isOpen);
+        const interacting = this.root.hover || this.owner.drag || this.owner.trashDrop.active || this.menu?.isOpen;
         this._visible(!blocked && (!covered || this.revealed || !!interacting), force);
     }
     _visible(visible, force = false) {
@@ -754,10 +809,8 @@ class DockView {
         if (!g)
             return;
         this.clearTip();
-        if (!visible) {
-            for (const tile of this.tiles.values())
-                tile.menu?.close();
-        }
+        if (!visible)
+            this.menu?.close();
         const shift = -g.sign * (g.depth + g.margin + 12);
         const prop = g.vertical ? 'translation_x' : 'translation_y';
         if (force) {
@@ -802,7 +855,7 @@ class DockView {
         this.clearTip();
         const over = this.shown && tile.button.hover;
         this._wave(over ? tile : null);
-        if (!over || tile.menu?.isOpen)
+        if (!over || this.menu?.isOpen)
             return;
         this.timeout = GLib.timeout_add(GLib.PRIORITY_DEFAULT, 240, () => {
             this.timeout = 0;
@@ -835,6 +888,7 @@ class DockView {
         this.disposed = true;
         this.cancelTimers();
         this.clearTip();
+        this.clearMenu();
         this.shown = false;
         const tiles = this.tiles;
         this.tiles = new Map();
