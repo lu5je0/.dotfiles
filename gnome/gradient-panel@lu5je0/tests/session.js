@@ -93,6 +93,19 @@ export default class PanelTest extends Extension {
         checkInk(panel.width / 2 - 80, panel.width / 2 + 80, 'clock');
         checkInk(panel.width - 85, panel.width, 'status area');
         checkInk(0, 85, 'workspace indicator');
+        const animation = Main.wm._workspaceAnimation;
+        animation._switchWorkspaceBegin({confirmSwipe() {}}, 0);
+        animation._switchWorkspaceUpdate(null, 0.5);
+        await sleep(100);
+        const halfway = await capture('halfway');
+        check([240, panel.width - 240].every(x =>
+            [2, 38, 78].every(y => halfway(x, y) === white(x, y))),
+        'both sliding wallpapers retain the exact gradient profile');
+        animation._switchWorkspaceEnd(null, 150, 0);
+        await sleep(350);
+        const cancelled = await capture('cancelled');
+        check(!animation._switchData && cancelled(240, 2) === white(240, 2),
+            'cancelling a swipe restores a single shade');
         Main.overview.show();
         await sleep(750);
         check(whiteClock() && extension().shade.visible, 'overview keeps white text and the shade enabled');

@@ -19,6 +19,8 @@ cd "$work"
 if ! dbus-run-session -- bash -eu > session.log 2>&1 <<'SESSION'
 touch "$XDG_DATA_HOME/gnome-shell/update-check-51"
 gsettings set org.gnome.shell welcome-dialog-last-shown-version "'51.1'"
+gsettings set org.gnome.mutter dynamic-workspaces false
+gsettings set org.gnome.desktop.wm.preferences num-workspaces 2
 gsettings set org.gnome.shell enabled-extensions "['gradient-panel@lu5je0','panel-test@local']"
 gnome-shell --headless --force-animations --virtual-monitor 1440x900@60 --no-x11 &
 shell=$!

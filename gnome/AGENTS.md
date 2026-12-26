@@ -167,6 +167,7 @@ Mark Shot 由 NixOS desktop 配置安装，包定义在 `nix/nixos/pkgs/mark-sho
 `gradient-panel@lu5je0/` 使用 GNOME 51 的原生顶栏。NixOS 桌面默认安装并启用。已有自定义启用列表时，停用 `transparent-top-bar@ftpix.com` 后再启用此扩展。
 
 - 顶栏文字和符号图标固定为白色，不加投影。主显示器顶部常驻 76 个逻辑像素高的黑色渐变，按 2 倍显示下实测的 152 行透明度绘制，保持在应用窗口下方。
+  切换工作区时，每个滑动的壁纸层都复用同一条渐变，位于桌面图标和应用窗口下方。
 - `nix build .#gradient-panel --no-link` 构建并验证渐变曲线。`bash gnome/gradient-panel@lu5je0/tests/session.sh` 在独立 GNOME 会话检查壁纸切换、实际像素、概览、最大化和扩展停启。
 
 ## Glass Dock

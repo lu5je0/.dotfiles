@@ -1,9 +1,11 @@
 import Cairo from 'cairo';
+import Clutter from 'gi://Clutter';
 import Shell from 'gi://Shell';
 import St from 'gi://St';
 
 import {Extension} from 'resource:///org/gnome/shell/extensions/extension.js';
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
+import {MonitorGroup} from 'resource:///org/gnome/shell/ui/workspaceAnimation.js';
 
 import {alpha, fadeHeight} from './contrast.js';
 
@@ -26,6 +28,16 @@ export default class GradientPanel extends Extension {
         Main.layoutManager._backgroundGroup.add_child(this.shade);
         Main.panel.add_style_class_name('gradient-panel');
         Main.layoutManager.connectObject('monitors-changed', () => this.sync(), this.shade);
+        // Shell builds a separate desktop for each sliding workspace. Put the
+        // same gradient just above its wallpaper, below desktop icons and apps.
+        Main.uiGroup.connectObject('child-added', (_parent, actor) => {
+            if (!(actor instanceof MonitorGroup) || actor.index !== Main.layoutManager.primaryIndex)
+                return;
+            for (const group of actor._workspaceGroups) {
+                const shade = new Clutter.Clone({source: this.shade});
+                group._background.insert_child_at_index(shade, 1);
+            }
+        }, this.shade);
         this.sync();
     }
 
