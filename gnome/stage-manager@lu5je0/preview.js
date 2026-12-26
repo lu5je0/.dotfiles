@@ -85,26 +85,16 @@ function makeClone(source, shade = null, content = null) {
     const buffer = source.meta_window.get_buffer_rect();
     const x = frame.x - buffer.x;
     const y = frame.y - buffer.y;
-    // Preserve buffer coordinates for dragging, but include subsurfaces
-    // outside that buffer (e.g. kitty's title bar) in the masked texture.
-    const left = Math.min(0, x);
-    const top = Math.min(0, y);
-    const sw = Math.max(width, x + frame.width) - left;
-    const sh = Math.max(height, y + frame.height) - top;
     const actor = new St.Widget({width, height, layout_manager: new Clutter.FixedLayout()});
-    const surface = new St.Widget({x: left, y: top, width: sw, height: sh,
-        clip_to_allocation: true, layout_manager: new Clutter.FixedLayout()});
-    surface.add_child(content
-        ? new Clutter.Actor({content, width, height, x: -left, y: -top})
-        : new Clutter.Clone({source, x: -left, y: -top}));
+    const surface = new St.Widget({clip_to_allocation: true, layout_manager: new Clutter.FixedLayout()});
+    const client = content ? new Clutter.Actor({content, width, height}) : new Clutter.Clone({source});
+    surface.add_child(client);
     if (shade) {
-        shade.set_position(x - left, y - top);
         shade.set_size(frame.width, frame.height);
         surface.add_child(shade);
     }
     actor.add_child(surface);
-    // The surface is clipped to the client buffer, which may have no shadow
-    // margins. Paint outside it while keeping the same projection and anchor.
+    // Drag shadows sit outside the client and follow the same projection.
     actor.addDragShadow = () => {
         const shadow = new St.Widget({
             x, y, width: frame.width, height: frame.height,
@@ -114,30 +104,58 @@ function makeClone(source, shade = null, content = null) {
         return shadow;
     };
     const mask = Clutter.ShaderEffect.new_with_snippet(corners);
-    mask.set_uniform_float('sourceSize', 2, [sw, sh]);
-    mask.set_uniform_float('visibleFrame', 4, [
-        (x - left + frame.width / 2) / sw, (y - top + frame.height / 2) / sh,
-        frame.width / (2 * sw), frame.height / (2 * sh),
-    ]);
     surface.add_effect_with_name('card-corners', mask);
+    let sw, sh;
+    let expanding = false;
+    // Keep the projection in buffer coordinates even when a title bar or
+    // compositor shadow extends outside the client buffer.
+    const setBounds = pad => {
+        const left = Math.min(0, x - pad);
+        const top = Math.min(0, y - pad);
+        sw = Math.max(width, x + frame.width + pad) - left;
+        sh = Math.max(height, y + frame.height + pad) - top;
+        surface.set_position(left, top);
+        surface.set_size(sw, sh);
+        client.set_position(-left, -top);
+        shade?.set_position(x - left, y - top);
+        mask.set_uniform_float('sourceSize', 2, [sw, sh]);
+        mask.set_uniform_float('visibleFrame', 4, [
+            (x - left + frame.width / 2) / sw, (y - top + frame.height / 2) / sh,
+            frame.width / (2 * sw), frame.height / (2 * sh),
+        ]);
+    };
+    setBounds(0);
+    // Only an expanding live preview needs the extra texture area. Parked
+    // cards stay compact and a dragged card keeps its own lift shadow.
+    actor.includeShadow = () => {
+        expanding = true;
+        const effect = source.get_effect('window-decorations');
+        if (!content && effect?.style?.strength && effect.shadowMargin)
+            setBounds(effect.shadowMargin);
+    };
     actor.updateCorners = target => {
         const sx = target.width / width;
         const sy = target.height / height;
         const radius = cardRadius(frame.width * sx, frame.height * sy);
         // Release the mask as the window expands, restoring its own shadow.
-        const fade = Math.max(0, Math.min(1, (Math.max(sx, sy) - 0.7) / 0.3));
+        const scale = Math.max(sx, sy);
+        const fade = Math.max(0, Math.min(1, expanding ? (scale - 0.3) / 0.6 : (scale - 0.7) / 0.3));
         mask.set_uniform_float('card', 4, [sw * sx, sh * sy, radius,
             1 - fade * fade * (3 - 2 * fade)]);
     };
     return actor;
 }
 
-function place(actor, frame) {
+function place(actor, frame, parentX = 0) {
     actor.updateCorners(frame);
-    const local = {...frame, x: frame.x - actor.x, y: frame.y - actor.y, horizon: frame.horizon - actor.y};
+    const local = {...frame, x: frame.x - actor.x - parentX, y: frame.y - actor.y, horizon: frame.horizon - actor.y};
     const matrix = new Graphene.Matrix();
     matrix.init_from_float(projection(local, actor.width, actor.height));
     actor.set_transform(matrix);
+}
+
+function centerY(frame) {
+    return frame.y + frame.height / 2;
 }
 
 export function bounds(actor) {
@@ -168,7 +186,14 @@ export class Preview {
         this.hoverTimeline = null;
         if (this.flight && this.badge)
             this.badge.set_translation(0, 0, 0);
+        this._clearMovement();
+    }
+
+    _clearMovement() {
+        if (this.flight?.slideId)
+            this.layer.disconnect(this.flight.slideId);
         this.flight = null;
+        this.rearrangement = null;
     }
 
     _animate(motion, draw, finish) {
@@ -202,40 +227,59 @@ export class Preview {
         // Preserve the unprojected frame and turn angle on rapid reversals.
         const previous = flying && this.flight;
         const start = previous?.base ?? this.frame;
+        // Hover scales around the centre and must not count as a slot move.
+        const vertical = motion === Motion.rearrange && Math.abs(centerY(target) - centerY(start)) > 0.5;
         const phase = previous?.phase ?? (entering ? 0 : 1);
         const full = previous?.full ?? bounds(this.source);
         this._stop();
+        // Flight coordinates are absolute. A newly uncovered strip still
+        // starts offscreen, but its incoming window must start at the source.
+        const uncovering = motion === Motion.park && this.view.shift === 0 && this.layer.translation_x !== 0;
+        const position = () => {
+            const parentX = uncovering ? this.layer.translation_x : 0;
+            place(actor, this.frame, parentX);
+            if (this.flight)
+                this._moveBadge(this.flight.phase, parentX);
+        };
         const draw = t => {
             // The flight clock is linear so hover retargeting reuses the same
             // timestamp without applying Clutter easing to the spring twice.
-            const progress = flying || dropping
-                ? flightProgress(t * motion.duration, entering || dropping, trigger === 'card') : t;
-            const base = interpolate(start, this.flight?.target ?? target, progress);
+            const progress = flying || dropping || vertical
+                ? flightProgress(t * FLIGHT_MS, entering || dropping || vertical, vertical || trigger === 'card') : t;
+            const base = interpolate(start, this.flight?.target ?? this.rearrangement?.target ?? target, progress);
             if (flying) {
                 this.flight.base = base;
                 this.flight.phase = phase + ((entering ? 1 : 0) - phase) * progress;
                 this.frame = flightFrame(base, full, this.flight.phase);
-                this._moveBadge(this.flight.phase);
             } else {
                 this.frame = base;
+                if (vertical && this.badge)
+                    this.badge.translation_y = centerY(this.frame) - centerY(this.target);
             }
-            place(actor, this.frame);
+            position();
         };
         if (flying)
             this.flight = {base: start, phase, full, target, draw};
-        // Compress the timeline, but sample the entire original spring.
-        const clock = flying && trigger === 'alt-tab'
-            ? {...motion, duration: Math.round(motion.duration / 1.5)} : motion;
+        else if (motion === Motion.rearrange)
+            this.rearrangement = {target, draw, vertical};
+        // Match the opening card's clock without applying its perspective bend.
+        let clock = vertical ? Motion.enter : motion;
+        if (flying && trigger === 'alt-tab')
+            clock = {...motion, duration: Math.round(motion.duration / 1.5)};
         this.timeline = this._animate(clock, draw, () => {
             this.timeline = null;
-            this.frame = this.flight?.target ?? target;
-            this.flight = null;
+            this.frame = this.flight?.target ?? this.rearrangement?.target ?? target;
+            this._clearMovement();
             if (flying && this.badge && !entering)
                 this.badge.set_translation(0, 0, 0);
             done();
         });
-        if (this.timeline)
-            place(actor, this.frame);
+        if (this.timeline) {
+            // The delayed strip transition can tick after the flight.
+            if (uncovering)
+                this.flight.slideId = this.layer.connect('notify::translation-x', position);
+            position();
+        }
     }
 
     park(target, motion, content, trigger = null) {
@@ -263,10 +307,24 @@ export class Preview {
         }
         if (this.target && Object.keys(target).every(k => target[k] === this.target[k]))
             return;
+        const slotMoved = this.target && Math.abs(centerY(target) - centerY(this.target)) > 0.5;
         this.target = target;
         this.visibleHeight = visibleHeight;
         if (this.badge)
             this.badge.ease({y: this._badgeY(), ...Motion.rearrange});
+        if (this.flight && motion === Motion.rearrange) {
+            // Hover feedback captures the old destination, and can outlive
+            // the flight. Never let its last tick put the card back there.
+            if (!slotMoved) {
+                this.flight.target = this._cardFrame();
+                if (this.hoverTimeline)
+                    this._retarget(this.hovered ? Motion.hoverIn : Motion.hoverOut);
+                return;
+            }
+            // A new slot needs travel time even if the original flight was
+            // nearly over. Continue from its current geometry and turn angle.
+            motion = Motion.park;
+        }
         this.shade.ease({opacity: this.hovered || !target.tilt ? 0 : 255, ...motion,
             mode: motion === Motion.park || motion === Motion.drop ? Mode.EASE_OUT_EXPO : motion.mode});
         this.settle(motion, trigger);
@@ -313,7 +371,7 @@ export class Preview {
         });
     }
 
-    _moveBadge(phase) {
+    _moveBadge(phase, parentX) {
         if (!this.badge)
             return;
         const {x, y, width, height, horizon, tilt} = this.frame;
@@ -326,8 +384,10 @@ export class Preview {
         // Hover enlarges the card, but the icon row has a fixed landing
         // position. Ease out the residual offset before the timeline ends.
         const weight = phase ** 2 / (phase ** 2 + (0.02 * (1 - phase)) ** 2);
-        this.badge.set_translation((left - parent.x - this.badge.x) * weight,
-            (top - parent.y - this.badge.y) * weight, 0);
+        // The slot can move even when the window has almost finished shrinking.
+        const remainingY = this.target?.tilt ? centerY(this.frame) - centerY(parent) : 0;
+        this.badge.set_translation((left - parent.x - this.badge.x) * weight - parentX,
+            (top - parent.y - this.badge.y) * weight + remainingY * (1 - weight), 0);
     }
 
     setHovered(hovered) {
@@ -350,16 +410,17 @@ export class Preview {
     }
 
     _retarget(motion) {
-        // A hover can begin during parking and finish after landing. Animate
-        // the destination without restarting the window's flight clock.
-        const track = this.flight ? 'hoverTimeline' : 'timeline';
+        // Recentring the strip can move a hit target under a stationary
+        // pointer. Keep the card on the same clock as its neighbours and badge.
+        const movement = this.flight ?? this.rearrangement;
+        const track = movement ? 'hoverTimeline' : 'timeline';
         const prior = (this.hoverTimeline ?? this.timeline)?.feedback;
-        if (this.flight)
+        if (movement)
             this.hoverTimeline?.stop();
         else
             this._stop();
         this.shade.remove_transition('opacity');
-        const start = this.flight?.target ?? this.frame;
+        const start = movement?.target ?? this.frame;
         const target = this._cardFrame();
         const from = this.shade.opacity;
         const to = this.pressed || (this.hovered && !this.waiting) || !this.target.tilt ? 0 : 255;
@@ -367,9 +428,9 @@ export class Preview {
         const feedback = {target, to, curve: motion.curve, light, ms: 0};
         const update = (frame, opacity) => {
             this.shade.opacity = Math.round(opacity);
-            if (this.flight) {
-                this.flight.target = frame;
-                this.flight.draw(this.timeline.get_progress());
+            if (movement && this.timeline) {
+                movement.target = frame;
+                movement.draw(this.timeline.get_progress());
             } else {
                 this.frame = frame;
                 place(this.clone, frame);
@@ -394,7 +455,7 @@ export class Preview {
         this[track] = this._animate(motion, draw, () => {
             this[track] = null;
             update(target, to);
-            if (!this.flight)
+            if (!this.flight && !this.rearrangement)
                 this._settled();
         });
         if (this[track])
@@ -488,6 +549,7 @@ export class Preview {
             this._releasePull();
         this._lift();
         this.incoming = this.clone;
+        this.incoming.includeShadow();
         if (this.badge) {
             const button = this.badge.get_parent();
             this.badge.remove_transition('y');

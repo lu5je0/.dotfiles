@@ -21,6 +21,42 @@ test('the switcher interleaves stage cards with visible windows and respects man
     assert.deepEqual(sorted(), [game, chrome, kitty, manual]);
 });
 
+test('successive closes return to visited stages regardless of slot order', () => {
+    const history = new SwitchHistory();
+    const model = new Stages();
+    const windows = [1, 2, 3, 4, 5].map(id => ({id, minimized: true, get_user_time: () => id}));
+    const [first, untouched, second, last, sibling] = windows;
+    const parked = new Set(windows);
+    const appId = win => win === sibling ? second.id : win.id;
+    for (const w of [first, second, last]) {
+        history.focus(w);
+        model.sync(windows, w, appId, true);
+    }
+    const close = expected => {
+        windows.splice(windows.indexOf(model.active[0]), 1);
+        model.sync(windows, null, appId, true);
+        const slots = [...model.groups];
+        const next = model.active ?? history.previousStage(model.groups, parked);
+        assert.deepEqual(model.groups, slots);
+        assert.deepEqual(next, expected);
+        model.select(next);
+    };
+    assert.deepEqual(model.recent, [[untouched], [first], [second, sibling]]);
+    close([second, sibling]);
+    close([sibling]);
+    close([first]);
+});
+
+test('return after close prefers stage cards over manual minimizes, then falls back to user time', () => {
+    const history = new SwitchHistory();
+    const [old, newer, manual] = [1, 2, 3].map(time => ({minimized: true, get_user_time: () => time}));
+    history.focus(manual);
+    const cards = new Set([old, newer]);
+    assert.deepEqual(history.previousStage([[manual], [old], [newer]], cards), [newer]);
+    assert.deepEqual(history.previousStage([[manual]], cards), [manual]);
+    assert.equal(history.previousStage([], cards), null);
+});
+
 test('the old group takes the selected slot, independent of tab-list order', () => {
     const model = new Stages();
     model.sync(['a1', 'b', 'a2', 'c'], 'a2', app, true);

@@ -235,7 +235,7 @@ export default class StageManager extends Extension {
                 Main.wm.skipNextEffect(actor);
             if (restoring?.clone)
                 restoring.hideSource();
-            this._queue();
+            this._queue(state.parking);
         }));
         ids.push(w.connect('unmanaged', () => {
             if (this._moving?.window === w)
@@ -265,8 +265,23 @@ export default class StageManager extends Extension {
         this._watched.delete(w);
     }
 
-    _queue() {
-        if (!this._signals || this._idle)
+    _queue(beforePaint = false) {
+        if (!this._signals || this._beforePaint)
+            return;
+        // Mutter hides a manually minimized actor before the next idle.
+        // Coalesce the whole batch (including Show Desktop) before paint.
+        if (beforePaint) {
+            if (this._idle)
+                GLib.source_remove(this._idle);
+            this._idle = 0;
+            this._beforePaint = global.compositor.get_laters().add(Meta.LaterType.BEFORE_REDRAW, () => {
+                this._beforePaint = 0;
+                this._sync();
+                return GLib.SOURCE_REMOVE;
+            });
+            return;
+        }
+        if (this._idle)
             return;
         this._idle = GLib.idle_add(GLib.PRIORITY_DEFAULT_IDLE, () => {
             this._idle = 0;
@@ -399,7 +414,8 @@ export default class StageManager extends Extension {
                 model.parkMinimized(parking);
             if (this._moving?.view === view && !model.canSeparate(this._moving.window))
                 this._endMove();
-            const next = closed && !model.active ? model.groups[0] : null;
+            const next = closed && !model.active
+                ? this._history.previousStage(model.groups, this._owned) : null;
             if (next)
                 model.select(next);
             if (closed || parking.length)
@@ -661,7 +677,10 @@ export default class StageManager extends Extension {
                     badge.remove_transition('translation-y');
                     badge.translation_y += button.y - y;
                     button.set_position(layout.x + inset, y);
-                    badge.ease({translation_y: 0, ...Motion.rearrange});
+                    const preview = previews.get(group[0]);
+                    // The projected preview drives the badge during a flight or vertical slide.
+                    if (!preview?.rearrangement?.vertical && !preview?.flight)
+                        badge.ease({translation_y: 0, ...Motion.rearrange});
                 } else {
                     button = this._button(view, group, i + reserve, inset);
                     button.stageId = id;
@@ -996,6 +1015,9 @@ export default class StageManager extends Extension {
     _stop() {
         if (!this._signals)
             return;
+        if (this._beforePaint)
+            global.compositor.get_laters().remove(this._beforePaint);
+        this._beforePaint = 0;
         if (this._idle)
             GLib.source_remove(this._idle);
         this._idle = 0;

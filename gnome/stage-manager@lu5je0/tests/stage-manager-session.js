@@ -613,6 +613,67 @@ export default class StageTest extends Extension {
                 .find(w => w.get_wm_class()?.toLowerCase() === 'kitty');
         }
         check(other, 'third application ready for workspace switching');
+        await move(700, 400, 650);
+        ext._activate(dockView, null);
+        await sleep(650);
+        const centre = card => card.frame.y + card.frame.height / 2;
+        const checkRecenter = async fromTop => {
+            const cards = dockView.model.recent.map(group => dockView.previews.get(group[0]));
+            const [outer, middle, selected] = fromTop ? cards.reverse() : cards;
+            const direction = fromTop ? 'upward' : 'downward';
+            const originY = centre(outer);
+            const gap = centre(middle) - originY;
+            const badgeOffset = middle.badge.get_transformed_position()[1] - centre(middle);
+            let overlap = false;
+            let drift = 0;
+            let phaseError = 0;
+            let accelerating = false;
+            let settling = false;
+            const recenter = global.stage.connect('before-paint', () => {
+                if (selected.flight && outer.target) {
+                    const phase = selected.flight.phase;
+                    const travel = outer.target.y + outer.target.height / 2 - originY;
+                    accelerating ||= phase > 0 && phase < 0.3;
+                    settling ||= phase > 0.8 && phase < 1;
+                    phaseError = Math.max(phaseError, Math.abs(centre(outer) - originY - travel * phase));
+                }
+                if (!outer.timeline || !middle.hovered)
+                    return;
+                overlap = true;
+                drift = Math.max(drift, Math.abs(centre(middle) - centre(outer) - gap),
+                    Math.abs(middle.badge.get_transformed_position()[1] - centre(middle) - badgeOffset));
+            });
+            // The middle slot moves under the pointer as three cards become two.
+            await click(50, Math.round(centre(selected) - gap / 4));
+            global.stage.disconnect(recenter);
+            check(accelerating && settling && phaseError < 1 && (centre(outer) - originY) * gap > 0,
+                direction + ' movement follows the clicked card through acceleration and settling');
+            check(overlap && drift < 1, direction + ' movement keeps cards and badges aligned during hover');
+            return middle;
+        };
+        await checkRecenter(true);
+        await move(700, 400);
+        ext._activate(dockView, null);
+        await sleep(650);
+        const second = await checkRecenter(false);
+        // Switch into the second slot, then minimise while the outgoing
+        // window is still shrinking and losing hover in that same slot.
+        const outgoingWindow = dockView.model.active[0];
+        await move(50, Math.round(centre(second)));
+        press(true);
+        await sleep(70);
+        press(false);
+        await sleep(150);
+        await move(700, 400, 60);
+        const redirected = dockView.previews.get(outgoingWindow);
+        check(redirected?.flight && redirected.hoverTimeline, 'hover feedback overlaps the parking flight');
+        dockView.model.active[0].minimize();
+        await sleep(700);
+        check(dockView.model.recent[2][0] === outgoingWindow &&
+            Math.abs(centre(redirected) - (dockView.layout.y + 2.5 * dockView.layout.height)) < 1 &&
+            Math.abs(redirected.badge.translation_y) < 1,
+            'a rapid minimize leaves the outgoing card and icon in the new bottom slot');
+        await move(700, 400);
         other.change_workspace_by_index(1, false);
         other.unminimize();
         await sleep(450);
@@ -789,32 +850,59 @@ export default class StageTest extends Extension {
         ext._settings.set_boolean('active', true);
         await sleep(600);
         const reopened = ext._views.get(0);
-        const index = reopened.model.recent.findIndex(group => group.includes(calc));
+        // The previous stage will occupy the clicked slot, not the top slot.
+        const next = reopened.model.active;
+        const index = 2;
+        const closing = reopened.model.recent[index][0];
         await move(50, Math.round(reopened.layout.y + (index + 0.5) * reopened.layout.height));
         press(true);
         await sleep(60);
         press(false);
         await sleep(100);
-        check(reopened.previews.get(calc)?.incoming, 'calculator is expanding before close');
-        const next = reopened.model.recent[0];
-        calc.delete(global.get_current_time());
+        check(reopened.previews.get(closing)?.incoming && reopened.model.recent[index] === next,
+            'the previous stage is in the third slot during expansion');
+        closing.delete(global.get_current_time());
         await sleep(250);
         check(reopened.model.active === next && reopened.previews.get(next[0])?.incoming,
-            'closing the last window expands the next card during a switch');
+            'closing during expansion returns to the previous stage in the third slot');
         await sleep(600);
         check(!next[0].minimized && global.display.focus_window === next[0],
             'the next stage receives keyboard focus');
-        check(!ext._owned.has(calc) && !ext._watched.has(calc) && !reopened.previews.has(calc) &&
+        check(!ext._owned.has(closing) && !ext._watched.has(closing) && !reopened.previews.has(closing) &&
             reopened.container.get_n_children() === 0 && reopened.base.get_n_children() === 1, 'close during animation removes both overlays');
         const foreground = next[0];
         const parked = reopened.model.recent;
+        await move(700, 400);
+        foreground.move_frame(true, 0, foreground.get_frame_rect().y);
+        await sleep(450);
+        check(reopened.collapsed, 'the foreground window hides the strip before minimizing');
+        const origin = foreground.get_buffer_rect();
+        let firstPaint = null;
+        let missed = false;
+        let maxError = 0;
+        const parkingPaint = global.stage.connect('before-paint', () => {
+            if (!foreground.minimized)
+                return;
+            const preview = reopened.previews.get(foreground);
+            if (!preview?.clone?.mapped) {
+                missed = true;
+                return;
+            }
+            const [x, y] = preview.clone.get_transformed_position();
+            firstPaint ??= [x, y];
+            maxError = Math.max(maxError, Math.abs(x - preview.frame.x));
+        });
         foreground.minimize();
-        await sleep(160);
+        await sleep(280);
+        global.stage.disconnect(parkingPaint);
+        check(!missed && firstPaint && Math.abs(firstPaint[0] - origin.x) < 1 &&
+            Math.abs(firstPaint[1] - origin.y) < 1, 'minimize paints the clone at the window origin on the first frame');
+        check(maxError < 1, 'the strip slide never displaces the parking flight');
         check(reopened.previews.get(foreground)?.timeline?.get_duration() === 520 &&
             reopened.previews.get(foreground).flight && !reopened.model.active &&
             parked.every(group => group[0].minimized && !reopened.previews.get(group[0])?.incoming),
             'manual minimize flies to the strip without opening another card');
-        await sleep(450);
+        await sleep(330);
         check(!reopened.model.active && reopened.model.recent[0] === next &&
             parked.every((group, i) => reopened.model.recent[i + 1] === group &&
                 group[0].minimized && global.display.focus_window !== group[0]),

@@ -17,6 +17,17 @@ export class SwitchHistory {
         // Windows already open at enable time have no focus history yet.
         return recent || b.get_user_time() - a.get_user_time();
     }
+
+    previousStage(groups, parked) {
+        // Slot order is visual. Rank each stage by its front window without
+        // moving the other cards or changing the order within a stack.
+        let previous = null;
+        for (const group of groups) {
+            if (!previous || this.compare(group[0], previous[0], parked) < 0)
+                previous = group;
+        }
+        return previous;
+    }
 }
 
 // Each display and workspace has its own ordered list. The first member is
