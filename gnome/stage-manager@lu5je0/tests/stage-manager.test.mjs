@@ -70,6 +70,34 @@ test('the old group takes the selected slot, independent of tab-list order', () 
     assert.deepEqual(model.recent, [['b'], ['c']]);
 });
 
+test('a middle-clicked window joins the stage without restoring its app siblings', () => {
+    for (const groupApps of [true, false]) {
+        const model = new Stages();
+        model.sync(['a', 'b1', 'c'], 'a', app, groupApps);
+        model.join('c');
+        const windows = ['b2', 'c', 'a', 'b1'];
+        model.sync(windows, 'b2', app, groupApps, 'b2');
+        assert.deepEqual(model.active, ['b2', 'c', 'a']);
+        assert.deepEqual(model.recent, [['b1']]);
+        model.sync(windows, 'b2', app, groupApps);
+        assert.deepEqual(model.active, ['b2', 'c', 'a']);
+        model.sync(['c', 'a', 'b1'], 'c', app, groupApps);
+        assert.deepEqual(model.active, ['c', 'a']);
+        model.sync(windows, 'b2', app, groupApps);
+        assert.deepEqual(model.active, groupApps ? ['b2', 'b1'] : ['b2']);
+    }
+});
+
+test('a middle click cannot join an existing window or a vanished stage', () => {
+    const model = new Stages();
+    model.sync(['a', 'b'], 'a', app, false);
+    model.sync(['a', 'b'], 'b', app, false, 'b');
+    assert.deepEqual(model.active, ['b']);
+    model.sync(['a', 'c'], 'c', app, false, 'c');
+    assert.deepEqual(model.active, ['c']);
+    assert.deepEqual(model.recent, [['a']]);
+});
+
 test('drag, switch and detach keep manual groups across sync', () => {
     const model = new Stages();
     const windows = ['a1', 'b', 'a2', 'c'];

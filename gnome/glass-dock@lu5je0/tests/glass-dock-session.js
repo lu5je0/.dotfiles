@@ -591,6 +591,30 @@ export default class GlassTest extends Extension {
             focused().minimize();
             await sleep(425);
         }
+        const stageId = 'stage-manager@lu5je0';
+        Main.extensionManager.enableExtension(stageId);
+        try {
+            const filesButton = dock.tiles.get(files.get_id()).button;
+            const parked = files.get_windows();
+            await click(filesButton);
+            await sleep(350);
+            check(win.minimized && parked.includes(global.display.focus_window),
+                'a primary click switches from Lens to the existing Files stage');
+            await click(tile.button);
+            await sleep(350);
+            check(global.display.focus_window === win && parked.every(w => w.minimized),
+                'switching back parks the existing Files windows');
+            await click(filesButton, Clutter.BUTTON_MIDDLE);
+            for (let i = 0; i < 40 && files.get_n_windows() === parked.length; i++)
+                await sleep(100);
+            const added = files.get_windows().find(w => !parked.includes(w));
+            await sleep(650);
+            check(added && global.display.focus_window === added && !added.minimized &&
+                !win.minimized && parked.every(w => w.minimized),
+            'middle click adds only the new Files window to the current stage');
+        } finally {
+            Main.extensionManager.disableExtension(stageId);
+        }
         for (const w of files.get_windows())
             w.delete(global.get_current_time());
         await sleep(420);

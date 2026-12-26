@@ -324,10 +324,21 @@ class Tile {
                 return;
             this.launch();
         }
-        if (extra && app.can_open_new_window() && app.state === Shell.AppState.RUNNING)
-            app.open_new_window(-1);
-        else
-            app.activate();
+        const openNew = extra && app.can_open_new_window() && app.state === Shell.AppState.RUNNING;
+        let cancel;
+        if (button === 2 && (openNew || app.state === Shell.AppState.STOPPED)) {
+            const manager = Main.extensionManager.lookup('stage-manager@lu5je0')?.stateObj;
+            cancel = manager?.expectDockWindow?.(app);
+        }
+        try {
+            if (openNew)
+                app.open_new_window(-1);
+            else
+                app.activate();
+        } catch (error) {
+            cancel?.();
+            throw error;
+        }
     }
 
     popup() {

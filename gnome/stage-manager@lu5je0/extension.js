@@ -17,6 +17,24 @@ function appFor(window) {
     return Shell.WindowTracker.get_default().get_window_app(window);
 }
 
+function popupGrab() {
+    return Main.actionMode === Shell.ActionMode.POPUP && global.stage.is_grabbed;
+}
+
+function matchesTrayProcess(window, pid, opening) {
+    if (window.get_pid() === pid)
+        return true;
+    if (!opening)
+        return false;
+    // A tray app can start its settings in a separate process. Also check
+    // the window class so a shared interpreter alone isn't a match.
+    const exe = GLib.file_read_link(`/proc/${pid}/exe`);
+    const name = GLib.path_get_basename(exe).toLowerCase();
+    const id = window.get_wm_class()?.toLowerCase();
+    return (id === name || id?.startsWith(name + '-')) &&
+        exe === GLib.file_read_link(`/proc/${window.get_pid()}/exe`);
+}
+
 function eligible(window) {
     // DING maps its desktop as a regular GTK window before assigning DESKTOP.
     if (window.customJS_ding?.desktopWindow ||
@@ -108,13 +126,30 @@ export default class StageManager extends Extension {
         this._history = new SwitchHistory();
         this._history.focus(focusedWindow());
         listen(global.display, 'notify::focus-window', () => {
+            this._trayAction = null;
             this._history.focus(focusedWindow());
             queue();
         });
+        listen(global.display, 'window-demands-attention', (_display, w) => {
+            if (this._trayAction && !this._trayAction.opening && w.minimized)
+                this._activateTrayWindow(w, false);
+        });
         listen(global.display, 'window-created', (_display, w) => {
-            if (w.get_window_type() === Meta.WindowType.NORMAL)
+            if (w.get_window_type() === Meta.WindowType.NORMAL) {
                 this._watch(w, true);
+                this._dockAction?.windows.add(w);
+                if (this._trayAction && !this._trayAction.opening && popupGrab()) {
+                    this._trayAction.opening = true;
+                    this._watched.get(w).trayAction = this._trayAction;
+                } else {
+                    this._trayAction = null;
+                }
+            }
             this._queue();
+        });
+        listen(global.stage, 'notify::is-grabbed', () => {
+            if (!global.stage.is_grabbed && this._waitingForFocus)
+                queue();
         });
         listen(global.display, 'workareas-changed');
         listen(global.display, 'in-fullscreen-changed');
@@ -143,7 +178,11 @@ export default class StageManager extends Extension {
         });
         listen(global.display, 'grab-op-end', (_d, w) => this._dropWindow(w));
         listen(global.window_manager, 'map');
-        listen(global.workspace_manager, 'active-workspace-changed');
+        listen(global.workspace_manager, 'active-workspace-changed', () => {
+            this._trayAction = null;
+            this._dockAction = null;
+            queue();
+        });
         listen(global.workspace_manager, 'workspace-removed');
         listen(Main.layoutManager, 'monitors-changed', () => {
             this._clearViews();
@@ -159,6 +198,88 @@ export default class StageManager extends Extension {
         listen(Main.sessionMode, 'updated');
         listen(global.stage, 'captured-event', (_stage, event) => this._event(event));
         this._queue();
+    }
+
+    // The app association can settle after window-created. Remember only
+    // new windows and the stages that were visible at the middle click.
+    expectDockWindow(app) {
+        if (!this._signals)
+            return null;
+        const groups = [...this._views.values()].map(view => view.model.active).filter(Boolean);
+        const action = {id: app.get_id(), groups: new WeakSet(groups), windows: new WeakSet(),
+            until: GLib.get_monotonic_time() + 5000000};
+        this._dockAction = action;
+        return () => {
+            if (this._dockAction === action)
+                this._dockAction = null;
+        };
+    }
+
+    _takeDockWindow(windows, model) {
+        const action = this._dockAction;
+        if (!action)
+            return null;
+        if (GLib.get_monotonic_time() > action.until) {
+            this._dockAction = null;
+            return null;
+        }
+        const match = windows.find(w => action.windows.has(w) && appFor(w)?.get_id() === action.id);
+        if (!match)
+            return null;
+        this._dockAction = null;
+        return !match.minimized && action.groups.has(model.active) ? match : null;
+    }
+
+    // A parked Wayland window may only request attention after a tray click.
+    // Resolve the item's unique bus name only when there is a window to match.
+    expectTrayActivation(bus) {
+        if (!this._signals)
+            return null;
+        const action = {bus, time: global.get_current_time(), until: GLib.get_monotonic_time() + 1500000};
+        this._trayAction = action;
+        return () => {
+            if (this._trayAction === action)
+                this._trayAction = null;
+        };
+    }
+
+    async _activateTrayWindow(w, opening) {
+        const action = this._trayAction;
+        if (GLib.get_monotonic_time() > action.until)
+            return;
+        let pid;
+        try {
+            const reply = await Gio.DBus.session.call('org.freedesktop.DBus',
+                '/org/freedesktop/DBus', 'org.freedesktop.DBus', 'GetConnectionUnixProcessID',
+                new GLib.Variant('(s)', [action.bus]), new GLib.VariantType('(u)'),
+                Gio.DBusCallFlags.NONE, 500, null);
+            [pid] = reply.deepUnpack();
+            if (this._trayAction !== action || !!action.opening !== opening ||
+                GLib.get_monotonic_time() > action.until || !this._watched.has(w) ||
+                !eligible(w) || !w.located_on_workspace(global.workspace_manager.get_active_workspace()) ||
+                !matchesTrayProcess(w, pid, opening))
+                return;
+        } catch {
+            return; // Either process may have exited.
+        }
+        if (opening) {
+            this._trayAction = null;
+            if (popupGrab() && !w.minimized)
+                w.activate(action.time);
+            return;
+        }
+        if (!w.minimized || ![Shell.ActionMode.NORMAL, Shell.ActionMode.POPUP].includes(Main.actionMode))
+            return;
+        const model = this._views.get(w.get_monitor())?.model;
+        if (!model?.recent.some(group => group.includes(w)))
+            return;
+        this._trayAction = null;
+        // The tray identifies a process, not a specific document or chat.
+        for (const other of this._watched.keys()) {
+            if (other !== w && other.get_pid() === pid && eligible(other))
+                return;
+        }
+        w.activate(action.time);
     }
 
     _orderSwitcher(list) {
@@ -220,7 +341,7 @@ export default class StageManager extends Extension {
             'notify::window-type', 'notify::skip-taskbar',
             'workspace-changed', 'position-changed', 'size-changed'].map(signal =>
             w.connect(signal, () => this._queue()));
-        const state = {ids};
+        const state = {ids, created};
         ids.push(w.connect('notify::minimized', () => {
             const view = this._views.get(w.get_monitor());
             if (!w.minimized)
@@ -371,6 +492,8 @@ export default class StageManager extends Extension {
                 this._states.delete(old);
         }
         const focus = focusedWindow();
+        const popup = popupGrab();
+        this._waitingForFocus = false;
         const windows = global.display.get_tab_list(Meta.TabList.NORMAL_ALL, ws).filter(w => {
             if (w.get_window_type() === Meta.WindowType.NORMAL)
                 this._watch(w);
@@ -379,8 +502,24 @@ export default class StageManager extends Extension {
                 return false;
             }
             const actor = w.get_compositor_private();
-            return !this._watched.get(w)?.firstFrame &&
-                actor?.width > 0 && actor.height > 0;
+            const state = this._watched.get(w);
+            if (state.firstFrame || !actor || actor.width <= 0 || actor.height <= 0)
+                return false;
+            // Wait for the first buffer before activating a tray window.
+            // Earlier, Mutter may not have added it to the stack yet.
+            if (state.trayAction) {
+                if (state.trayAction === this._trayAction && popup && w !== focus && !w.minimized)
+                    this._activateTrayWindow(w, true);
+                state.trayAction = null;
+            }
+            // Mutter queues focus until the last popup releases its grab.
+            // Minimizing the new window now would cancel that focus request.
+            if (state.created && popup && w !== focus && !w.minimized) {
+                this._waitingForFocus = true;
+                return false;
+            }
+            state.created = false;
+            return true;
         });
         for (const m of Main.layoutManager.monitors) {
             const workspace = workspaceFor(m.index);
@@ -408,7 +547,8 @@ export default class StageManager extends Extension {
             // another workspace doesn't count as closing it.
             const closed = model.active?.every(w => !this._watched.has(w));
             model.sync(list, focus?.minimized ? null : focus,
-                w => appFor(w)?.get_id() ?? w.get_wm_class(), this._settings.get_boolean('group-apps'));
+                w => appFor(w)?.get_id() ?? w.get_wm_class(), this._settings.get_boolean('group-apps'),
+                this._takeDockWindow(list, model));
             const parking = list.filter(w => this._watched.get(w)?.parking);
             if (parking.length)
                 model.parkMinimized(parking);
@@ -762,6 +902,11 @@ export default class StageManager extends Extension {
 
     _event(event) {
         const type = event.type();
+        if (type === Clutter.EventType.BUTTON_PRESS ||
+            type === Clutter.EventType.KEY_PRESS || type === Clutter.EventType.TOUCH_BEGIN) {
+            this._trayAction = null;
+            this._dockAction = null;
+        }
         if (!this._drag && type !== Clutter.EventType.BUTTON_PRESS)
             return Clutter.EVENT_PROPAGATE;
         if (this._drag && type === Clutter.EventType.KEY_PRESS && event.get_key_symbol() === Clutter.KEY_Escape) {
@@ -1024,6 +1169,9 @@ export default class StageManager extends Extension {
         for (const [obj, id] of this._signals)
             obj.disconnect(id);
         this._signals = null;
+        this._trayAction = null;
+        this._dockAction = null;
+        this._waitingForFocus = false;
         this._switcher.clear();
         this._switcher = null;
         this._altTabTarget = null;

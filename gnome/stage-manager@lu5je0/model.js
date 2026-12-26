@@ -40,7 +40,7 @@ export class Stages {
         return this.groups.find(group => group.includes(window));
     }
 
-    sync(windows, focus, appId, groupApps) {
+    sync(windows, focus, appId, groupApps, joinWindow = null) {
         this.appId = groupApps ? appId : null;
         const live = new Set(windows);
         for (const group of this.groups) {
@@ -54,6 +54,11 @@ export class Stages {
         for (const window of windows) {
             if (known.has(window))
                 continue;
+            // An explicit join takes precedence over an existing app stack.
+            if (window === joinWindow && this.active?.length) {
+                this.active.push(window);
+                continue;
+            }
             const app = groupApps && appId(window);
             // Keep pre-minimized windows off the stage on startup, regardless
             // of tab-list order. A newly opened window can rejoin a known stack.

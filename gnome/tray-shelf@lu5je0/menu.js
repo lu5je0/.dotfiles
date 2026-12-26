@@ -8,6 +8,14 @@ import {menuLabel} from './model.js';
 
 const IFACE = 'com.canonical.dbusmenu';
 
+// A tray click reaches the app over D-Bus, without a Wayland input serial.
+export function noteActivation(item, request) {
+    const manager = Main.extensionManager.lookup('stage-manager@lu5je0')?.stateObj;
+    const cancel = manager?.expectTrayActivation?.(item.bus);
+    if (cancel)
+        request.catch(cancel);
+}
+
 export class AppMenu {
     constructor(item, anchor, manager, fallback, parentMenu) {
         this.item = item;
@@ -102,7 +110,10 @@ export class AppMenu {
                 row.connect('activate', () => {
                     const args = new GLib.Variant('(isvu)', [id, 'clicked',
                         new GLib.Variant('i', 0), global.get_current_time()]);
-                    this._call('Event', args).catch(console.warn);
+                    const request = this._call('Event', args);
+                    if (!props['toggle-type'])
+                        noteActivation(this.item, request);
+                    request.catch(console.warn);
                 });
                 if (props['toggle-state'] === 1)
                     row.setOrnament(props['toggle-type'] === 'radio'

@@ -538,8 +538,11 @@ export default class StageTest extends Extension {
         await sleep(500);
         check(ext._views.get(0).previews.get(calc)?.clone && calc.minimized,
             'windows minimized before enabling are available as cards');
+        ext.expectTrayActivation(calc.get_gtk_unique_bus_name());
+        global.display.emit('window-demands-attention', calc);
         ext._settings.set_boolean('active', false);
-        check(calc.minimized && !notes.minimized, 'preserve user minimization');
+        await sleep(150);
+        check(calc.minimized && !notes.minimized, 'disable cancels a pending tray lookup and preserves user minimization');
 
         // The Dock activates the Meta.Window before the next focus sync.
         ext._settings.set_boolean('active', true);
@@ -584,6 +587,33 @@ export default class StageTest extends Extension {
         check(painted && !conflict, 'no native restore animation or first-frame flash during Dock activation');
         check(source.opacity === 255 && !dockView.previews.has(calc) && global.display.focus_window === calc,
             'Dock activation returns visibility and focus to the source');
+        // Only a request from the process behind the clicked item may restore a card.
+        const cancel = ext.expectTrayActivation(calc.get_gtk_unique_bus_name());
+        global.display.emit('window-demands-attention', notes);
+        await sleep(150);
+        check(notes.minimized && global.display.focus_window === calc,
+            'unrelated attention does not follow a tray click');
+        ext.expectTrayActivation(notes.get_gtk_unique_bus_name());
+        cancel();
+        global.display.emit('window-demands-attention', notes);
+        await sleep(650);
+        check(!notes.minimized && global.display.focus_window === notes && !ext._trayAction,
+            'failure of a previous tray action does not cancel the newer activation');
+        notes.minimize();
+        await sleep(650);
+        const menuGrab = Main.pushModal(Main.panel, {actionMode: Shell.ActionMode.POPUP});
+        try {
+            check(notes.minimized && !ext._owned.has(notes), 'a manually minimized card retains its origin');
+            ext.expectTrayActivation(notes.get_gtk_unique_bus_name());
+            global.display.emit('window-demands-attention', notes);
+            await sleep(2100);
+            check(global.stage.is_grabbed && !notes.minimized && global.display.focus_window === notes &&
+                !dockView.previews.has(notes), 'a tray request keeps a manually minimized card visible under the popup');
+        } finally {
+            Main.popModal(menuGrab);
+        }
+        Main.activateWindow(calc);
+        await sleep(650);
         const keyboard = seat.create_virtual_device(Clutter.InputDeviceType.KEYBOARD_DEVICE);
         const key = (symbol, held) => keyboard.notify_keyval(GLib.get_monotonic_time(), symbol,
             held ? Clutter.KeyState.PRESSED : Clutter.KeyState.RELEASED);
@@ -603,17 +633,50 @@ export default class StageTest extends Extension {
             check(global.display.focus_window === target && !dockView.previews.has(target),
                 'the switcher leaves the selected window visible and focused');
         };
-        // A visible window on another workspace normally sorts ahead of
-        // both minimized cards, even if the user has not touched it recently.
-        GLib.file_set_contents(dir + '/third', '');
-        let other;
-        for (let i = 0; i < 60 && !other; i++) {
-            await sleep(100);
-            other = global.display.get_tab_list(Meta.TabList.NORMAL_ALL, null)
-                .find(w => w.get_wm_class()?.toLowerCase() === 'kitty');
+        // The tray keeps its grab while the window opened by the menu takes focus.
+        const trayGrab = Main.pushModal(Main.panel, {actionMode: Shell.ActionMode.POPUP});
+        try {
+            ext.expectTrayActivation(notes.get_gtk_unique_bus_name());
+            GLib.spawn_async(null, ['gnome-text-editor', '--new-window'], null, GLib.SpawnFlags.SEARCH_PATH, null);
+            let opened;
+            for (let i = 0; i < 40 && !opened; i++) {
+                await sleep(100);
+                opened = global.display.get_tab_list(Meta.TabList.NORMAL_ALL, null)
+                    .find(w => w !== notes && w.get_pid() === notes.get_pid());
+            }
+            await sleep(650);
+            check(opened && global.stage.is_grabbed && global.display.focus_window === opened &&
+                dockView.model.active?.includes(opened) && calc.minimized && dockView.previews.has(calc),
+            'the tray window takes the stage and parks the previous group before the popup closes');
+            opened.delete(global.get_current_time());
+        } finally {
+            Main.popModal(trayGrab);
         }
-        check(other, 'third application ready for workspace switching');
-        await move(700, 400, 650);
+        await sleep(400);
+        Main.activateWindow(calc);
+        await sleep(650);
+        // An unrelated application must still wait for Mutter to transfer focus.
+        const grab = Main.pushModal(Main.panel, {actionMode: Shell.ActionMode.POPUP});
+        let other;
+        try {
+            ext.expectTrayActivation(calc.get_gtk_unique_bus_name());
+            GLib.file_set_contents(dir + '/third', '');
+            for (let i = 0; i < 60 && !other; i++) {
+                await sleep(100);
+                other = global.display.get_tab_list(Meta.TabList.NORMAL_ALL, null)
+                    .find(w => w.get_wm_class()?.toLowerCase() === 'kitty');
+            }
+            check(other, 'third application ready for workspace switching');
+            await move(700, 400, 650);
+            check(global.stage.is_grabbed && global.display.focus_window !== other &&
+                !other.minimized && !dockView.previews.has(other) && !calc.minimized,
+            'a popup keeps its grab without parking the window opened under it');
+        } finally {
+            Main.popModal(grab);
+        }
+        await sleep(650);
+        check(global.display.focus_window === other && dockView.model.active?.includes(other) &&
+            !other.minimized, 'the queued window becomes active when the popup closes');
         ext._activate(dockView, null);
         await sleep(650);
         const centre = card => card.frame.y + card.frame.height / 2;
@@ -778,6 +841,11 @@ export default class StageTest extends Extension {
         await sleep(240);
         check(editors.every(w => !stacks.previews.get(w).pressed && w.minimized) &&
             stacks.model.active[0] === calc, 'cancelling a press restores the stack without switching');
+        ext.expectTrayActivation(editors[0].get_gtk_unique_bus_name());
+        global.display.emit('window-demands-attention', editors[0]);
+        await sleep(150);
+        check(editors.every(w => w.minimized) && global.display.focus_window === calc,
+            'a tray request cannot identify a specific window in a multi-window process');
         await selectInOverview(editors[1], [calc], editors);
         await selectInOverview(calc, editors, [calc]);
         stacks = ext._views.get(0);

@@ -20,6 +20,9 @@ gnome-extensions install "$work/glass-dock@lu5je0.shell-extension.zip"
 gnome-extensions pack --out-dir="$work" --extra-source=model.js --extra-source=icons.js \
     --extra-source=settings.js --extra-source=watcher.js --extra-source=menu.js "$tests/../../tray-shelf@lu5je0"
 gnome-extensions install "$work/tray-shelf@lu5je0.shell-extension.zip"
+gnome-extensions pack --out-dir="$work" --extra-source=model.js --extra-source=preview.js \
+    "$tests/../../stage-manager@lu5je0"
+gnome-extensions install "$work/stage-manager@lu5je0.shell-extension.zip"
 driver="$XDG_DATA_HOME/gnome-shell/extensions/glass-test@local"
 mkdir -p "$driver" "$XDG_DATA_HOME/applications"
 cp "$tests/glass-dock-session.js" "$driver/extension.js"

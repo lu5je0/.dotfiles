@@ -11,7 +11,7 @@ import * as PanelMenu from 'resource:///org/gnome/shell/ui/panelMenu.js';
 import * as PopupMenu from 'resource:///org/gnome/shell/ui/popupMenu.js';
 
 import {Watcher} from './watcher.js';
-import {AppMenu} from './menu.js';
+import {AppMenu, noteActivation} from './menu.js';
 import {trayIcon} from './icons.js';
 import {traySettings} from './settings.js';
 import {destination, gridDestination, move, textureSize, wineMenuPosition, wineTrayItem} from './model.js';
@@ -229,8 +229,11 @@ export default class TrayShelf extends Extension {
             item.call('SecondaryActivate', coords).catch(() => {});
         else if (item.props.ItemIsMenu)
             context();
-        else
-            item.call('Activate', coords).catch(context);
+        else {
+            const request = item.call('Activate', coords);
+            noteActivation(item, request);
+            request.catch(context);
+        }
     }
 
     _save(layout) {
