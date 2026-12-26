@@ -7,11 +7,11 @@
         ]
       },
       "locked": {
-        "lastModified": 1797666476,
-        "narHash": "sha256-pOEi3/uJCj+vYeKNJcUam1RbicopNLT/zgDyx75tw0w=",
+        "lastModified": 1798286594,
+        "narHash": "sha256-STxWjNrA7uTQXqNru136xrKBaWbzuxwWxBp/PnNzmy0=",
         "owner": "lu5je0",
         "repo": "arcglyph",
-        "rev": "3c3e10d63850d6e7383aa5b615f5fc6f5c97f313",
+        "rev": "e1e13818d60f52001b0172b51fe5fb1f0e708cd3",
         "type": "github"
       },
       "original": {
