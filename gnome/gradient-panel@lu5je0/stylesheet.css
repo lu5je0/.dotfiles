@@ -9,18 +9,3 @@
     text-shadow: none;
     icon-shadow: none;
 }
-
-#panel.gradient-panel.dark-ink,
-#panel.gradient-panel.dark-ink .panel-button {
-    color: #101010;
-}
-
-#panel.gradient-panel.dark-ink .workspace-dot {
-    background-color: #101010;
-}
-
-#panel.gradient-panel.dark-ink .panel-button:hover,
-#panel.gradient-panel.dark-ink .panel-button:active,
-#panel.gradient-panel.dark-ink .panel-button:checked {
-    background-color: rgba(0, 0, 0, 0.12);
-}

@@ -32,7 +32,7 @@ stdenvNoCC.mkDerivation {
 
   passthru.extensionUuid = uuid;
   meta = {
-    description = "Wallpaper-aware GNOME panel with a soft gradient behind the status icons";
+    description = "GNOME panel with white status icons and a persistent gradient";
     platforms = lib.platforms.linux;
   };
 }

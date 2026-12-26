@@ -72,22 +72,39 @@ export default class PanelTest extends Extension {
             return wallpaper(name, path);
         };
         const white = await testImage('white', 0xffffffff);
-        check(white(240, 2) === 255 && panel.has_style_class_name('dark-ink'), 'white wallpaper stays white');
         const clock = Main.panel.statusArea.dateMenu._clockDisplay;
-        check(clock.get_theme_node().get_foreground_color().red < 40, 'clock uses dark ink');
+        const whiteClock = () => clock.get_theme_node().get_foreground_color().red === 255;
+        const shaded = () => extension().shade.mapped && whiteClock();
+        check(shaded() && Math.abs(white(240, 2) - 176) <= 3, 'white wallpaper keeps the gradient and white clock');
+        const checkInk = (left, right, label) => {
+            let light = 0;
+            let shadow = 0;
+            for (let y = 0; y < h; y++) {
+                for (let x = left; x < right; x++) {
+                    const value = white(x, y);
+                    if (value > 235)
+                        light++;
+                    if (value < white(240, y) - 12)
+                        shadow++;
+                }
+            }
+            check(light > 10 && shadow === 0, label + ' shows white pixels without a drop shadow');
+        };
+        checkInk(panel.width / 2 - 80, panel.width / 2 + 80, 'clock');
+        checkInk(panel.width - 85, panel.width, 'status area');
+        checkInk(0, 85, 'workspace indicator');
         Main.overview.show();
         await sleep(750);
-        check(!panel.has_style_class_name('dark-ink') && !extension().shade.visible, 'overview keeps light text');
+        check(whiteClock() && extension().shade.visible, 'overview keeps white text and the shade enabled');
         Main.overview.hide();
         await sleep(780);
-        check(panel.has_style_class_name('dark-ink'), 'overview exit restores dark ink');
+        check(shaded(), 'overview exit keeps white text and shade');
         const black = await testImage('black', 0x000000ff);
-        check(black(240, 2) === 0 && !panel.has_style_class_name('dark-ink'), 'black wallpaper stays black');
-        check(clock.get_theme_node().get_foreground_color().red > 230, 'clock uses light ink');
+        check(black(240, 2) === 0 && shaded(), 'black wallpaper stays black with white text and shade');
         const mixed = await testImage('mixed', 0xffffffff, true);
         const end = extension().shade.height;
         check(Math.abs(mixed(240, 1) - 176) <= 3, 'top of gradient at 31 percent');
-        check(Math.abs(mixed(240, Math.floor(end / 2)) - 216) <= 4, 'smooth midpoint');
+        check(end === 76 && Math.abs(mixed(240, 38) - 212.5) <= 0.5, 'measured gradient height and midpoint');
         check(mixed(240, end + 2) === 255 && Math.abs(mixed(240, h) - mixed(240, h - 1)) < 5,
             'shade continues past the panel without a seam');
         check(panel.height === h && !extension().shade.reactive, 'keeps panel height and passes input through');
@@ -104,21 +121,29 @@ export default class PanelTest extends Extension {
         bg.set_string('primary-color', '#ffffff');
         bg.set_string('picture-options', 'none');
         await sleep(1100);
-        check(panel.has_style_class_name('dark-ink'), 'solid desktop color');
+        check(shaded(), 'solid white desktop keeps white text and shade');
         bg.set_string('primary-color', '#000000');
         await sleep(850);
-        check(!panel.has_style_class_name('dark-ink') && !extension().shade.visible,
-            'switching the desktop color to black updates contrast');
+        check(shaded(), 'solid black desktop keeps white text and shade');
         bg.set_string('primary-color', '#ffffff');
         await sleep(850);
         Main.extensionManager.disableExtension(uuid);
         await sleep(400);
-        check(!panel.has_style_class_name('gradient-panel') && !panel.has_style_class_name('dark-ink') &&
+        check(!panel.has_style_class_name('gradient-panel') &&
             !Main.layoutManager._backgroundGroup.get_children().some(a => a.name === 'gradient-panel-shade'),
         'disable restores the panel and removes shade');
         Main.extensionManager.enableExtension(uuid);
         await sleep(500);
-        check(panel.has_style_class_name('gradient-panel') && panel.has_style_class_name('dark-ink'),
-            're-enable refreshes contrast');
+        check(panel.has_style_class_name('gradient-panel') && shaded(), 're-enable restores white text and shade');
+        GLib.file_set_contents(home + '/launch', '1');
+        for (let i = 0; i < 60 && !global.display.focus_window; i++)
+            await sleep(100);
+        const window = global.display.focus_window;
+        check(window, 'test window ready');
+        window.maximize();
+        await sleep(750);
+        const maximized = await capture('maximized');
+        check(window.is_maximized() && shaded() && Math.abs(maximized(240, 2) - 176) <= 3,
+            'maximized window keeps the panel gradient and white clock');
     }
 }

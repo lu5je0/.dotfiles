@@ -1,37 +1,16 @@
-// The reference fades out over 76 points for a 30-point panel.
-export const fadeHeight = height => Math.round(height * 76 / 30);
+// Black opacity in 8-bit units, sampled at the centre of each row of the
+// 2× menu bar gradient. The fade is anchored to the screen, not font size.
+export const alpha = [
+    79, 79, 79, 79, 79, 79, 79, 79, 79, 79, 79, 79, 79, 79, 79, 78,
+    78, 78, 78, 78, 78, 77, 77, 77, 77, 77, 76, 76, 76, 75, 75, 75,
+    74, 74, 74, 73, 73, 72, 72, 71, 71, 70, 69, 69, 68, 68, 67, 67,
+    66, 65, 65, 64, 63, 63, 62, 61, 60, 60, 59, 58, 57, 56, 55, 55,
+    54, 53, 52, 51, 50, 49, 48, 48, 47, 46, 45, 44, 43, 42, 41, 40,
+    39, 38, 37, 36, 35, 34, 33, 33, 32, 31, 30, 29, 28, 27, 26, 25,
+    24, 23, 23, 22, 21, 20, 19, 19, 18, 17, 16, 16, 15, 14, 14, 13,
+    12, 12, 11, 10, 10, 9, 9, 8, 8, 7, 7, 6, 6, 5, 5, 5,
+    4, 4, 3, 3, 3, 3, 2, 2, 2, 1, 1, 1, 1, 1, 1, 0,
+    0, 0, 0, 0, 0, 0, 0, 0,
+];
 
-export function opacity(t) {
-    return 0.31 * (1 - t ** 3 * (10 - 15 * t + 6 * t ** 2));
-}
-
-export function luma(r, g, b) {
-    return 0.2126 * r + 0.7152 * g + 0.0722 * b;
-}
-
-// Prefer dark glyphs only if most of the strip is light. A bright cloud on
-// one side of a dark landscape still needs a shade behind white glyphs.
-export function contrast(samples) {
-    const bright = samples.filter(value => value >= 155).length;
-    const darkInk = bright >= samples.length * 0.8;
-    return {darkInk, shade: bright > 0 && !darkInk};
-}
-
-export function sampleStrip(image, monitor, panelHeight, zoom) {
-    const {width, height, rowstride, n_channels: channels} = image;
-    const scale = Math.max(monitor.width / width, monitor.height / height);
-    const left = zoom ? (width - monitor.width / scale) / 2 : 0;
-    const top = zoom ? (height - monitor.height / scale) / 2 : 0;
-    const band = panelHeight / (zoom ? scale : monitor.height / height);
-    const pixels = image.get_pixels();
-    const samples = [];
-    for (let i = 0; i < 96; i++) {
-        const x = Math.floor(left + (width - 2 * left) * (i + 0.5) / 96);
-        for (const f of [0.2, 0.5, 0.8]) {
-            const y = Math.min(height - 1, Math.floor(top + band * f));
-            const p = y * rowstride + x * channels;
-            samples.push(luma(pixels[p], pixels[p + 1], pixels[p + 2]));
-        }
-    }
-    return contrast(samples);
-}
+export const fadeHeight = alpha.length / 2;

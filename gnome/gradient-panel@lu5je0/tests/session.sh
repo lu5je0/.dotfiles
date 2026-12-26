@@ -23,7 +23,12 @@ gsettings set org.gnome.shell enabled-extensions "['gradient-panel@lu5je0','pane
 gnome-shell --headless --force-animations --virtual-monitor 1440x900@60 --no-x11 &
 shell=$!
 trap 'kill "$shell" 2>/dev/null || true; wait "$shell" || true' EXIT
+export WAYLAND_DISPLAY=wayland-0
 for i in {1..350}; do
+    if [ -e launch ]; then
+        mv launch launched
+        gnome-text-editor --new-window &
+    fi
     if [ -e result ]; then grep -qx PASS result; exit; fi
     kill -0 "$shell" || exit 1
     sleep 0.1
