@@ -27,7 +27,7 @@
     };
 
     fcitx5-wetypex = {
-      url = "github:lu5je0/fcitx5-wetypex/dfc398b37f098003ed159b4ea76f6cfb7590e514";
+      url = "github:lu5je0/fcitx5-wetypex/e2eeb2b77e72ec404bf28febc5f0c0089aac6a79";
       inputs.nixpkgs.follows = "nixpkgs";
     };
 

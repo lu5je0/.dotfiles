@@ -17,6 +17,7 @@
     "keyboard": 0,
     "preedit_cursor_at_beginning": false,
     "remember_language_per_app": true,
+    "select_semicolon_quote": true,
     "smart_input": true,
     "symbol_auto_change": true,
     "symbol_auto_pair": false,
