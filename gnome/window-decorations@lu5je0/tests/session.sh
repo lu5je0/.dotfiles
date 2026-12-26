@@ -3,7 +3,13 @@
 set -eu
 tests=$(cd "$(dirname "$0")" && pwd)
 work=$(mktemp -d)
-trap 'rm -rf -- "$work"' EXIT
+cleanup_test_home() {
+    # GVfs may finish writing metadata after the private session exits.
+    rm -rf -- "$work" 2>/dev/null && return 0
+    sleep 0.3
+    rm -rf -- "$work"
+}
+trap cleanup_test_home EXIT
 unset DBUS_SESSION_BUS_ADDRESS DISPLAY WAYLAND_DISPLAY SESSION_MANAGER
 export HOME="$work" XDG_RUNTIME_DIR="$work/runtime" XDG_DATA_HOME="$work/data"
 export XDG_CONFIG_HOME="$work/config" XDG_STATE_HOME="$work/state" XDG_CACHE_HOME="$work/cache"
@@ -49,7 +55,7 @@ for i in {1..350}; do
         mv chrome chrome-started
         google-chrome-stable --user-data-dir="$HOME/chrome-profile" --ozone-platform=wayland \
             --no-first-run --no-default-browser-check --disable-background-networking \
-            --disable-sync --disable-gpu --password-store=basic about:blank &
+            --window-size=900,540 --disable-sync --disable-gpu --password-store=basic about:blank &
     fi
     if [ -e result ]; then grep -qx PASS result; exit; fi
     sleep 0.1

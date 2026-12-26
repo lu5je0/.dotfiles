@@ -4,13 +4,13 @@ import GObject from 'gi://GObject';
 
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 
-const MARGIN = 52;
+const MARGIN = 24;
 const DECLARATIONS = `
 uniform vec2 surface;
 uniform vec4 frame;
 uniform vec4 style;
 uniform float opacity;
-uniform float maximized;
+uniform vec4 shadowProfile;
 
 // Signed distance in window-local logical pixels. Only curve the corner
 // squares so straight edges and text inside the window stay untouched.
@@ -33,15 +33,12 @@ const FRAGMENT = `
     float coverage = 1.0 - smoothstep(-0.5 * aa, 0.5 * aa, distance);
     vec4 color = cogl_color_out * coverage;
     if (style.z > 0.0 && coverage < 1.0) {
-        // Soft directional penumbra plus a shorter contact shadow.
-        float drop = max(0.0, edgeDistance(p - vec2(0.0, style.w), frame.zw, style.x, 2.0));
-        float contact = max(0.0, distance);
-        // On a maximized window the top edge meets the menu bar. Keep
-        // the contact line narrow and let a softer shadow reach into it.
-        float shadow = maximized > 0.5
-            ? 0.123 * exp(-drop * drop / 620.0) + 0.27 * exp(-contact * contact / 0.24)
-            : 0.23 * exp(-drop * drop / 330.0) + 0.16 * exp(-contact * contact / 22.0);
-        color.a += style.z * shadow * (1.0 - coverage);
+        // Fit Chrome's Wayland shadow separately from its one-pixel outline.
+        float d = edgeDistance(p - vec2(0.0, style.w), frame.zw, style.x, 2.0) - 0.5 * aa;
+        float falloff = d * (shadowProfile.y + shadowProfile.z * d * d);
+        float shadow = shadowProfile.x / (1.0 + exp(falloff));
+        float line = shadowProfile.w * clamp(1.5 - distance / aa, 0.0, 1.0);
+        color.a += min(1.0, style.z * (shadow + line * (1.0 - shadow))) * (1.0 - coverage);
     }
     cogl_color_out = color * opacity;
 `;
@@ -114,6 +111,7 @@ const frameType = GObject.type_from_name(typeName) ?? GObject.registerClass({
 
 export function createWindowEffect() {
     const effect = GObject.Object.new(frameType, {});
+    effect.shadowMargin = MARGIN;
     effect._draw = draw;
     return effect;
 }
@@ -149,8 +147,11 @@ function draw(actor, node, paintContext, flags) {
     uniform('surface', [sw, sh]);
     uniform('frame', [width / 2 + dx, height / 2 + dy, width / 2, height / 2]);
     uniform('style', [Math.min(radius, width / 2, height / 2), 2 + 2 * smoothing,
-        strength * (focused ? 1 : 0.55), maximized ? 19 : focused ? 8 : 4]);
-    uniform('maximized', [maximized ? 1 : 0]);
+        strength * (maximized ? 0.45 : 1), focused ? 3 : 2]);
+    // Penumbra opacity, linear and cubic falloff, outline opacity.
+    uniform('shadowProfile', focused
+        ? [0.542, 0.312, 0.00113, 0.224]
+        : [0.286, 0.48, 0.006, 0.18]);
     uniform('opacity', [opacity / 255]);
 
     const layer = dirty ? Clutter.LayerNode.new_to_framebuffer(buffer, pipeline)

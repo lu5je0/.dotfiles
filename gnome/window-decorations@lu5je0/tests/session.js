@@ -33,11 +33,17 @@ async function sample(win, name) {
     const red = (x, y) => pixels[Math.floor(y * scale) * image.rowstride +
         Math.floor(x * scale) * image.n_channels];
     const x = rect.x + rect.width / 4;
-    const top = [2, 10, 24].map(distance => red(x, rect.y - distance));
-    const side = [2, 35].map(distance => red(rect.x + rect.width + distance, rect.y + 40));
-    check(top[0] < top[1] && top[1] < top[2] && top[2] >= 248 && top[0] >= 230,
+    if (!win.is_maximized()) {
+        return Array.from({length: 18}, (_, i) => [
+            red(x, rect.y - i - 1), red(rect.x + rect.width + i, rect.y + 80),
+            red(x, rect.y + rect.height + i),
+        ]).flat();
+    }
+    const top = [2, 5, 12].map(distance => red(x, rect.y - distance));
+    const side = [2, 15].map(distance => red(rect.x + rect.width + distance, rect.y + 40));
+    check(top[0] < top[1] && top[1] < top[2] && top[2] >= 254 && top[0] >= 237,
         name + ' soft top edge ' + top);
-    check(side[0] < side[1] && side[1] >= 247, name + ' shadow in reserved Dock space ' + side);
+    check(side[0] < side[1] && side[1] >= 254, name + ' shadow in reserved Dock space ' + side);
 }
 
 export default class Test extends Extension {
@@ -166,6 +172,16 @@ export default class Test extends Extension {
         chrome.unmaximize();
         await sleep(700);
         check(!fx(), 'unlisted Chrome is untouched when restored');
+        chrome.move_resize_frame(true, 120, 120, 900, 540);
+        await sleep(400);
+        const native = await sample(chrome, 'native');
+        GLib.file_set_contents(path, '{"rules":[{"match":["*"]}]}');
+        await sleep(520);
+        const decorated = await sample(chrome, 'decorated');
+        check(fx() && !fx().failed && native.every((v, i) => Math.abs(v - decorated[i]) <= 3),
+            'focused top, side and bottom shadows match native Chrome');
+        GLib.file_set_contents(path, '{"rules":[]}');
+        await sleep(450);
         chrome.maximize();
         await sleep(750);
         check(chrome.is_maximized() && fx()?.style.radius === 12 && fx().style.strength > 0 &&
