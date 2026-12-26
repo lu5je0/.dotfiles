@@ -204,10 +204,12 @@ export default class StageTest extends Extension {
         check(preview.frame.width === preview.source.width && preview.frame.tilt === 0 &&
             preview.shade.opacity === 0 && calc.minimized, 'pull reaches full size and brightness while held');
         checkPull(450, 350);
+        check(!corners.get_enabled(), 'a full-size pull bypasses the extra texture pass');
         const [shadowX, shadowY] = shadow.get_transformed_position();
         check(Math.abs(shadowX - 402) < 1 && Math.abs(shadowY - 326) < 1,
             'drag shadow stays aligned at full size');
         await move(109, 390);
+        check(corners.get_enabled(), 'pulling back restores the antialiased card mask');
         check(Math.abs(preview.frame.width - halfway) < 0.01, 'pulling back reverses the same curve');
         await move(50, 410);
         check(Math.abs(preview.frame.width - startWidth) < 0.01 && calc.minimized,
@@ -544,12 +546,36 @@ export default class StageTest extends Extension {
         await sleep(150);
         check(calc.minimized && !notes.minimized, 'disable cancels a pending tray lookup and preserves user minimization');
 
+        calc.change_workspace_by_index(1, false);
+        await sleep(250);
+        ext._settings.set_boolean('active', true);
+        await sleep(650);
+        const neighbor = [...ext._idleViews.values()][0];
+        check(neighbor?.previews.get(calc)?.clone.mapped && !neighbor.warmup && !neighbor.base.opacity &&
+            calc.minimized && !notes.minimized && global.display.focus_window === notes,
+        'a parked neighbor is prepared once without changing visibility or focus');
+        calc.change_workspace_by_index(0, false);
+        await sleep(350);
+        check(!ext._idleViews.size && ext._views.get(0).previews.get(calc)?.clone.mapped,
+            'moving a parked window invalidates its old strip');
+        ext._settings.set_boolean('active', false);
+
         // The Dock activates the Meta.Window before the next focus sync.
         ext._settings.set_boolean('active', true);
         await sleep(550);
         const dockView = ext._views.get(0);
         const source = calc.get_compositor_private();
         const destination = calc.get_buffer_rect();
+        // Stand in for the optional window decoration's cached texture.
+        const effect = new Clutter.BrightnessContrastEffect();
+        source.add_effect_with_name('window-decorations', effect);
+        const redraw = source.queue_redraw;
+        let refreshes = 0;
+        source.queue_redraw = function () {
+            refreshes++;
+            return redraw.call(this);
+        };
+        let direct = false;
         let painted = false;
         let sample = null;
         let travel = null;
@@ -559,6 +585,8 @@ export default class StageTest extends Extension {
                 return;
             painted = true;
             const incoming = dockView.previews.get(calc);
+            if (incoming.incoming && incoming.flight?.phase < 1)
+                direct ||= !incoming.incoming.get_last_child().get_effect('card-corners').get_enabled();
             const outgoing = dockView.previews.get(notes);
             if (!travel && incoming.flight && outgoing?.flight) {
                 const ms = incoming.timeline.get_elapsed_time();
@@ -581,6 +609,9 @@ export default class StageTest extends Extension {
             incomingCard.flight.full.y === destination.y, 'Dock activation expands toward the real window');
         await sleep(500);
         global.stage.disconnect(paintId);
+        delete source.queue_redraw;
+        source.remove_effect(effect);
+        check(refreshes === 1 && direct, 'expansion refreshes the decorated source once and bypasses the mask before landing');
         check(travel && Math.abs(travel[0] - 0.525) < 0.02 &&
             Math.abs(travel[1] - 0.459) < 0.02 && travel[0] > travel[1],
             'expansion leads parking at the measured 100 ms mark');
@@ -750,12 +781,74 @@ export default class StageTest extends Extension {
         await switchByTab(Clutter.KEY_Alt_L, calc, 347);
         await switchByTab(Clutter.KEY_Super_L, notes, 520);
         await switchByTab(Clutter.KEY_Super_L, calc, 520);
+        const animation = Main.wm._workspaceAnimation;
+        const liveCard = dockView.previews.get(notes);
+        const timer = (name, priority, ms) => {
+            const record = {runs: 0};
+            const id = GLib.timeout_add(priority, ms, () => {
+                record.runs++;
+                record.during = !!animation._switchData;
+                return GLib.SOURCE_REMOVE;
+            });
+            GLib.Source.set_name_by_id(id, name);
+            record.source = GLib.MainContext.default().find_source_by_id(id);
+            record.due = record.source.get_ready_time();
+            return record;
+        };
+        const gcName = '[gjs] Garbage Collection';
+        const deferred = [
+            timer(gcName, GLib.PRIORITY_LOW, 140),
+            timer('[gnome-shell] _runAllDeferredWork', GLib.PRIORITY_DEFAULT, 150),
+        ];
+        const unchanged = [
+            timer(gcName, GLib.PRIORITY_HIGH, 130),
+            timer('unrelated', GLib.PRIORITY_LOW, 130),
+        ];
+        const later = timer(gcName + ' (Big Hammer)', GLib.PRIORITY_LOW, 510);
+        const switchTo = async index => {
+            global.workspace_manager.get_workspace_by_index(index).activate(global.get_current_time());
+            await sleep(75);
+            const groups = animation._switchData?.monitors[0]._workspaceGroups;
+            const cards = i => groups?.find(g => g.workspace.index() === i)?._background.get_children()
+                .find(a => a.name === 'stage-workspace-cards');
+            const layer = cards(0);
+            check(layer?.mapped && layer.source === dockView.layer && !layer.reactive &&
+                liveCard.clone.mapped && liveCard.badge.opacity === 255 && !cards(1),
+            'sliding to workspace ' + index + ' keeps only the correct cards and badges under its windows');
+            if (index === 1) {
+                check(later.source.get_ready_time() === later.due &&
+                    unchanged.every(t => t.source.get_ready_time() === t.due),
+                'unrelated, urgent and later timers keep their original deadlines');
+                const deadlines = deferred.map(t => t.source.get_ready_time());
+                ext._protectWorkspaceSwitch();
+                await sleep(25);
+                check(deferred.every((t, i) => deadlines[i] > t.due && deadlines[i] - t.due < 300000 &&
+                    t.source.get_ready_time() === deadlines[i]),
+                'an overlapping switch cannot postpone the same timer twice');
+            }
+            await sleep(300);
+            check(!ext._workspaceLayers.size && notes.minimized && !calc.minimized && !other.minimized,
+                'switching removes temporary layers without changing minimized windows');
+            if (index === 1) {
+                const picked = global.stage.get_actor_at_pos(Clutter.PickMode.REACTIVE, 50, 410);
+                check(!dockView.base.opacity && !dockView.base.contains(picked),
+                    'retained cards on another workspace neither paint nor intercept clicks');
+            }
+        };
+        await switchTo(1);
+        await switchTo(0);
+        check([...deferred, later].every(t => t.runs === 1 && !t.during) &&
+            unchanged.every(t => t.runs === 1 && t.during),
+        'maintenance runs once after landing, including a timer discovered on the previous switch');
+        check(ext._views.get(0).previews.get(notes) === liveCard && liveCard.clone.mapped &&
+            ext._views.get(0).buttons[0].get_first_child().opacity === 255,
+        'the destination strip takes over without replaying the badge fade');
         other.delete(global.get_current_time());
         await sleep(450);
         const activeGroup = dockView.model.active;
         Main.overview.show();
         await sleep(550);
-        check(!ext._views.size, 'overview unmaps the strip');
+        check(!ext._views.size && !ext._idleViews.size, 'overview releases active and retained strips');
         Main.overview.hide();
         for (let i = 0; i < 60 && !ext._views.size; i++)
             await sleep(20);

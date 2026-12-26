@@ -1,4 +1,5 @@
 import Clutter from 'gi://Clutter';
+import Cogl from 'gi://Cogl';
 import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
 import Meta from 'gi://Meta';
@@ -9,9 +10,14 @@ import * as AltTab from 'resource:///org/gnome/shell/ui/altTab.js';
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 import {Ornament} from 'resource:///org/gnome/shell/ui/popupMenu.js';
 import * as QuickSettings from 'resource:///org/gnome/shell/ui/quickSettings.js';
+import {MonitorGroup, WINDOW_ANIMATION_TIME} from 'resource:///org/gnome/shell/ui/workspaceAnimation.js';
 import {Extension, InjectionManager} from 'resource:///org/gnome/shell/extensions/extension.js';
 import {Stages, SwitchHistory, dragAnchor, dragFrame, pastStrip, pullOffset, shouldLift, strip, thumbnail} from './model.js';
 import {bounds, Motion, Preview} from './preview.js';
+
+// Zero actor opacity skips painting entirely. A transparent output lets
+// Clutter allocate the card effects while the neighboring strip is idle.
+const transparent = Cogl.Snippet.new(Cogl.SnippetHook.FRAGMENT, '', 'cogl_color_out = vec4(0.0);');
 
 function appFor(window) {
     return Shell.WindowTracker.get_default().get_window_app(window);
@@ -64,6 +70,10 @@ function coversMonitor(w, monitor) {
         rect.y + rect.height >= monitor.y + monitor.height;
 }
 
+function blocksStrip(w, layout) {
+    return w.is_maximized() || w.get_frame_rect().x <= layout.x + layout.width / 5;
+}
+
 function focusedWindow() {
     let focus = global.display.focus_window;
     while (focus?.get_transient_for())
@@ -75,6 +85,16 @@ function workspaceFor(monitor) {
     // On fixed secondary displays Mutter marks every window as sticky.
     return Meta.prefs_get_workspaces_only_on_primary() && monitor !== Main.layoutManager.primaryIndex
         ? null : global.workspace_manager.get_active_workspace();
+}
+
+// These periodic checks can occupy the Shell main thread for several frames.
+// Match only the known GNOME 51 timers, never pressure events or redraws.
+function isMaintenanceTimer(source) {
+    const name = source?.get_name();
+    if (name === '[gnome-shell] _runAllDeferredWork')
+        return source.get_priority() === GLib.PRIORITY_DEFAULT;
+    return (name === '[gjs] Garbage Collection' || name === '[gjs] Garbage Collection (Big Hammer)') &&
+        source.get_priority() === GLib.PRIORITY_LOW;
 }
 
 export default class StageManager extends Extension {
@@ -114,6 +134,12 @@ export default class StageManager extends Extension {
         this._watched = new Map();
         this._signals = [];
         this._views = new Map();
+        this._workspaceLayers = new Set();
+        this._maintenance = new Set();
+        this._lastSource = 0;
+        this._idleViews = new Map();
+        this._workspaceChanged = false;
+        this._scheduleNeighbors();
         this._watchSwitcher();
         this._revealAfterOverview = false;
         const queue = () => this._queue();
@@ -178,10 +204,22 @@ export default class StageManager extends Extension {
         });
         listen(global.display, 'grab-op-end', (_d, w) => this._dropWindow(w));
         listen(global.window_manager, 'map');
+        listen(Main.uiGroup, 'child-added', (_parent, actor) => {
+            if (!(actor instanceof MonitorGroup))
+                return;
+            if (actor.index === Main.layoutManager.primaryIndex)
+                this._protectWorkspaceSwitch();
+            if (this._settings.get_boolean('show-recent')) {
+                for (const group of actor._workspaceGroups)
+                    this._workspaceCards(group, actor._monitor);
+            }
+        });
         listen(global.workspace_manager, 'active-workspace-changed', () => {
             this._trayAction = null;
             this._dockAction = null;
-            queue();
+            this._workspaceChanged = true;
+            this._scheduleNeighbors();
+            this._queue(true);
         });
         listen(global.workspace_manager, 'workspace-removed');
         listen(Main.layoutManager, 'monitors-changed', () => {
@@ -193,6 +231,7 @@ export default class StageManager extends Extension {
         listen(Main.overview, 'hiding', () => this._prepareOverviewExit());
         listen(Main.overview, 'hidden', () => {
             this._revealAfterOverview = true;
+            this._scheduleNeighbors();
             this._queue();
         });
         listen(Main.sessionMode, 'updated');
@@ -480,6 +519,7 @@ export default class StageManager extends Extension {
         const altTabTarget = this._altTabTarget;
         this._altTabTarget = null;
         if (Main.overview.visible || Main.sessionMode.isLocked || !Main.sessionMode.hasWindows) {
+            this._workspaceChanged = false;
             this._clearViews();
             return;
         }
@@ -531,13 +571,25 @@ export default class StageManager extends Extension {
                 states.set(m.index, new Stages());
             const model = states.get(m.index);
             if (this._views.get(m.index)?.model !== model)
-                this._removeView(m.index);
+                this._removeView(m.index, this._workspaceChanged);
             if (!list.length) {
                 states.delete(m.index);
                 this._removeView(m.index);
                 continue;
             }
-            const view = this._views.get(m.index) ?? this._newView(m, model);
+            if (this._idleViews.has(model)) {
+                const idle = this._idleViews.get(model);
+                this._idleViews.delete(model);
+                if (this._matches(idle, list)) {
+                    idle.warmup?.destroy();
+                    Shell.util_set_hidden_from_pick(idle.base, false);
+                    idle.base.opacity = 255;
+                    this._views.set(m.index, idle);
+                } else {
+                    this._destroyView(idle);
+                }
+            }
+            const view = this._views.get(m.index) ?? this._newView(m, model, workspace);
             if (this._deferFullscreenSwitch(view, list, focus)) {
                 if (focus === altTabTarget)
                     this._altTabTarget = focus;
@@ -568,6 +620,192 @@ export default class StageManager extends Extension {
                 next[0].activate(global.get_current_time());
         }
         this._revealAfterOverview = false;
+        this._workspaceChanged = false;
+        for (const [model, view] of this._idleViews) {
+            const {workspace, monitor} = view;
+            if (this._states.get(workspace)?.get(monitor.index) !== model ||
+                (!view.sliding && Math.abs(workspace.index() - ws.index()) !== 1) ||
+                !this._settings.get_boolean('show-recent') ||
+                model.groups.some(g => g.some(w => !this._watched.has(w) || !w.located_on_workspace(workspace)))) {
+                this._idleViews.delete(model);
+                this._destroyView(view);
+            }
+        }
+    }
+
+    _protectWorkspaceSwitch() {
+        if (this._timerLookup)
+            return;
+        const context = GLib.MainContext.default();
+        const start = GLib.get_monotonic_time();
+        const end = start + (WINDOW_ANIMATION_TIME + 32) * 1000;
+        const check = id => {
+            const source = context.find_source_by_id(id);
+            if (!isMaintenanceTimer(source)) {
+                this._maintenance.delete(id);
+                return;
+            }
+            const due = source.get_ready_time();
+            if (due >= end) {
+                this._maintenance.add(id);
+                return;
+            }
+            // Drop the ID after a single adjustment, even on rapid reversals.
+            this._maintenance.delete(id);
+            if (due >= start)
+                source.set_ready_time(end);
+        };
+        // GLib exposes lookup by ID only. Inspect new IDs in bounded idle
+        // batches, never on the animation clock or synchronously at startup.
+        let cursor;
+        const last = this._timerLookup = GLib.idle_add(GLib.PRIORITY_DEFAULT_IDLE, () => {
+            if (Main.wm._workspaceAnimation._switchData && GLib.get_monotonic_time() < end) {
+                if (cursor === undefined) {
+                    this._maintenance.forEach(check);
+                    cursor = last - 1;
+                }
+                const floor = Math.max(this._lastSource, last - 4096);
+                const limit = Math.max(floor, cursor - 256);
+                while (cursor > limit)
+                    check(cursor--);
+                if (cursor > floor)
+                    return GLib.SOURCE_CONTINUE;
+            }
+            this._lastSource = last;
+            this._timerLookup = 0;
+            return GLib.SOURCE_REMOVE;
+        });
+    }
+
+    _scheduleNeighbors() {
+        if (this._neighbors)
+            GLib.source_remove(this._neighbors);
+        this._neighbors = GLib.timeout_add(GLib.PRIORITY_LOW, 360, () => {
+            this._neighbors = 0;
+            if (!this._settings.get_boolean('show-recent') || Main.overview.visible ||
+                Main.sessionMode.isLocked || !Main.sessionMode.hasWindows || Main.wm._workspaceAnimation._switchData)
+                return GLib.SOURCE_REMOVE;
+            const manager = global.workspace_manager;
+            const active = manager.get_active_workspace_index();
+            for (const index of [active - 1, active + 1]) {
+                if (index >= 0 && index < manager.n_workspaces)
+                    this._prepareNeighbor(manager.get_workspace_by_index(index));
+            }
+            return GLib.SOURCE_REMOVE;
+        });
+    }
+
+    // Prepare only already parked windows. Never change another desktop's
+    // focus, stacking, minimized state or fullscreen policy in the background.
+    _prepareNeighbor(ws) {
+        const list = global.display.get_tab_list(Meta.TabList.NORMAL_ALL, ws);
+        for (const m of Main.layoutManager.monitors) {
+            if (!workspaceFor(m.index) || m.inFullscreen)
+                continue;
+            const saved = this._states.get(ws)?.get(m.index);
+            if (this._idleViews.has(saved))
+                continue;
+            const windows = list.filter(w => w.get_monitor() === m.index && eligible(w));
+            if (!windows.some(w => w.minimized) || windows.some(w => !w.get_compositor_private()?.width))
+                continue;
+            const model = saved ?? new Stages();
+            if (!saved)
+                model.sync(windows, null, w => appFor(w)?.get_id() ?? w.get_wm_class(),
+                    this._settings.get_boolean('group-apps'));
+            const layout = strip(Main.layoutManager.getWorkAreaForMonitor(m.index), model.recent.length);
+            if (!this._matches({model, monitor: m, layout}, windows))
+                continue;
+            if (!this._states.has(ws))
+                this._states.set(ws, new Map());
+            this._states.get(ws).set(m.index, model);
+            for (const w of windows)
+                this._watch(w);
+            const view = this._newView(m, model, ws, true);
+            this._render(view);
+            const clone = new Clutter.Clone({source: view.layer});
+            clone.add_effect(Clutter.ShaderEffect.new_with_snippet(transparent));
+            Shell.util_set_hidden_from_pick(clone, true);
+            Main.uiGroup.insert_child_below(clone, global.window_group);
+            view.warmup = clone;
+            let timeout = GLib.timeout_add(GLib.PRIORITY_LOW, 130, () => {
+                timeout = 0;
+                clone.destroy();
+                return GLib.SOURCE_REMOVE;
+            });
+            clone.connect('destroy', () => {
+                if (timeout)
+                    GLib.source_remove(timeout);
+                view.warmup = null;
+            });
+        }
+    }
+
+    // Avoid rebuilding full-resolution shader surfaces on the first frame.
+    // A live clone also follows hover feedback during a cancelled swipe.
+    _workspaceCards(group, monitor) {
+        const ws = group.workspace;
+        const windows = global.display.get_tab_list(Meta.TabList.NORMAL_ALL, ws)
+            .filter(w => w.get_monitor() === monitor.index && eligible(w));
+        const parked = windows.filter(w => w.minimized && w.get_compositor_private());
+        if (!parked.length)
+            return;
+
+        const saved = this._states.get(ws)?.get(monitor.index);
+        const current = this._views.get(monitor.index);
+        const cached = current && current.model === saved ? current : this._idleViews.get(saved);
+        if (cached && this._canSuspend(cached) && this._matches(cached, windows)) {
+            const layer = new Clutter.Clone({name: 'stage-workspace-cards', source: cached.layer,
+                x: -monitor.x, y: -monitor.y});
+            group._background.add_child(layer);
+            this._workspaceLayers.add(layer);
+            // A shortcut may wrap from the last desktop to the first. Keep
+            // the departing source alive until Shell releases its clone.
+            cached.sliding = layer;
+            layer.connect('destroy', () => {
+                this._workspaceLayers.delete(layer);
+                if (cached.sliding !== layer)
+                    return;
+                cached.sliding = null;
+                if (this._idleViews.has(saved) &&
+                    Math.abs(ws.index() - global.workspace_manager.get_active_workspace_index()) > 1)
+                    this._queue();
+            });
+            return;
+        }
+        const model = new Stages();
+        // sync() prunes groups in place. Keep the actual workspace state intact
+        // when a window has moved or closed while the workspace was inactive.
+        model.groups = saved?.groups.map(g => g.slice()) ?? [];
+        model.sync(parked, null, w => appFor(w)?.get_id() ?? w.get_wm_class(),
+            this._settings.get_boolean('group-apps'));
+        const groups = model.groups;
+        const layout = strip(Main.layoutManager.getWorkAreaForMonitor(monitor.index), groups.length);
+        if (windows.some(w => !w.minimized && (coversMonitor(w, monitor) || blocksStrip(w, layout))))
+            return;
+
+        const layer = new St.Widget({name: 'stage-workspace-cards', x: -monitor.x, y: -monitor.y,
+            layout_manager: new Clutter.FixedLayout()});
+        Shell.util_set_hidden_from_pick(layer, true);
+        group._background.add_child(layer);
+        const view = {layer, layout, previews: new Map(), passive: true};
+        this._workspaceLayers.add(layer);
+        layer.connect('destroy', () => {
+            this._workspaceLayers.delete(layer);
+            for (const preview of view.previews.values())
+                preview.destroy();
+        });
+        const offset = current && current.model === saved ? Math.min(current.offset, groups.length - layout.slots) : 0;
+        const shown = groups.slice(offset, offset + layout.slots);
+        for (const [i, stack] of shown.entries()) {
+            for (let depth = stack.length - 1; depth >= 0; depth--) {
+                const w = stack[depth];
+                const actor = w.get_compositor_private();
+                const preview = new Preview(view, actor);
+                view.previews.set(w, preview);
+                preview.park(thumbnail(layout, i, depth, actor), Motion.instant, this._watched.get(w)?.steamFrame);
+            }
+        }
+        shown.forEach((stack, i) => this._button(view, stack, i, 0));
     }
 
     _stackCards() {
@@ -581,7 +819,7 @@ export default class StageManager extends Extension {
             group.set_child_above_sibling(this._desktop, desktop);
     }
 
-    _newView(monitor, model) {
+    _newView(monitor, model, workspace, idle = false) {
         const base = new St.Widget({layout_manager: new Clutter.FixedLayout()});
         const container = new St.Widget({layout_manager: new Clutter.FixedLayout()});
         for (const actor of [base, container])
@@ -592,7 +830,7 @@ export default class StageManager extends Extension {
         base.add_child(layer);
         const edge = new St.Widget({reactive: true, width: 1, visible: false});
         Main.layoutManager.addChrome(edge);
-        const view = {monitor, model, base, container, layer, edge, previews: new Map(), buttons: [], offset: 0};
+        const view = {monitor, model, workspace, base, container, layer, edge, previews: new Map(), buttons: [], offset: 0};
         const cancelReveal = () => {
             if (view.dwell)
                 GLib.source_remove(view.dwell);
@@ -628,7 +866,10 @@ export default class StageManager extends Extension {
             });
             return Clutter.EVENT_PROPAGATE;
         });
-        this._views.set(monitor.index, view);
+        if (idle)
+            this._suspend(view);
+        else
+            this._views.set(monitor.index, view);
         return view;
     }
 
@@ -715,8 +956,7 @@ export default class StageManager extends Extension {
         if (stack)
             view.offset = Math.max(0, groups.indexOf(stack) - regular.slots + 1);
         view.autoHide = !dropping && groups.length > 0 && (view.fullscreen ||
-            !this._settings.get_boolean('show-recent') || model.active?.some(w =>
-                w.is_maximized() || w.get_frame_rect().x <= regular.x + regular.width / 5));
+            !this._settings.get_boolean('show-recent') || model.active?.some(w => blocksStrip(w, regular)));
         // Slide the original cards away without widening them underneath the window.
         const flat = view.autoHide && (view.watch || view.layout?.flat);
         const revealingFlat = flat && view.watch && view.collapsed;
@@ -738,7 +978,8 @@ export default class StageManager extends Extension {
         }
         // Dock activation already unminimized the focused window. Raise it
         // last as part of the group, even though only its siblings need restoring.
-        const active = model.active ?? [];
+        const preparing = this._idleViews.has(model);
+        const active = preparing ? [] : model.active ?? [];
         const restoring = active.some(w => w.minimized);
         for (let i = active.length - 1; i >= 0; i--) {
             const w = active[i];
@@ -773,7 +1014,7 @@ export default class StageManager extends Extension {
                 if (!actor || !actor.width || !actor.height)
                     continue;
                 const state = this._watched.get(w);
-                const parking = !w.minimized || state?.parking;
+                const parking = !preparing && (!w.minimized || state?.parking);
                 // Drag and interrupted activation previews hide the real window.
                 // Restore it before paint_to_content can bake in zero opacity.
                 let preview = previews.get(w);
@@ -794,7 +1035,7 @@ export default class StageManager extends Extension {
                     if (preview.clone.get_parent() === layer)
                         order.push(preview.clone);
                 }
-                if (!w.minimized)
+                if (!preparing && !w.minimized)
                     this._minimize(w, actor);
             }
         }
@@ -845,7 +1086,7 @@ export default class StageManager extends Extension {
         // Leave the outer edge available for revealing the strip without
         // holding the adjacent card enlarged once the slide is complete.
         const button = new St.Widget({
-            reactive: true, track_hover: true, accessible_name: group.map(w => w.title).join(', '),
+            reactive: !view.passive, track_hover: !view.passive, accessible_name: group.map(w => w.title).join(', '),
             x: layout.x + inset, y: layout.y + i * layout.height, width: layout.width - inset, height: layout.height,
             layout_manager: new Clutter.FixedLayout(),
         });
@@ -858,7 +1099,12 @@ export default class StageManager extends Extension {
         for (const app of apps)
             row.add_child(app.create_icon_texture(size));
         view.previews.get(group[0])?.attachBadge(row, size);
-        row.ease({opacity: 255, ...Motion.badge});
+        if (view.passive || this._workspaceChanged || this._idleViews.has(view.model))
+            row.opacity = 255;
+        else
+            row.ease({opacity: 255, ...Motion.badge});
+        if (view.passive)
+            return button;
         button.connect('notify::hover', () => {
             for (const w of group)
                 view.previews.get(w)?.setHovered(button.hover);
@@ -1132,14 +1378,46 @@ export default class StageManager extends Extension {
         }
     }
 
-    _removeView(index) {
+    _canSuspend(view) {
+        return view.workspace && view.cardCount && !view.autoHide && !view.watch && !view.focusTimer &&
+            this._drag?.view !== view && this._moving?.view !== view &&
+            !view.container.get_n_children() && view.layer.translation_x === 0;
+    }
+
+    _matches(view, windows) {
+        const {model, layout, monitor} = view;
+        return model.groups.flat().length === windows.length && windows.every(w =>
+            model.active?.includes(w) ? !w.minimized && !coversMonitor(w, monitor) && !blocksStrip(w, layout)
+                : w.minimized && model.groupOf(w));
+    }
+
+    _suspend(view) {
+        // Unmapping drops the offscreen textures. Keep the subtree mapped but
+        // skip both painting and hit testing until its workspace is selected.
+        Shell.util_set_hidden_from_pick(view.base, true);
+        view.base.opacity = 0;
+        this._idleViews.set(view.model, view);
+    }
+
+    _removeView(index, switching = false) {
         const view = this._views.get(index);
         if (!view)
             return;
+        if (switching && this._canSuspend(view)) {
+            this._suspend(view);
+            this._views.delete(index);
+            return;
+        }
         if (view === this._moving?.view)
             this._endMove();
         if (view === this._drag?.view)
             this._cancelDrag();
+        this._views.delete(index);
+        this._destroyView(view);
+    }
+
+    _destroyView(view) {
+        view.warmup?.destroy();
         for (const preview of view.previews.values())
             preview.destroy();
         if (view.watch)
@@ -1149,10 +1427,20 @@ export default class StageManager extends Extension {
         view.edge.destroy();
         view.base.destroy();
         view.container.destroy();
-        this._views.delete(index);
     }
 
     _clearViews() {
+        if (this._timerLookup)
+            GLib.source_remove(this._timerLookup);
+        this._timerLookup = 0;
+        if (this._neighbors)
+            GLib.source_remove(this._neighbors);
+        this._neighbors = 0;
+        for (const layer of this._workspaceLayers)
+            layer.destroy();
+        for (const view of this._idleViews.values())
+            this._destroyView(view);
+        this._idleViews.clear();
         for (const index of this._views.keys())
             this._removeView(index);
     }

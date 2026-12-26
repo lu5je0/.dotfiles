@@ -107,6 +107,7 @@ function makeClone(source, shade = null, content = null) {
     surface.add_effect_with_name('card-corners', mask);
     let sw, sh;
     let expanding = false;
+    let reduced = false;
     // Keep the projection in buffer coordinates even when a title bar or
     // compositor shadow extends outside the client buffer.
     const setBounds = pad => {
@@ -136,10 +137,26 @@ function makeClone(source, shade = null, content = null) {
     actor.updateCorners = target => {
         const sx = target.width / width;
         const sy = target.height / height;
-        const radius = cardRadius(frame.width * sx, frame.height * sy);
-        // Release the mask as the window expands, restoring its own shadow.
         const scale = Math.max(sx, sy);
+        // A decorated window can cache the downsampled client painted for
+        // the card. Refresh it once at window scale, even for a static app.
+        // Separate thresholds avoid repeated redraws when reversing a drag.
+        if (scale < 0.6) {
+            reduced = true;
+        } else if (reduced && Math.min(sx, sy) >= 0.7) {
+            reduced = false;
+            if (!content && source.get_effect('window-decorations'))
+                source.queue_redraw();
+        }
+        // A transparent mask still resamples the clone through an offscreen
+        // texture. Bypass it once the window's own corners and shadow take over.
         const fade = Math.max(0, Math.min(1, expanding ? (scale - 0.3) / 0.6 : (scale - 0.7) / 0.3));
+        const masked = fade < 1;
+        if (mask.get_enabled() !== masked)
+            mask.set_enabled(masked);
+        if (!masked)
+            return;
+        const radius = cardRadius(frame.width * sx, frame.height * sy);
         mask.set_uniform_float('card', 4, [sw * sx, sh * sy, radius,
             1 - fade * fade * (3 - 2 * fade)]);
     };
