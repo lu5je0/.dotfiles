@@ -8,6 +8,10 @@ export function move(layout, id, hidden, before = null) {
     return result;
 }
 
+export function gridColumns(count) {
+    return Math.min(4, Math.ceil(Math.sqrt(count)));
+}
+
 export function gridDestination(cells, id, x, y, top = -Infinity, bottom = Infinity) {
     const visible = cells.filter(c => c.bottom > top && c.top < bottom);
     if (!visible.length)

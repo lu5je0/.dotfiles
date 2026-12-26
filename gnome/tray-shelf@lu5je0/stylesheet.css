@@ -11,9 +11,8 @@
     min-width: 0;
 }
 .tray-shelf-scroll {
-    /* Three 28px cells plus two 2px gaps and the grid padding. */
-    width: 104px;
-    height: 98px;
+    /* Four 28px rows, three 2px gaps and the grid padding. */
+    max-height: 128px;
 }
 .tray-shelf-grid {
     padding: 5px 8px;

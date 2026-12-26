@@ -1,6 +1,13 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {destination, endpoint, gridDestination, menuLabel, move, pixmap, textureSize, wineMenuPosition, wineTrayItem} from '../model.js';
+import {destination, endpoint, gridColumns, gridDestination, menuLabel, move, pixmap, textureSize, wineMenuPosition, wineTrayItem} from '../model.js';
+
+test('the shelf grows in compact rows and stops widening at four columns', () => {
+    assert.deepEqual(Array.from({length: 11}, (_, n) => gridColumns(n)),
+        [0, 1, 2, 2, 2, 3, 3, 3, 3, 3, 4]);
+    for (const count of [12, 13, 16, 17, 32, 100])
+        assert.equal(gridColumns(count), 4);
+});
 
 test('Dock activation matches a single Wine tray executable, including icons in the overflow', () => {
     const app = (exe, windows = 0, id = 'wine-Programs-Example.desktop') => ({

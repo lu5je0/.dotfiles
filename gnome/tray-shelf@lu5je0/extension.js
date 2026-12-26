@@ -14,10 +14,9 @@ import {Watcher} from './watcher.js';
 import {AppMenu, noteActivation} from './menu.js';
 import {trayIcon} from './icons.js';
 import {traySettings} from './settings.js';
-import {destination, gridDestination, move, textureSize, wineMenuPosition, wineTrayItem} from './model.js';
+import {destination, gridColumns, gridDestination, move, textureSize, wineMenuPosition, wineTrayItem} from './model.js';
 
 const ICON_SIZE = 16;
-const COLUMNS = 3;
 
 function bounds(actor) {
     const [left] = actor.get_transformed_position();
@@ -263,8 +262,9 @@ export default class TrayShelf extends Extension {
         });
 
         this._grid.destroy_all_children();
+        const columns = gridColumns(hidden.length);
         hidden.forEach(({button}, index) => {
-            if (index % COLUMNS === 0)
+            if (index % columns === 0)
                 this._grid.add_child(new St.BoxLayout({style_class: 'tray-shelf-row'}));
             this._grid.get_last_child().add_child(button);
         });
@@ -308,7 +308,7 @@ export default class TrayShelf extends Extension {
             height: height - 6, y: 3});
         this._target.add_child(line);
         line.hide();
-        if (entry.hidden && this._scroll.vscrollbar_visible) {
+        if (entry.hidden && this._scroll.vscrollbar_visible && this._grid.get_n_children() > 1) {
             const adjustment = this._scroll.vadjustment;
             const rowHeight = this._grid.get_child_at_index(1).y - this._grid.get_first_child().y;
             this._dragScroll = GLib.timeout_add(GLib.PRIORITY_DEFAULT, 250, () => {

@@ -40,7 +40,7 @@ NixOS 通过 `nix/nixos/pkgs/tray-shelf/` 打包并默认启用。自定义过�
 `gnome-extensions enable tray-shelf@lu5je0`。
 
 - 将顶栏图标向下拖出顶栏或拖到箭头上松开即可收起，从弹层拖回顶栏固定，顶栏和收纳区内均可拖动排序。
-  收纳区固定为 3×3，超过 9 个图标时显示竖向滚动条，拖到上下边缘自动滚动。
+  收纳区按实际显示的图标数量自适应宽高，尽量排成方形，最多显示 4 列 4 行。超过 16 个图标时显示竖向滚动条，拖到上下边缘自动滚动。
   收纳区没有可见图标时隐藏箭头。应用主动设置为 Passive 时暂不显示。
   收纳区的 DBusMenu 右键菜单打开时暂时隐藏收纳面板，菜单关闭后恢复。
   直接激活图标或执行普通菜单命令时，将托盘项的 D-Bus 连接名告知已启用的台前调度。开关和单选项不触发窗口唤回。
@@ -51,6 +51,7 @@ NixOS 通过 `nix/nixos/pkgs/tray-shelf/` 打包并默认启用。自定义过�
 - `node gnome/tray-shelf@lu5je0/tests/tray-shelf.test.mjs` 验证排序、拖放、菜单定位及图像转换。
   `dbus-run-session -- gjs -m gnome/tray-shelf@lu5je0/tests/tray-watcher.js` 在独立总线上测试注册和生命周期。
   `nix build .#tray-shelf --no-link` 同时运行两组测试。
+  `bash gnome/tray-shelf@lu5je0/tests/session.sh` 在独立 GNOME 会话验证收纳区尺寸、滚轮滚动和图标减少后的回缩。
 
 ## Show Desktop Corner
 
