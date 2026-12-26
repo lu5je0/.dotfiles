@@ -4,6 +4,25 @@ import Gtk from 'gi://Gtk?version=4.0';
 import {ExtensionPreferences} from 'resource:///org/gnome/Shell/Extensions/js/extensions/prefs.js';
 import {loadBehavior, setBehavior} from './options.js';
 
+// At fractional scales GTK's opaque region can cover the popup's partially
+// painted edge pixels. Two translucent fills keep the backdrop composited
+// there while the combined interior rounds to fully opaque.
+function stylePositionMenu(row) {
+    row.add_css_class('glass-dock-position');
+    const provider = new Gtk.CssProvider();
+    provider.load_from_string(`
+        .glass-dock-position popover > contents {
+            --fill: alpha(var(--popover-bg-color), 0.99);
+            background-color: var(--fill);
+            background-image: linear-gradient(var(--fill), var(--fill));
+        }
+    `);
+    row.connect('realize', () => Gtk.StyleContext.add_provider_for_display(
+        row.get_display(), provider, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION));
+    row.connect('unrealize', () =>
+        Gtk.StyleContext.remove_provider_for_display(row.get_display(), provider));
+}
+
 export default class GlassDockPreferences extends ExtensionPreferences {
     fillPreferencesWindow(window) {
         const settings = this.getSettings();
@@ -22,6 +41,7 @@ export default class GlassDockPreferences extends ExtensionPreferences {
             title: '屏幕位置', model: Gtk.StringList.new(['底部', '左侧', '右侧']),
             selected: positions.indexOf(settings.get_string('position')),
         });
+        stylePositionMenu(position);
         position.connect('notify::selected', () =>
             settings.set_string('position', positions[position.selected]));
         layout.add(position);
