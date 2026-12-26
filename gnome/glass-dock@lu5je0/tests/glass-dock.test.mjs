@@ -1,10 +1,21 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import {badgeMetrics, dividerMetrics, favoriteDrop, geometry, iconCoverage, itemsFor, overlaps, PERIOD, rise, tileMetrics, wave} from '../model.js';
+import {badgeMetrics, dividerMetrics, favoriteDrop, geometry, iconProfile, itemsFor, overlaps, PERIOD, rise, snapToTexture, tileCenter, tileMetrics, wave} from '../model.js';
 
 const app = id => ({get_id: () => id});
 const row = n => Array.from({length: n}, (_, i) => ({separator: i === n - 2 && n > 3}));
 const screen = {x: 0, y: 0, width: 1440, height: 900};
+
+test('the glass receives the monitor scale even when its logical dimensions do not change', () => {
+    const layout = scale => geometry({...screen, geometry_scale: scale}, 32, row(3), 40, 'right');
+    for (const scale of [1, 1.25, 5 / 3, 2]) {
+        const g = layout(scale);
+        assert.equal(g.scale, scale);
+        assert.equal(g.depth, 54);
+        assert.equal(g.dividers.length, 0);
+    }
+    assert.equal(layout(undefined).scale, 1);
+});
 
 test('both dividers cover the same whole pixels at fractional monitor scales', () => {
     for (const scale of [1, 1.25, 1.5, 5 / 3, 1.75, 2]) {
@@ -108,13 +119,14 @@ test('visible 32 pt icons leave 3 pt before a 4 pt dot, even with transparent bo
         for (let x = 1; x < 9; x++)
             pixels[y * 44 + x * 4 + 3] = 255;
     pixels[3] = 64;
-    const coverage = iconCoverage(pixels, 10, 10, 44, 4);
-    assert.equal(coverage, 0.8);
+    const profile = iconProfile(pixels, 10, 10, 44, 4);
+    assert.deepEqual(profile, {coverage: 0.8, fill: 1, dx: 0, dy: 0});
     for (const position of ['left', 'right', 'bottom']) {
         const g = geometry(screen, 30, row(10), 40, position);
-        for (const fraction of [1, coverage]) {
-            const {icon, cross, dot, outer} = tileMetrics(g, fraction);
-            assert.equal(icon * fraction, 32);
+        for (const shape of [{coverage: 1}, profile]) {
+            const {icon, x, y, dot, outer} = tileMetrics(g, shape);
+            const cross = g.vertical ? x : y;
+            assert.equal(icon * shape.coverage, 32);
             assert.equal(dot, 4);
             assert.equal((cross + icon / 2 - outer - dot / 2) * g.sign, 21);
             assert.equal(Math.min(outer, g.depth - outer - dot), 4);
@@ -176,4 +188,65 @@ test('red number badges grow inwards without moving their right edge', () => {
     assert.equal(badgeMetrics(40, 99).width, 21);
     assert.equal(badgeMetrics(40, 100).text, '99+');
     assert.equal(badgeMetrics(80, 2).height, 32);
+});
+
+test('reference separators use the running group, not the first line in any layout', () => {
+    const fav = Array.from({length: 12}, (_, i) => app('app' + i));
+    const running = Array.from({length: 4}, (_, i) => app('open' + i));
+    for (const side of ['right', 'left', 'bottom']) {
+        const layout = items => geometry({...screen, geometry_scale: 2}, 30, items, 40, side);
+        const match = layout(itemsFor(fav, running, true).slice(0, -1));
+        assert.equal(match.extent, 800);
+        assert.deepEqual(match.dividers.map(d => d.center), [517.5, 703.5]);
+        assert.deepEqual(layout(itemsFor(fav, [], true)).dividers.map(d => d.center), [516.5]);
+        assert.deepEqual(layout(itemsFor(fav, [], false)).dividers.map(d => d.center), [516.5]);
+    }
+});
+
+test('optical sizing centres asymmetric artwork and preserves dense icons', () => {
+    const g = geometry({...screen, geometry_scale: 2}, 30, row(5), 40, 'right');
+    const pixels = new Uint8Array(16 * 16 * 4);
+    for (let y = 3; y < 15; y++)
+        for (let x = 1; x < 15; x++)
+            pixels[(16 * y + x) * 4 + 3] = 255;
+    const asym = iconProfile(pixels, 16, 16, 64, 4);
+    const centre = tileCenter(g);
+    const measured = tileMetrics(g, asym);
+    assert.equal(asym.dy, 1 / 16);
+    assert.ok(Math.abs(measured.y + measured.icon * (0.5 + asym.dy) - centre.y) <= 0.25);
+    assert.equal(tileMetrics(g, {fill: 0.94}).icon, 32);
+    assert.equal(tileMetrics(g, {fill: 0.52}).icon, 34);
+    assert.equal(tileMetrics(g, {fill: 0.01}).icon, 34);
+    assert.deepEqual(iconProfile(new Uint8Array(4), 1, 1, 4, 4), {});
+});
+
+test('launcher compensates half its transparent margin and stays centred', () => {
+    for (const [size, visible] of [[36, 23.5], [40, 26]]) {
+        for (const side of ['right', 'bottom']) {
+            const g = geometry({...screen, geometry_scale: 2}, 30, row(5), size, side);
+            const centre = tileCenter(g);
+            const grid = tileMetrics(g, {coverage: 0.625, fill: 0.28}, true);
+            assert.ok(Math.abs(grid.icon * 0.625 - visible) < 0.5);
+            assert.equal(grid.x + grid.icon / 2, centre.x);
+            assert.equal(grid.y + grid.icon / 2, centre.y);
+            assert.deepEqual(tileMetrics(g, undefined, true), grid);
+        }
+    }
+});
+
+test('badge placement uses the same centre as the artwork on odd and even slots', () => {
+    for (const side of ['right', 'left', 'bottom']) {
+        for (const size of [28, 31, 36, 40, 41, 80]) {
+            const g = geometry({...screen, geometry_scale: 2}, 30, row(3), size, side);
+            const {x, y} = tileCenter(g);
+            const span = Math.ceil(g.pitch);
+            const slot = g.slots[0].center;
+            assert.equal(Math.round(slot - span / 2) + (g.vertical ? y : x), slot);
+            const badge = badgeMetrics(size, 1);
+            const offset = snapToTexture(x + badge.offset - badge.width / 2, g.scale) + badge.width / 2 - x;
+            assert.ok(Math.abs(offset - badge.offset) <= 0.25);
+            if (size === 40)
+                assert.equal(offset, 12.5);
+        }
+    }
 });

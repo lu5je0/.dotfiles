@@ -17,7 +17,7 @@ import {Badges, indicator, placeIndicator} from './badges.js';
 import {behavior, loadBehavior} from './options.js';
 import {Glass} from './glass.js';
 import {TrashDrop} from './trash.js';
-import {badgeMetrics, favoriteDrop, geometry, overlaps, iconCoverage, itemsFor, PERIOD, rise, tileMetrics, wave} from './model.js';
+import {badgeMetrics, favoriteDrop, geometry, overlaps, iconProfile, itemsFor, PERIOD, rise, snapToTexture, tileCenter, tileMetrics, wave} from './model.js';
 
 const Mode = Clutter.AnimationMode;
 const folders = {
@@ -154,11 +154,10 @@ class Tile {
             this.button.ease({x, y, duration: 220, mode: Mode.EASE_OUT_CUBIC});
         }
         if (!this.icon) {
-            const initial = tileMetrics(g).icon;
+            const initial = tileMetrics(g, this.profile, this.id === '#applications').icon;
             this.icon = this.app ? this.app.create_icon_texture(initial)
                 : new St.Icon({icon_name: folders[this.id][0], icon_size: initial});
             this.box.add_child(this.icon);
-            this.icon.set_pivot_point(0.5, 0.5);
             this.dim = new Clutter.BrightnessContrastEffect();
             this.dim.set_brightness(-0.33);
             this.icon.add_effect(this.dim);
@@ -182,7 +181,7 @@ class Tile {
     // moving the Dock reuses this result without reading the GPU texture.
     measureIcon() {
         const gicon = this.icon.gicon;
-        if (!gicon || this.id === '#applications')
+        if (!gicon)
             return;
         const info = this.dock.iconTheme.lookup_by_gicon(gicon, 64, St.IconLookupFlags.FORCE_SIZE);
         if (!info)
@@ -198,19 +197,20 @@ class Tile {
             } catch {
                 return; // St.Icon can still display its fallback.
             }
-            this.coverage = iconCoverage(image.get_pixels(), image.width, image.height,
+            this.profile = iconProfile(image.get_pixels(), image.width, image.height,
                 image.rowstride, image.n_channels);
             this.placeIcon();
         });
     }
 
     placeIcon() {
-        const {icon, cross} = tileMetrics(this.g, this.coverage);
+        const {icon, x, y} = tileMetrics(this.g, this.profile, this.id === '#applications');
         if (this.icon.icon_size !== icon)
             this.icon.icon_size = icon;
         this.icon.set_size(icon, icon);
-        const along = Math.round((Math.ceil(this.g.pitch) - icon) / 2);
-        this.icon.set_position(this.g.vertical ? cross : along, this.g.vertical ? along : cross);
+        this.icon.set_position(x, y);
+        const center = tileCenter(this.g);
+        this.icon.set_pivot_point((center.x - x) / icon, (center.y - y) / icon);
     }
 
     updateBadge(count) {
@@ -224,13 +224,9 @@ class Tile {
             this.box.add_child(this.badge);
         }
         const {height, width, offset, font, text} = badgeMetrics(this.size, count);
-        const {depth, pitch, vertical} = this.g;
-        const center = depth / 2;
-        const along = Math.ceil(pitch) / 2;
-        const cx = vertical ? center : along;
-        const cy = vertical ? along : center;
-        const x = Math.round(cx + offset + height / 2 - width);
-        const y = Math.round(cy - offset - height / 2);
+        const {x: cx, y: cy} = tileCenter(this.g);
+        const x = snapToTexture(cx + offset + height / 2 - width, this.g.scale);
+        const y = snapToTexture(cy - offset - height / 2, this.g.scale);
         this.badge.style = `background-color: #f33930; border-radius: ${height / 2}px;`;
         this.badge.child.style = `font-size: ${font}px; font-weight: 500; color: white;`;
         this.badge.child.text = text;
@@ -595,6 +591,7 @@ class DockView {
         for (const axis of ['x', 'y']) {
             this.root.connect('notify::translation-' + axis, () => {
                 // Keep the lens over the part of the desktop it currently covers.
+                this._clipSlide();
                 this.glass.follow(this.root);
             });
         }
@@ -668,6 +665,17 @@ class DockView {
             this.dividers.pop().destroy();
     }
 
+    _clipSlide() {
+        const {root, monitor, g} = this;
+        if (!root.translation_x && !root.translation_y) {
+            root.remove_clip();
+            return;
+        }
+        // A neighbouring output shares stage coordinates with this Dock.
+        root.set_clip(monitor.x - g.x - root.translation_x, monitor.y - g.y - root.translation_y,
+            monitor.width, monitor.height);
+    }
+
     layout(monitor, items) {
         this.monitor = monitor;
         this.panelHeight = monitor.index === Main.layoutManager.primaryIndex
@@ -687,6 +695,7 @@ class DockView {
         this.position = position;
         this.root.set_size(g.width, g.height);
         this.root.set_position(g.x, g.y);
+        this._clipSlide();
         const reserve = this.owner.intellihide ? 0 : g.reserve;
         this.reserve.set_size(g.vertical ? reserve : monitor.width, g.vertical ? monitor.height : reserve);
         this.reserve.set_position(position === 'right' ? monitor.x + monitor.width - reserve : monitor.x,

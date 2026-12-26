@@ -65,13 +65,16 @@ export function geometry(monitor, panel, items, requested, position) {
     const y = monitor.y + (vertical ? panel + start : monitor.height - height - margin);
     const sign = position === 'left' ? 1 : -1;
     const pitch = size * 1.05;
+    const scale = monitor.geometry_scale ?? 1;
     const origin = vertical ? y - monitor.y : x - monitor.x;
     const dividers = [];
     let cursor = size * 0.075;
     const slots = items.map(item => {
         if (item.separator) {
-            const position = Math.floor(cursor + size * 0.2375);
-            const {offset, thickness} = dividerMetrics(origin, position, monitor.geometry_scale ?? 1);
+            // The separator before running apps sits one point farther
+            // along the row than the separator before the utility icons.
+            const position = Math.floor(cursor + size * 0.2375) + (item.app ? 1 : 0);
+            const {offset, thickness} = dividerMetrics(origin, position, scale);
             dividers.push({center: position + offset + thickness / 2, thickness});
             cursor += size * 0.475;
         }
@@ -79,7 +82,7 @@ export function geometry(monitor, panel, items, requested, position) {
         cursor += pitch;
         return {center};
     });
-    return {x, y, width, height, margin, size, depth, extent, pitch, reserve, slots, dividers, sign, vertical};
+    return {x, y, width, height, margin, size, depth, extent, pitch, reserve, slots, dividers, sign, vertical, scale};
 }
 
 // Snap both edges to device pixels relative to the monitor, including the
@@ -92,15 +95,34 @@ export function dividerMetrics(origin, position, scale) {
     return {offset: (snapped - start) / scale, thickness: pixels / scale};
 }
 
-// Keep the launch size and hit target independent of the icon theme's
-// transparent margins. At 40 pt the artwork spans 32 pt and the dot 4 pt.
-export function tileMetrics({size, depth, sign}, coverage = 1) {
-    const target = Math.round(size * 0.8);
-    const icon = Math.min(size, Math.round(target / Math.max(coverage, 0.8)));
+// A button with an odd span starts at round(slot.center - span / 2).
+// Its slot centre is therefore at floor(span / 2) in button coordinates.
+export function tileCenter({pitch, depth, vertical}) {
+    const along = Math.floor(Math.ceil(pitch) / 2);
+    return vertical ? {x: depth / 2, y: along} : {x: along, y: depth / 2};
+}
+
+export function snapToTexture(value, scale) {
+    const pixels = Math.ceil(scale);
+    return Math.round(value * pixels) / pixels;
+}
+
+export function tileMetrics(frame, profile = {}, grid = false) {
+    const {size, depth, sign, scale} = frame;
+    const {coverage = grid ? 0.625 : 1, fill = 1, dx = 0, dy = 0} = profile;
+    // Keep dense icons at 32/40. Give sparse silhouettes at most two
+    // points extra, without changing the tile or its hit target.
+    const boost = grid ? 0 : Math.min(1, Math.max(0, (0.75 - fill) / 0.25));
+    const target = Math.round(size * (0.8 + 0.05 * boost));
+    const fitted = Math.min(grid ? Math.ceil(size * 1.3) : size, Math.round(target / coverage));
+    // Compensate half the grid's transparent margin (20 → 26 pt at size 40).
+    const icon = grid ? Math.round((target + fitted) / 2) : fitted;
+    const center = tileCenter(frame);
+    const x = snapToTexture(center.x - icon * (0.5 + dx), scale);
+    const y = snapToTexture(center.y - icon * (0.5 + dy), scale);
     const dot = size < 33 ? 3 : 4;
-    const center = depth / 2;
-    const outer = sign < 0 ? depth - 6 : 6;
-    return {icon, dot, cross: Math.round(center - icon / 2), outer: Math.floor(outer - dot / 2)};
+    const outer = (sign < 0 ? depth - 6 : 6) - dot / 2;
+    return {icon, x, y, dot, outer};
 }
 
 export function badgeMetrics(size, count) {
@@ -111,23 +133,31 @@ export function badgeMetrics(size, count) {
     return {text, width, height, offset, font: Math.round(size * 0.275)};
 }
 
-export function iconCoverage(pixels, width, height, stride, channels) {
+export function iconProfile(pixels, width, height, stride, channels) {
     if (channels !== 4)
-        return 1;
-    let left = width, top = height, right = -1, bottom = -1;
+        return {};
+    let left = width, top = height, right = -1, bottom = -1, area = 0;
     for (let y = 0; y < height; y++) {
         for (let x = 0; x < width; x++) {
             if (pixels[y * stride + x * channels + 3] < 128)
                 continue;
+            area++;
             left = Math.min(x, left);
             right = Math.max(x, right);
             top = Math.min(y, top);
             bottom = Math.max(y, bottom);
         }
     }
-    if (right < 0)
-        return 1;
-    return Math.max(right - left + 1, bottom - top + 1) / Math.max(width, height);
+    if (!area)
+        return {};
+    const span = Math.max(right - left + 1, bottom - top + 1);
+    const side = Math.max(width, height);
+    return {
+        coverage: span / side,
+        fill: area / (span * span),
+        dx: (left + right + 1 - width) / (2 * side),
+        dy: (top + bottom + 1 - height) / (2 * side),
+    };
 }
 
 // Magnification keeps each expanded pair tangent. Clamp the entire row

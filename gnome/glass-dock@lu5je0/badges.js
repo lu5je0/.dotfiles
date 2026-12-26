@@ -18,14 +18,16 @@ export function indicator() {
     return area;
 }
 
-// Centre the circle on a pixel. An even diameter needs one extra pixel
-// for two half-covered edges. The painted diameter stays at 4 pt.
+// Keep the antialiased edge inside the drawing area at fractional scale.
+// On 1×, centre the circle on a pixel so a four-point dot stays round.
 export function placeIndicator(area, frame, span) {
     const {dot, outer} = tileMetrics(frame);
-    const pad = dot % 2 === 0 ? 1 : 0;
+    const lowRes = frame.scale === 1;
+    const pad = lowRes ? (dot % 2 === 0 ? 1 : 0) : 2;
     const extent = dot + pad;
-    const mid = Math.floor((span - extent) / 2);
-    const cross = frame.sign === 1 ? outer - pad : outer;
+    const center = Math.floor(span / 2);
+    const mid = lowRes ? Math.floor(center - extent / 2) : center - extent / 2;
+    const cross = lowRes ? Math.floor(outer) - (frame.sign === 1 ? pad : 0) : outer - pad / 2;
     area.diameter = dot;
     area.set_size(extent, extent);
     area.set_position(frame.vertical ? cross : mid, frame.vertical ? mid : cross);

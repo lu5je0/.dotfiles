@@ -2,6 +2,7 @@ import Clutter from 'gi://Clutter';
 import GdkPixbuf from 'gi://GdkPixbuf';
 import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
+import GObject from 'gi://GObject';
 import Shell from 'gi://Shell';
 import St from 'gi://St';
 
@@ -18,6 +19,14 @@ function check(ok, message) {
         throw new Error(message);
     console.log('Glass test passed', message);
 }
+
+// Observe the input of the horizontal filter, not the composited Dock.
+const PaintCounter = GObject.registerClass(class PaintCounter extends Clutter.Effect {
+    vfunc_paint(node) {
+        this.paints++;
+        node.add_child(Clutter.ActorNode.new(this.get_actor(), -1));
+    }
+});
 
 async function redChannel() {
     const stream = Gio.MemoryOutputStream.new_resizable();
@@ -64,7 +73,9 @@ export default class GlassTest extends Extension {
         const plate = new St.Widget({x, y, width, height, style: 'background-color: black;'});
         const stripe = new St.Widget({x: x + 12, y, width: 6, height, style: 'background-color: white;'});
         global.window_group.insert_child_above(plate, Main.layoutManager._backgroundGroup);
-        global.window_group.insert_child_above(stripe, plate);
+        const cards = new St.Widget({layout_manager: new Clutter.FixedLayout()});
+        global.window_group.insert_child_above(cards, plate);
+        cards.add_child(stripe);
         const sample = async () => (await redChannel())(x + 2, Math.round(y + height * 0.5));
         await sleep(185);
         const bent = await sample();
@@ -72,25 +83,75 @@ export default class GlassTest extends Extension {
         await sleep(185);
         const plain = await sample();
         check(bent > plain + 66, 'lens refracts a moving stripe on the live desktop');
+        stripe.x = x - 200;
+        await sleep(135);
+        // The reference keeps the long sides neutral on a uniform surface.
+        // Compare the two ends before any icon, dot or divider can cover them.
+        const centerX = x + Math.floor(width / 2);
+        const black = await redChannel();
+        const end = black(centerX, y);
+        check(end > 95 && Math.abs(end - black(centerX, y + height - 1)) <= 3 &&
+            end > black(centerX, y + 3) + 45, 'symmetric highlights fade towards the centre');
+        const sideY = y + Math.floor(height / 2);
+        check(Math.abs(black(x, sideY) - 38) <= 2 && Math.abs(black(x + width - 1, sideY) - 38) <= 2,
+            `neutral dark glass at both sides (${black(x, sideY)}, ${black(x + width - 1, sideY)})`);
+        check(Math.abs(await sample() - plain) < 16, 'a nested layer leaves no stale stripe');
+        stripe.x = x + 12;
+        await sleep(135);
+        check(Math.abs(await sample() - bent) < 16, 'a nested layer can move back under the glass');
         dock.settings.set_boolean('refraction', false);
         stripe.x = x + 12;
         await sleep(200);
         check(Math.abs(await sample() - plain) < 16, 'optical displacement can be switched off');
-        stripe.destroy();
+        cards.destroy();
         const divider = y + Math.floor(dock.g.dividers[0].center);
         const mid = x + Math.round(width / 2);
+        let previous = -100;
         for (const background of ['black', '#666666', 'white']) {
             plate.style = 'background-color: ' + background + ';';
             await sleep(210);
             const channel = await redChannel();
             const side = channel(mid, divider - 1);
             const bar = channel(mid, divider);
+            check(side > previous + 50, 'static layer updates the glass when its content changes');
+            previous = side;
             check(Math.abs(side - channel(mid, divider + 1)) <= 2 &&
                 Math.abs(bar - Math.max(0, side - 57)) <= 2,
             `one-pixel divider on ${background} glass (${side} to ${bar})`);
         }
-        plate.destroy();
         dock.settings.set_boolean('refraction', true);
+        plate.style = 'background-color: #1f2e3d;';
+        const panel = new St.Widget({x: x - 10, y, width: 21, height, style: 'background-color: #fafafa;'});
+        global.window_group.insert_child_above(panel, plate);
+        await sleep(200);
+        const edge = await redChannel();
+        check(Math.abs(edge(x + width - 3, sideY) - 55) <= 3,
+            'blue-grey glass matches the reference tint');
+        check(edge(x + 7, sideY) > 150 && edge(x + 7, sideY) > edge(x + 3, sideY) + 60,
+            'a window overlapping by 11 points produces a narrow bright band');
+        check(edge(x - 1, sideY) < 225 && edge(x - 2, sideY) >= 247,
+            'the outline fades within one pixel without a broad drop shadow');
+        const shine = [edge(x + 8, sideY)];
+        for (const offset of [0.25, 0.5, 0.75, 1]) {
+            dock.root.translation_x = offset;
+            await sleep(90);
+            shine.push((await redChannel())(x + 8, sideY));
+        }
+        check(shine.every((value, i) => !i || value < shine[i - 1]),
+            `refraction tracks fractional slide positions (${shine.join(', ')})`);
+        panel.destroy();
+        const screenEdge = monitor.x + monitor.width;
+        const neighbour = new St.Widget({x: screenEdge, y, width: 100, height, style: 'background-color: white;'});
+        global.window_group.insert_child_above(neighbour, plate);
+        plate.width += dock.g.margin;
+        dock.root.translation_x = width + dock.g.margin - 14;
+        await sleep(160);
+        const duringSlide = await redChannel();
+        check(duringSlide(screenEdge - 6, y + 45) < 65 && duringSlide(screenEdge + 4, y + 45) > 245,
+            'a sliding Dock neither samples nor paints across the monitor boundary');
+        dock.root.translation_x = 0;
+        neighbour.destroy();
+        plate.destroy();
 
         const seat = global.stage.get_context().get_backend().get_default_seat();
         const pointer = seat.create_virtual_device(Clutter.InputDeviceType.POINTER_DEVICE);
@@ -167,6 +228,55 @@ export default class GlassTest extends Extension {
         check(!tile.badge.visible && tile.button.accessible_name === tile.label,
             'clearing notifications clears the badge and restores accessibility');
         const win = tile.app.get_windows()[0];
+        const windowActor = win.get_compositor_private();
+        const backdrop = dock.glass.backdrop;
+        const counter = new PaintCounter();
+        counter.paints = 0;
+        backdrop.actor.add_effect(counter);
+        const original = win.get_frame_rect();
+        win.move_frame(false, 120, 200);
+        await sleep(350);
+        const settled = counter.paints;
+        for (let i = 0; i < 10; i++) {
+            win.move_frame(false, 140 + 15 * i, 210 + 5 * i);
+            await sleep(35);
+        }
+        check(settled > 0 && counter.paints === settled, 'moving a distant window reuses the filtered glass');
+        windowActor.queue_redraw();
+        await sleep(140);
+        check(counter.paints === settled, 'a distant content update leaves the glass cached');
+        const buffer = win.get_buffer_rect();
+        const boundary = x - 24 - (buffer.x + buffer.width - win.get_frame_rect().x);
+        let allocated = true;
+        const observe = global.stage.connect('before-paint', () => {
+            const layer = backdrop.layers.get(windowActor);
+            if (layer && !layer.has_allocation())
+                allocated = false;
+        });
+        for (const delta of [-2, 0, 1, 0, -1, 2, -2, 0, 1, -1]) {
+            win.move_frame(true, boundary + delta, y - 40);
+            await sleep(36);
+        }
+        global.stage.disconnect(observe);
+        check(allocated && counter.paints > settled, 'crossing the shadow margin allocates clones before paint');
+        win.move_frame(false, x - original.width + 65, y - 40);
+        await sleep(230);
+        check(backdrop.layers.get(windowActor),
+            'a window reaching the glass resumes live sampling');
+        const entered = counter.paints;
+        windowActor.queue_redraw();
+        await sleep(140);
+        check(counter.paints > entered, 'content updates under the glass repaint without a window move');
+        win.move_frame(false, original.x, original.y);
+        await sleep(220);
+        check(!backdrop.layers.get(windowActor), 'a window leaving the glass releases its clone');
+        windowActor.translation_x = x - original.x - original.width / 2;
+        await sleep(150);
+        check(backdrop.layers.get(windowActor), 'a compositor transform can enter the glass without moving the frame');
+        windowActor.translation_x = 0;
+        await sleep(150);
+        check(!backdrop.layers.get(windowActor), 'ending a compositor transform releases its clone');
+        backdrop.actor.remove_effect(counter);
         win.minimize();
         await sleep(420);
         pointAt(tile.button);
@@ -179,6 +289,18 @@ export default class GlassTest extends Extension {
             'click restores the running app without relaunching it');
         const launcher = dock.tiles.get('#applications');
         check(launcher.button.mapped && [...dock.tiles.values()].at(-1) === launcher, 'always show the launcher last');
+        const [gridX, gridY] = launcher.button.get_transformed_position().map(Math.round);
+        const grid = await redChannel();
+        const lit = [];
+        for (let i = 0; i < launcher.button.width; i++) {
+            if (grid(gridX + i, gridY + Math.floor(launcher.button.height / 2)) > 180)
+                lit.push(i);
+        }
+        check(Math.abs(lit.at(-1) - lit[0] + 1 - 26) <= 1, 'nine-dot artwork spans 26 points at size 40');
+        move(gridX + 27, gridY - 2);
+        await sleep(110);
+        check(dock.tiles.get('#trash').button.hover && !launcher.button.hover,
+            'the launcher leaves the adjacent trash hit target intact');
         const click = async (actor, button = 1) => {
             pointAt(actor);
             await sleep(110);
@@ -279,12 +401,12 @@ export default class GlassTest extends Extension {
         await sleep(350);
         check(tile.icon.scale_x > 1.6, 'optional magnification');
         check(dock.glass.distance > 0 &&
-            dock.glass.shadow.height === dock.g.height + 2 * dock.glass.distance,
+            dock.glass.bounds.height === dock.g.height + 2 * dock.glass.distance,
         'the glass expands with the magnified icons');
         move(500, 266);
         await sleep(290);
         check(tile.icon.scale_x === 1, 'magnification resets on leave');
-        check(!dock.glass.distance && dock.glass.shadow.height === dock.g.height,
+        check(!dock.glass.distance && dock.glass.bounds.height === dock.g.height,
             'the lens returns to its initial height');
         Main.overview.show();
         await sleep(840);
