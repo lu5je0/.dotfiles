@@ -54,14 +54,11 @@ if [[ $OSTYPE == linux-gnu* ]]; then
   
   fpath=($HOMEBREW_PATH/share/zsh/site-functions $fpath)
   
-  arch=`uname -m`
-  # zshrc:72 就 source 这个文件，DOTFILES_DIR 到 :103 才 export，所以要有 fallback
   DOTFILES=${DOTFILES_DIR:-$HOME/.dotfiles}
-  if [[ $arch =~ 'x86_64' ]]; then
-    export PATH=$DOTFILES/bin/linux-x86_64:$PATH
-  elif [[ $arch =~ 'aarch64' ]]; then
-    export PATH=$DOTFILES/bin/linux-aarch64:$PATH
-  fi
+  case $MACHTYPE in
+    x86_64) export PATH=$DOTFILES/bin/linux-x86_64:$PATH ;;
+    aarch64|arm64) export PATH=$DOTFILES/bin/linux-aarch64:$PATH ;;
+  esac
 
   # macOS 自带 open，WSL 上面用 explorer.exe 实现，原生 linux 用 xdg-open 补齐
   # WSL 的 OSTYPE 也是 linux-gnu，这里要跳过，否则会覆盖上面的实现

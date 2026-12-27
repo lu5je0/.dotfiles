@@ -50,11 +50,6 @@ zinit light zsh-users/zsh-history-substring-search
 # zinit light zsh-users/zsh-autosuggestions
 # bindkey '^K' autosuggest-accept
 
-# 额外补全
-zinit ice depth=1 lucid wait='0'
-zinit light zsh-users/zsh-completions
-zinit ice depth=1 lucid wait='1'
-
 ##########################################
 # 本地sh文件
 ##########################################
@@ -357,9 +352,7 @@ zle -N bash-ctrl-d
 bindkey '^D' bash-ctrl-d
 ### End of Zinit's installer chunk
 
-# compinit deferred to turbo for faster startup
-zinit ice lucid wait='0' link nocompile
-zinit snippet ~/.dotfiles/zsh/completion-init.zsh
+source ~/.dotfiles/zsh/completion-init.zsh
 
 # rustup
 if [[ -d $HOMEBREW_PATH/opt/rustup/bin ]]; then
