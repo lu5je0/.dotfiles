@@ -37,12 +37,6 @@ zinit snippet OMZ::plugins/colored-man-pages/colored-man-pages.plugin.zsh
 # plugins
 ##########################################
 
-zinit ice depth=1 lucid wait='0'
-zinit light zsh-users/zsh-syntax-highlighting
-
-zinit ice depth=1 lucid wait='1'
-zinit light hlissner/zsh-autopair
-
 zinit ice depth=1 lucid wait='1'
 zinit light zsh-users/zsh-history-substring-search
 
@@ -67,13 +61,14 @@ source ~/.dotfiles/zsh/secret-env.zsh
 source ~/.dotfiles/zsh/platform.sh
 source ~/.dotfiles/zsh/vi-mode.zsh
 source ~/.dotfiles/zsh/vi-im-switch.zsh
+source ~/.dotfiles/zsh/autopair.zsh
 
 ##########################################
 # theme
 ##########################################
 
-zinit ice depth=1
-zinit light romkatv/gitstatus
+# 共享服务不可用时只显示基础提示符。
+source ~/.dotfiles/zsh/tui-bridge.zsh || :
 source ~/.dotfiles/zsh/prompt.zsh
 
 ##########################################
