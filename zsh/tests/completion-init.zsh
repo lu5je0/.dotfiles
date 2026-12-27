@@ -10,7 +10,7 @@ print '#compdef demo_before' > "$custom"
 print '#compdef demo' > "$root/one/_first"
 print '#compdef demo' > "$root/two/_second"
 
-# 每个新进程只模拟 Zinit 的延迟加载，使用真正的 compinit 和 compaudit。
+# 每个新进程只模拟 Zinit 的延迟加载，使用真正的 compinit。
 check() {
   HOME=$root ZDOTDIR=$root XDG_CACHE_HOME="$root/cache" zsh -dfc '
     setopt extendedglob
@@ -29,10 +29,7 @@ check() {
     if [[ $6 == kitty ]]; then
       fpath=("$HOME/kitty/shell-integration/zsh/completions" $fpath)
     fi
-    # 对故意设置的不安全目录自动回答 n，避免测试等待终端输入。
-    if [[ -n "$HOME/two"(#qNW) ]]; then
-      read() { [[ $1 != -q ]] && builtin read "$@" }
-    fi
+    compaudit() { print called >> "$HOME/audit"; return 1 }
     source "$1" || exit 1
     print -r -- "$_comp_dumpfile" >| "$HOME/result"
     if [[ $6 == kitty ]]; then
@@ -40,10 +37,20 @@ check() {
     else
       [[ -z $_comps[dotfiles_kitty_test] ]] || exit 5
     fi
+    if [[ $7 == force ]]; then
+      print "#compdef demo_manual" >| "$HOME/one/_first"
+      before="$FPATH"
+      comprefresh || exit 7
+      [[ -z $_comps[demo] && $_comps[demo_manual] == _first && $before == "$FPATH" ]] || exit 8
+    elif [[ $7 == manual ]]; then
+      [[ -z $_comps[demo] && $_comps[demo_manual] == _first ]] || exit 9
+    else
+      [[ $_comps[demo] == "$3" ]] || exit 2
+    fi
     [[ $_comps[$4] == _personal_demo && -z $_comps[$5] ]] || exit 3
-    [[ $_comps[demo] == "$3" && $_comps[nix] == _nix-profile &&
+    [[ $_comps[nix] == _nix-profile &&
        $_comps[test-replay] == _test_replay && $(umask) == 002 ]] || exit 2
-  ' check "$script" "$1" "$2" "$active" "$inactive" "${3:-plain}" </dev/null
+  ' check "$script" "$1" "$2" "$active" "$inactive" "${3:-plain}" "$4" </dev/null
 }
 
 local active=demo_before inactive=demo_second
@@ -65,6 +72,21 @@ check one _first
 check one _first kitty
 zstat -A kitty_second +inode -- "$kitty_dump"{,.zwc,.stamp}
 [[ $kitty_first == "$kitty_second" ]]
+
+# SSH 重传相同内容，或只改函数体，都只更新标记。
+zstat -A original +inode -- "$kitty_dump"{,.zwc}
+cp "$kitty/_kitty" "$root/replacement"
+mv "$root/replacement" "$kitty/_kitty"
+check one _first kitty
+print 'return 0' >> "$kitty/_kitty"
+touch "$kitty/ignored"
+check one _first kitty
+zstat -A after +inode -- "$kitty_dump"{,.zwc}
+[[ $original == "$after" ]]
+print '#compdef kitty dotfiles_kitty_test extra_test' > "$root/replacement"
+mv "$root/replacement" "$kitty/_kitty"
+check one _first kitty
+grep -q extra_test "$kitty_dump"
 
 # 任意终端都按目录及优先级区分。切换 TERM 不应影响复用。
 check one,two _first
@@ -101,14 +123,15 @@ check two _second
 grep -q _added "$other"
 mv "$root/two/_second" "$root/two/_renamed"
 check two _renamed
+# 权限变动不触发 fpath 审计或重建，缓存文件权限仍独立检查。
+zstat -A original +inode -- "$other"{,.zwc}
 chmod 777 "$root/two"
-if check two _renamed 2>/dev/null; then
-  print -u2 'unsafe completion directory accepted'
-  exit 1
-fi
+check two _renamed
 chmod 700 "$root/two"
 check two _renamed
-# 当天只运行一次。模拟次日启动，过期组应整组删除，活跃组按审计时间保留。
+zstat -A after +inode -- "$other"{,.zwc}
+[[ $original == "$after" && ! -e $root/audit ]]
+# 当天只运行一次。模拟次日启动，过期组应整组删除，活跃组按使用时间保留。
 local cache=${dump:h} expired=200001010000
 local marker="$cache/.cleanup-$(date +%Y%m%d)"
 local legacy="$cache/zcompdump-5.8-7-123"
@@ -134,8 +157,63 @@ local -a removed=( "$forward"{,.zwc,.stamp}(N) "$legacy"{,.zwc,.stamp}(N) "$orph
 [[ -s $dump && -s $dump.zwc && -n "$dump.stamp"(#qNmh-24) ]]
 check two,one _renamed
 
+# 手动强制刷新当前映射，其他 fpath 的缓存保持不变。
+zstat -A original +inode -- "$kitty_dump"{,.zwc,.stamp}
+check one _first plain force
+check one _first plain manual
+zstat -A after +inode -- "$kitty_dump"{,.zwc,.stamp}
+[[ $original == "$after" ]]
+print '#compdef demo' > "$root/one/_first"
+
+# 同一终端跨天刷新函数体。模拟检查时间，不等待真实的 24 小时。
+HOME=$root ZDOTDIR=$root XDG_CACHE_HOME="$root/cache" zsh -dfc '
+  setopt err_exit
+  typeset -A ZINIT=(COMPLETIONS_DIR "$HOME/plugins")
+  zinit() { : }
+  zicdreplay() { compdef _test_replay test-replay }
+  personal=$HOME/.dotfiles/zsh/completions
+  write_demo() {
+    print -rl -- "#compdef $1" "demo_value=$2" >| "$personal/_personal_demo"
+  }
+  write_demo demo_second v1
+  source "$1"
+  _dotfiles_compinit
+  [[ $precmd_functions[(I)_dotfiles_compinit_daily] -gt 0 ]]
+  _personal_demo
+  [[ $demo_value == v1 ]]
+  zstat -A original +inode -- "$_comp_dumpfile"{,.zwc,.stamp}
+  write_demo demo_second v2
+  (( _dotfiles_compinit_checked -= 23 * 3600 ))
+  _dotfiles_compinit_daily
+  _personal_demo
+  [[ $demo_value == v1 ]]
+
+  (( _dotfiles_compinit_checked -= 3600 ))
+  _dotfiles_compinit_daily
+  _personal_demo
+  [[ $demo_value == v2 ]]
+  zstat -A after +inode -- "$_comp_dumpfile"{,.zwc,.stamp}
+  [[ $original == "$after" ]]
+
+  write_demo demo_second v3
+  _dotfiles_compinit_daily
+  _personal_demo
+  [[ $demo_value == v2 ]]
+  comprefresh
+  _personal_demo
+  [[ $demo_value == v3 && $_comps[test-replay] == _test_replay ]]
+  write_demo demo_third v4
+  (( _dotfiles_compinit_checked -= 86400 ))
+  _dotfiles_compinit_daily
+  _personal_demo
+  [[ $demo_value == v4 && -z $_comps[demo_second] && $_comps[demo_third] == _personal_demo ]]
+  [[ $precmd_functions[(i)_dotfiles_compinit_daily] == $precmd_functions[(I)_dotfiles_compinit_daily] ]]
+  write_demo demo_second v5
+' daily "$script" </dev/null
+
 # 缓存目录不安全时仍应注册补全，不写入缓存。
 chmod 777 "$cache"
 check one _first
-[[ $(<"$root/result") == "$root/.zcompdump" && ! -e $root/.zcompdump ]]
-print 'PASS cold start, ordered fpath isolation, cross-terminal reuse, body-only reuse, in-place #compdef edit, daily audit, directory replacement, rename, permissions, daily cleanup and retention'
+[[ $(<"$root/result") == /dev/null && ! -e $root/.zcompdump ]]
+[[ ! -e $root/audit ]]
+print 'PASS cold start, ordered fpath isolation, cross-terminal reuse, body-only reuse, in-place #compdef edit, SSH replacement, manual and daily body refresh, no compaudit, directory replacement, rename, permissions, daily cleanup and retention'
