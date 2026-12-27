@@ -9,10 +9,11 @@ export class SwitchHistory {
             this._order.set(window, ++this._sequence);
     }
 
-    compare(a, b, parked) {
-        const hidden = w => w.minimized && !parked.has(w);
-        if (hidden(a) !== hidden(b))
-            return hidden(a) ? 1 : -1;
+    compare(a, b, parked, deferPinned = null) {
+        const rank = w => w.minimized && !parked.has(w) ? 2 : deferPinned?.(w) ? 1 : 0;
+        const priority = rank(a) - rank(b);
+        if (priority)
+            return priority;
         const recent = (this._order.get(b) ?? 0) - (this._order.get(a) ?? 0);
         // Windows already open at enable time have no focus history yet.
         return recent || b.get_user_time() - a.get_user_time();

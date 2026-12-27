@@ -692,13 +692,16 @@ export default class StageTest extends Extension {
         await sleep(200);
         check(dockView.model.active?.[0] === calc && notes.minimized && !calc.minimized,
             'unpinning on an empty desktop leaves the other cards parked');
-        const switchByTab = async (modifier, target, duration) => {
+        const pressTab = async modifier => {
             key(modifier, true);
             await sleep(50);
             key(Clutter.KEY_Tab, true);
             await sleep(40);
             key(Clutter.KEY_Tab, false);
             key(modifier, false);
+        };
+        const switchByTab = async (modifier, target, duration) => {
+            await pressTab(modifier);
             for (let i = 0; i < 25 && !dockView.previews.get(target)?.incoming; i++)
                 await sleep(15);
             check(dockView.previews.get(target)?.incoming &&
@@ -1010,6 +1013,19 @@ export default class StageTest extends Extension {
         const foregroundGroup = stacks.model.active;
         check(chosen.is_above() && foregroundGroup.length === 1 && foregroundGroup[0] === calc,
             'pinning a window leaves the other stage members visible');
+        await pressTab(Clutter.KEY_Alt_L);
+        await sleep(250);
+        check(global.display.focus_window === calc, 'Alt+Tab can leave a focused pinned window');
+        await pressTab(Clutter.KEY_Alt_L);
+        await sleep(550);
+        check(stacks.model.active === editors && editors.includes(global.display.focus_window) &&
+            chosen.is_above() && !chosen.minimized, 'quick Alt+Tab restores the app card instead of refocusing the pin');
+        await pressTab(Clutter.KEY_Alt_L);
+        await sleep(550);
+        check(global.display.focus_window === calc && stacks.model.active === foregroundGroup,
+            'the next quick Alt+Tab switches back to the previous stage');
+        Main.activateWindow(chosen);
+        await sleep(150);
         let wokeSibling = false;
         const watches = editors.map(w => [w, w.connect('notify::minimized', () => {
             wokeSibling ||= !w.minimized;

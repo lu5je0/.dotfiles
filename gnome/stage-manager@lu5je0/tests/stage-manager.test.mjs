@@ -21,6 +21,22 @@ test('the switcher interleaves stage cards with visible windows and respects man
     assert.deepEqual(sorted(), [game, chrome, kitty, manual]);
 });
 
+test('app switching prefers a stage over an unfocused pin but keeps pins selectable', () => {
+    const history = new SwitchHistory();
+    const current = {name: 'current', minimized: false};
+    const last = {name: 'last', minimized: true};
+    const manual = {name: 'manual', minimized: true};
+    const pip = {name: 'pip', minimized: false};
+    const parked = new Set([last]);
+    for (const w of [last, manual, pip, current])
+        history.focus(w);
+    const order = defer => [pip, manual, current, last].sort((a, b) => history.compare(a, b, parked, defer));
+    assert.deepEqual(order(w => w === pip), [current, last, pip, manual]);
+    assert.deepEqual(order(null), [current, pip, last, manual]);
+    history.focus(pip);
+    assert.equal(order(() => false)[0], pip);
+});
+
 test('successive closes return to visited stages regardless of slot order', () => {
     const history = new SwitchHistory();
     const model = new Stages();

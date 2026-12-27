@@ -321,10 +321,15 @@ export default class StageManager extends Extension {
         w.activate(action.time);
     }
 
-    _orderSwitcher(list) {
+    _orderSwitcher(list, binding) {
         if (!this._owned.size)
             return;
-        const compare = (a, b) => this._history.compare(a, b, this._owned);
+        // Quick app switches activate the first window of the second app.
+        // Keep the focused app first, but don't bounce back to a floating PiP.
+        const focus = focusedWindow();
+        const deferPinned = /^switch-applications(-backward)?$/.test(binding)
+            ? w => w !== focus && w.is_above() : null;
+        const compare = (a, b) => this._history.compare(a, b, this._owned, deferPinned);
         // Keep Shell's filtering and app grouping. The popup indexes its
         // icons, clickable buttons and thumbnail arrows in the same order.
         const rows = list.icons.map((icon, i) => {
@@ -354,7 +359,7 @@ export default class StageManager extends Extension {
         for (const popup of [AltTab.AppSwitcherPopup, AltTab.WindowSwitcherPopup]) {
             this._switcher.overrideMethod(popup.prototype, '_initialSelection', original =>
                 function (backward, binding) {
-                    manager._orderSwitcher(this._switcherList);
+                    manager._orderSwitcher(this._switcherList, binding);
                     if (this._modifierMask === Clutter.ModifierType.MOD1_MASK &&
                         /^switch-(applications|windows)(-backward)?$/.test(binding))
                         altTab.add(this);
