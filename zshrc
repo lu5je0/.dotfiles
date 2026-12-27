@@ -77,16 +77,9 @@ source ~/.dotfiles/zsh/vi-im-switch.zsh
 # theme
 ##########################################
 
-# zinit snippet ~/.dotfiles/zsh/lu5je0.zsh-theme # lu5je0 
-
-# p10k
-if [[ -z $SSH_CLIENT && -z $SSH_TTY && -z $SSH_CONNECTION ]]; then
-  typeset -gix P9K_SSH=0
-  typeset -gx _P9K_SSH_TTY=$TTY
-fi
 zinit ice depth=1
-zinit light romkatv/powerlevel10k
-source ~/.dotfiles/zsh/p10k.zsh
+zinit light romkatv/gitstatus
+source ~/.dotfiles/zsh/prompt.zsh
 
 ##########################################
 # zsh key mappings
