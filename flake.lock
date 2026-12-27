@@ -62,13 +62,13 @@
         "rev": "f03b39d2cd901454abf92d9bc95dfee7ce37fbf0",
         "shallow": true,
         "type": "git",
-        "url": "ssh://git@github.com/lu5je0/fcitx5-wetypex.git"
+        "url": "https://github.com/lu5je0/fcitx5-wetypex.git"
       },
       "original": {
         "rev": "f03b39d2cd901454abf92d9bc95dfee7ce37fbf0",
         "shallow": true,
         "type": "git",
-        "url": "ssh://git@github.com/lu5je0/fcitx5-wetypex.git"
+        "url": "https://github.com/lu5je0/fcitx5-wetypex.git"
       }
     },
     "flake-parts": {

@@ -27,7 +27,7 @@
     };
 
     fcitx5-wetypex = {
-      url = "git+ssh://git@github.com/lu5je0/fcitx5-wetypex.git?rev=f03b39d2cd901454abf92d9bc95dfee7ce37fbf0&shallow=1";
+      url = "git+https://github.com/lu5je0/fcitx5-wetypex.git?rev=f03b39d2cd901454abf92d9bc95dfee7ce37fbf0&shallow=1";
       inputs.nixpkgs.follows = "nixpkgs";
     };
 

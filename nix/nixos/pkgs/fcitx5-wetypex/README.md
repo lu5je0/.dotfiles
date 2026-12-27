@@ -1,12 +1,6 @@
 # WeTypeX
 
-根目录 `flake.nix` 通过 Git over SSH 读取私有仓库 `lu5je0/fcitx5-wetypex`，用 `rev` 固定提交。
-请用有仓库读取权限的普通用户运行 Nix，首次构建前可用下面的命令检查 SSH 权限。
-
-```sh
-git ls-remote git@github.com:lu5je0/fcitx5-wetypex.git HEAD
-```
-
+根目录 `flake.nix` 通过 HTTPS 拉取公开仓库 `lu5je0/fcitx5-wetypex`，用 `rev` 固定提交。
 包定义复用上游 `nix/package.nix`，依赖使用 dotfiles 的 Nixpkgs。
 上游包从官方安装包生成运行时，分别校验安装包和解包目录的哈希。构建器无需 GitHub 凭据。
 
