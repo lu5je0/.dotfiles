@@ -7,6 +7,7 @@
     ./modules/launchd.nix
     ./modules/nh.nix
     ./modules/profile-applications
+    ./modules/tui-bridge.nix
   ];
 
   nixpkgs.config.allowUnfree = true;

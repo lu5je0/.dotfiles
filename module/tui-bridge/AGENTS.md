@@ -7,7 +7,8 @@
 ## 总览
 
 ### 架构
-- `tui-bridge.c`: 平台无关的协议层，只负责 JSON 请求解析、顶层请求校验与响应输出。
+- `tui-bridge.c`: 解析和校验顶层 JSON 请求，序列化响应及 IME 事件。Linux 和 macOS 共享模式下还负责按连接管理 IME 状态和路由消息。
+- `bridge-server.h`: Unix 共享模式（`TUI_BRIDGE_SHARED`）下供 C++ 服务端调用的 C 接口。
 - `request-dispatch.c`: 请求分发层，负责 `module` / `method` 路由、参数语义校验，以及把请求映射到 IME/clipboard 能力。
 - `third_party/cjson/`: vendored `cJSON` 源码，统一用于请求解析、事件输出与响应 JSON 序列化。
 - `win/im.c`: Windows IME 实现层。
@@ -22,9 +23,25 @@
 - `linux/protocol/*.xml`: vendored Wayland data-control 协议定义，构建时由 `wayland-scanner` 生成代码到 `linux/gen/`（gitignored）。
 
 ### 运行方式
+- Unix 共享服务统计用 `tui-bridge stats` 或 `tui-bridge stats --json`，通过私有套接字读取当前服务的累计计数。统计查询不得计入客户端数、触发 Git 初始化或改变空闲回收时间。
 - 交互模式: `tui-bridge -i`
 - 单次调用: `tui-bridge -j '<json>'`
 - 版本号: `tui-bridge --version`，输出 `VERSION` 文件中的 `x.y.z`；不初始化平台功能。
+
+### Unix 共享服务
+- 首次连接时按需启动。关闭全部终端或 Neovim 后保留每用户一个进程，不因空闲退出。按连接维护 IME 恢复目标和订阅，系统输入源与剪贴板仍由桌面共享。
+- macOS 固定使用 ~/.local/state/tui-bridge/socket。nix-darwin 注册 org.nixos.tui-bridge 用户代理，--ensure 通过 launchctl kickstart 启动，不能带 -k。AppKit 和 Carbon 的请求在主线程串行执行。WezTerm 使用系统 nc 按 pane 转发 IME，禁止通过 OSC 转发剪贴板操作。
+- 仅 Nix 版本使用用户服务。独立版 --ensure 通过 posix_spawn 创建独立会话，后台执行 --serve-local，关闭终端后继续运行。linux/local.cc 对私有目录和同 UID 套接字做检查，用进程锁排除并发启动。独立 Linux 优先使用 $XDG_RUNTIME_DIR，缺失时使用与 macOS 相同的路径。
+- NixOS 用 systemd 用户套接字按需启动共享服务。每个用户使用私有的 $XDG_RUNTIME_DIR/tui-bridge/socket（目录 0700，套接字 0600），服务检查连接者 UID。--serve 使用 systemd 的监听描述符 3，不暴露 TCP 端口。
+- linux/server.cc 在同一监听端点按首字节识别连接类型。S 保留给独立的统计连接，统计协议和计时实现在 linux/stats.cc。Neovim 使用单行 JSON，Zsh 通过 zsh/tui-bridge.zsh 使用 US 分字段、RS 分帧的 C、N、G 和 H 请求。详见 prompt/README.md。响应按递增连接 ID 分发，禁止按可复用的描述符路由。输入、剪贴板及命令行原文不得写入日志。
+- 本机 Linux 和 macOS 的 Neovim 通过 vim.uv 连接，冷启动或遇到过期的套接字时调用 --ensure 并重连一次，SSH 和 WSL 保留独立通道，退出请求优先写入现有连接。Zsh 默认只在编辑时连接，执行命令前关闭。启动时连不上套接字就只显示基础提示符，跳过 Git 状态与语法高亮。Kitty 的输入法 OSC 路径不变。
+- 高亮元数据按连接隔离。N 帧中以 ASCII 29 开头的字段表示别名分类或 Shell 选项，其他字段仍为名称。调用 emulate 前先保存用户的 INTERACTIVE_COMMENTS 与 AUTO_CD。只传别名名称和用途，不传正文。解析命令替换时保留外层命令状态，限制递归深度和路径查询次数，禁止求值或执行输入。
+- Zsh 先发送只依赖工作目录的 G，再同步 C/N，首个 H 必须排在 C/N 之后。只缓存最近一次元数据和按 4096 字节分块的 C/N，目录改变时重新打包，重连时始终重发。长 G/H 使用局部数组，不能覆盖缓存。服务端按完整 N 帧复用最多四份解析结果，超过 64 KiB 的帧只用于当前连接。修改后在仓库根目录运行 zsh -df module/tui-bridge/tests/test-zsh-cache.zsh。
+- GitRequests 按目录合并仍在处理的请求。跨目录合并必须由 libgit2 确认同一工作树，严禁按路径前缀猜测。只允许复用入队时还没完成的结果。回复按连接分别补回标签，已完成的扫描不能用时间窗口复用给新请求。
+- Git 扫描池按 Linux CPU 亲和性或 macOS 硬件并发度使用 2–4 个线程。目录缓存命中后仍须检查已跟踪文件。上游和推送分支指向同一提交时仅在本次查询内复用领先、落后计数。
+- Zsh 断开时取消其高亮和 Git 订阅。同目录最后一个等待者退出时才取消扫描，正在扫描的任务在安全检查点退出。最后一个 Zsh 断开两秒后回收 Git 线程池、仓库缓存和高亮线程。保留 Neovim 连接，下一次查询按需重建。
+- Linux 和 macOS 均构建共享版，Nix 设置 TUI_BRIDGE_MANAGED=1 并提供依赖，build.sh 调用 prompt/Makefile，额外依赖 C++17、zlib 和 romkatv/libgit2。根仓库运行 nix build .#tui-bridge 会运行高亮和多客户端集成测试。独立 build.sh 首次使用 CMake 编译 prompt/build.info 锁定的 libgit2，下载后校验 SHA-256。独立版执行 python3 tests/test-server.py "$PWD/build/tui-bridge" --unmanaged 测试并发启动。
+- 共享服务的源码包含 GPL-3.0-or-later 的 GitStatus，保留 prompt/LICENSE 和上游版权说明。修改协议或缓存策略时同步更新 prompt/README.md、tests/test-server.py 和相应客户端。
 
 ### 构建说明
 - 统一入口：`./build.sh [output]`
@@ -49,6 +66,11 @@
 - WezTerm 使用同一个 `VERSION`，Windows 端通过 `wslpath -w` 解析默认 WSL 发行版中 `~/.local/bin/tui-bridge` 的路径，macOS 优先查找 PATH，再使用本机 `~/.local/bin/tui-bridge`；首次使用时校验版本，不负责下载。
 
 ## 协议
+
+### Unix 共享进程的 C 接口
+- C++ 入口把普通命令行参数交给 `bridge_cli_main(argc, argv)`。服务端调用一次 `bridge_server_init()`，由同一个工作线程串行调用 `bridge_client_request(client_id, json_line)` 和 `bridge_client_disconnect(client_id)`。每条连接使用独立的 64 位 ID，与 JSON 的请求 `id` 无关。
+- 传输层实现 `bridge_server_send(client_id, json_line)`。请求线程和 IME 监听线程都能调用它，回调须在返回前复制消息到线程安全的发送队列，不能重入 C 接口。消息不含末尾换行，分帧由传输层负责。共享模式下响应只发给请求方，不写 stdout。
+- 每条连接分别记住最近一次成功的 `ime.normal` 结果和 `ime.watch` 订阅。断开时丢弃两者。剪贴板及实际输入法仍由桌面会话共享。
 
 ### 请求格式
 每行一个 JSON 对象：
@@ -82,6 +104,7 @@
 - `INVALID_METHOD`: 不支持的方法。
 - `INVALID_PARAMS`: 参数不合法。
 - `IME_FAILED`: IME 调用失败。
+- `INTERNAL_ERROR`: 共享模式下无法为连接分配状态。
 - `CLIPBOARD_FAILED`: 剪贴板调用失败。
 
 ## IME
@@ -102,20 +125,20 @@
 - 说明：
   - macOS: 还原 `normal`（上次 Esc）时记录的输入源。若当刻是英文则保持英文（返回 ascii）；是非英文源才切回并返回 ime。忽略 `restore` 参数。
   - Windows: 若带 `params.restore`（`ime`/`ascii`），直接按它设置并返回；否则回退到进程内 `normal` 保存的 open/close 状态。`restore` 用于 SSH → WezTerm 这条每次都是全新进程、进程内无记忆的链路：由 WezTerm Lua 记住 `normal` 的返回值，再在 `insert` 时回填。
-  - Linux: `params.restore` 优先，否则用进程内 `normal` 保存的状态。目标是 `ime` 时将当前 Rime 或 WeTypeX 引擎切回中文，目标是 `ascii` 时不改变当前状态。
+  - Linux: `params.restore` 优先，否则用当前连接（命令行模式下为当前进程）最近一次 `normal` 保存的状态，缺省为 `ascii`。目标是 `ime` 时将当前 Rime 或 WeTypeX 引擎切回中文，目标是 `ascii` 时不改变当前状态。
 
 3. `ime.watch`
 - 请求：`{"id":3,"module":"ime","method":"watch","params":{"enable":true}}`
 - 结果：空对象 `{}`
 - 说明：
-  - 需要在交互模式 (`-i`) 下使用。
+  - 需要使用交互模式（`-i`）或 Unix 共享服务的长连接。
   - macOS: 监听输入源变化，并主动推送输入源变更事件。
   - Windows: 监听前台窗口中文输入法内部中/英文状态变化，并主动推送状态变更事件。当前实现基于轮询前台窗口 IME 状态，而不是系统级输入源通知。
-  - Linux: 独立线程每 200ms 轮询当前 Rime 或 WeTypeX 引擎的 `IsAsciiMode`，语言改变时推送事件。
+  - Linux: 独立线程每 200ms 轮询当前 Rime 或 WeTypeX 引擎的 `IsAsciiMode`，语言改变时只向订阅者推送事件。共享服务收到首个订阅后启动轮询，最后一个订阅取消或断开时停用轮询。
 
 Neovim 的 IME 适配层只调用 `normal` / `insert`，不提供 keeper、`watch` 或事件订阅接口；上述原生监听 API 仍保留。
 
-Neovim 退出时，macOS / Linux / WSL 使用已安装 helper 的 detached `-j` 单次 `ime.normal`，stdio 关闭且不等待响应；macOS 日常模式切换仍用 XkbSwitchLib。macOS / 本地 kitty 在 IME setup 时异步准备 helper，退出时缺失则跳过。OSC 宿主通过 `normal` 切英文；kitty 先解除 IME bypass 再调用本地异步后端，SSH kitty 仅能解除 bypass。WeTypeX 切到内部英文后仍处于激活状态，shell 可继续用 Shift 切回中文。
+Neovim 退出时，macOS 和 Linux 优先直接写入共享连接，无法立即写入时与 WSL 一样使用已安装 helper 的 detached `-j` 单次 `ime.normal`，stdio 关闭且不等待响应；macOS 日常模式切换仍用 XkbSwitchLib。macOS / 本地 kitty 在 IME setup 时异步准备 helper，退出时缺失则跳过。OSC 宿主通过 `normal` 切英文；kitty 先解除 IME bypass 再调用本地异步后端，SSH kitty 仅能解除 bypass。WeTypeX 切到内部英文后仍处于激活状态，shell 可继续用 Shift 切回中文。
 
 ### IME 事件
 当 `ime.watch` 启用后，输入法变化时会主动推送事件（无 `id` 字段）。事件契约在各平台统一：始终带 `source_id` 与归一化的 `state`（`ascii`/`ime`）：
@@ -167,9 +190,9 @@ Neovim 退出时，macOS / Linux / WSL 使用已安装 helper 的 detached `-j` 
 
 ### Linux 平台说明
 - 实现基于 Wayland data-control 协议（优先 `ext_data_control_v1`，回退 `zwlr_data_control_unstable_v1`），首次 clipboard 调用时惰性连接 `$WAYLAND_DISPLAY` 并启动常驻事件线程。
-- `clipboard.input` 写入后由 tui-bridge 进程本身持有 selection 并响应其他应用的粘贴请求，因此 **`-j` 单次模式写入的内容会随进程退出而失效**；Linux 下剪贴板写入需要 `-i` 常驻进程（Neovim 侧正是 `-i`）。读取不受此限制。
+- `clipboard.input` 写入后由 tui-bridge 进程本身持有 selection 并响应其他应用的粘贴请求，因此 **`-j` 单次模式写入的内容会随进程退出而失效**；Wayland 下写入剪贴板需要常驻进程。Neovim 优先用共享服务，服务不可用时回退到 `-i`。读取不受此限制。
 - regular 与 primary 各自一套状态（source / text 副本 / offer），互不影响；一个 source 也只能支撑一个 selection。读取时如果当前就是我们自己持有该 selection，直接返回本地副本；否则从最新的 offer `receive`。不能改成读自己的 offer：发 `send` 和读管道是同一个线程，会死锁。
 - primary 写入按协商到的协议版本 gate（`primary_supported`）：`ext_data_control_v1` 从 v1 就有 `set_primary_selection`，而 zwlr 的该请求是 `since="2"`，只广告 v1 的旧 wlroots 不能发，否则是越版本请求；不支持时 primary 写入直接返回失败。
 - primary source 的生命周期不依赖 `cancelled`：compositor 支持该请求但不支持 primary selection 时会静默忽略，source 永远收不到 `cancelled`，常驻进程会每次写入泄漏一个 proxy + 一份副本；因此下次写入时由我们主动 `destroy` 上一个 primary source（`cancelled` 已回收时全局指针已清空，不会二次释放）。destroy 与新的 set 同批 flush，selection 不会出现可观测的空窗。
-- 当 compositor 不支持 data-control 但 `$DISPLAY` 可用时（典型场景如 GNOME on XWayland），自动回退到内部 X11 clipboard 实现：直接通过 Xlib 读写对应的 `CLIPBOARD` 或 `PRIMARY` selection（每次写入 fork 一个只 own 该 selection 的 daemon，失去它时退出），不依赖外部进程。
+- 当 compositor 不支持 data-control 但 `$DISPLAY` 可用时（典型场景如 GNOME on XWayland），自动回退到内部 X11 clipboard 实现：直接通过 Xlib 读写对应的 `CLIPBOARD` 或 `PRIMARY` selection（每次写入 fork 一个只 own 该 selection 的 daemon，失去它时退出），不依赖外部进程。共享构建中，X11 子进程关闭继承的套接字和锁文件描述符，防止延长服务端连接与锁的生命周期。
 - 剪贴板为空或内容无文本 mime 时返回空字符串。

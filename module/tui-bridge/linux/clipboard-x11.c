@@ -279,6 +279,10 @@ int x11_clipboard_input(const char *text, bool primary) {
   }
 
   // Child: become a daemon and serve the selection.
+#ifdef TUI_BRIDGE_SHARED
+  // A selection can outlive the server. Do not retain its sockets or lock.
+  closefrom(STDERR_FILENO + 1);
+#endif
   signal(SIGHUP, SIG_IGN);
   if (setsid() < 0) {
     _exit(1);

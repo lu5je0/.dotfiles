@@ -31,16 +31,18 @@ static void set_empty(bridge_dispatch_result_t *result) {
   result->kind = BRIDGE_DISPATCH_EMPTY;
 }
 
-static void dispatch_ime(const char *method, cJSON *params,
+static void dispatch_ime(bridge_client_t *client, const char *method, cJSON *params,
                          bridge_dispatch_result_t *result) {
 #ifdef __APPLE__
+  static char *cli_source;
+  char **source = client ? &client->saved_source : &cli_source;
   if (strcmp(method, "normal") == 0) {
-    set_state(result, im_normal());
+    set_state(result, im_normal(source));
     return;
   }
 
   if (strcmp(method, "insert") == 0) {
-    set_state(result, im_insert());
+    set_state(result, im_insert(*source));
     return;
   }
 
@@ -50,7 +52,14 @@ static void dispatch_ime(const char *method, cJSON *params,
       set_error(result, "INVALID_PARAMS", "missing params.enable");
       return;
     }
-    im_watch(cJSON_IsTrue(enable));
+#ifdef TUI_BRIDGE_SHARED
+    if (client) {
+      bridge_client_watch(client, cJSON_IsTrue(enable));
+    } else
+#endif
+    {
+      im_watch(cJSON_IsTrue(enable));
+    }
     set_empty(result);
     return;
   }
@@ -61,6 +70,9 @@ static void dispatch_ime(const char *method, cJSON *params,
     char state[16] = {0};
     int status = bridge_ime_normal(state, sizeof(state));
     if (status == BRIDGE_STATUS_OK) {
+      if (client) {
+        client->restore_ime = strcmp(state, "ime") == 0;
+      }
       set_state(result, state);
       return;
     }
@@ -73,6 +85,9 @@ static void dispatch_ime(const char *method, cJSON *params,
     cJSON *restore = params ? cJSON_GetObjectItemCaseSensitive(params, "restore") : NULL;
     if (cJSON_IsString(restore) && restore->valuestring) {
       restore_ptr = restore->valuestring;
+    } else if (client) {
+      // Never fall back to a different connection's last normal.
+      restore_ptr = client->restore_ime ? "ime" : "ascii";
     }
     char state[16] = {0};
     int status = bridge_ime_insert(restore_ptr, state, sizeof(state));
@@ -90,7 +105,13 @@ static void dispatch_ime(const char *method, cJSON *params,
       set_error(result, "INVALID_PARAMS", "missing params.enable");
       return;
     }
-    int watch_status = bridge_ime_watch(cJSON_IsTrue(enable));
+    bool enabled = cJSON_IsTrue(enable);
+#ifdef TUI_BRIDGE_SHARED
+    int watch_status = client ? bridge_client_watch(client, enabled)
+                              : bridge_ime_watch(enabled);
+#else
+    int watch_status = bridge_ime_watch(enabled);
+#endif
     if (watch_status == BRIDGE_STATUS_OK) {
       set_empty(result);
       return;
@@ -221,12 +242,13 @@ void bridge_dispatch_result_free(bridge_dispatch_result_t *result) {
   }
 }
 
-void bridge_dispatch_request(const char *module, const char *method, cJSON *params,
+void bridge_dispatch_request(bridge_client_t *client, const char *module,
+                             const char *method, cJSON *params,
                              bridge_dispatch_result_t *result) {
   bridge_dispatch_result_init(result);
 
   if (strcmp(module, "ime") == 0) {
-    dispatch_ime(method, params, result);
+    dispatch_ime(client, method, params, result);
     return;
   }
 

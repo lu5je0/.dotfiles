@@ -10,9 +10,9 @@ void bridge_emit_ime_changed_full(const char *source_id, const char *state);
 
 #ifdef __APPLE__
 // Returns "ascii"
-const char *im_normal(void);
+const char *im_normal(char **saved);
 // Returns "ime" or "ascii"
-const char *im_insert(void);
+const char *im_insert(const char *saved);
 // Enable/disable ime watch (emit events on input source change)
 void im_watch(bool enable);
 // Run interactive mode with RunLoop support (for notifications)

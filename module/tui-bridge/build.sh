@@ -42,6 +42,36 @@ detect_target() {
   esac
 }
 
+build_shared() {
+  local out="$1"
+  shift
+  if [[ "${TUI_BRIDGE_MANAGED:-0}" != 1 ]]; then
+    # Upstream libgit2 lacks the GitStatus index API. Use the pinned fork.
+    source prompt/build.info
+    local prefix="$SCRIPT_DIR/build/git-deps/$libgit2_version"
+    if [[ ! -f "$prefix/lib/libgit2.a" ]]; then
+      mkdir -p "$prefix/src"
+      curl -fsSL "https://codeload.github.com/romkatv/libgit2/tar.gz/$libgit2_version" -o "$prefix/src.tar.gz"
+      if command -v sha256sum >/dev/null; then
+        echo "$libgit2_sha256  $prefix/src.tar.gz" | sha256sum -c -
+      else
+        echo "$libgit2_sha256  $prefix/src.tar.gz" | shasum -a 256 -c -
+      fi
+      tar xzf "$prefix/src.tar.gz" -C "$prefix/src" --strip-components=1
+      cmake -S "$prefix/src" -B "$prefix/obj" -DCMAKE_BUILD_TYPE=Release \
+        -DCMAKE_POLICY_VERSION_MINIMUM=3.5 -DBUILD_CLAR=OFF -DBUILD_SHARED_LIBS=OFF \
+        -DREGEX_BACKEND=builtin -DUSE_GSSAPI=OFF -DUSE_HTTPS=OFF -DUSE_HTTP_PARSER=builtin \
+        -DUSE_NTLMCLIENT=OFF -DUSE_SSH=OFF -DZERO_NSEC=ON
+      cmake --build "$prefix/obj" --parallel "${NIX_BUILD_CORES:-4}" --target git2
+      mkdir -p "$prefix/lib"
+      cp "$prefix/obj/libgit2.a" "$prefix/lib/"
+    fi
+    export CPPFLAGS="-I$prefix/src/include ${CPPFLAGS:-}"
+    export LDFLAGS="-L$prefix/lib ${LDFLAGS:-}"
+  fi
+  make -f prompt/Makefile -j"${NIX_BUILD_CORES:-4}" TARGET="$TARGET" OUT="$out" SOURCES="$*" shared
+}
+
 build_linux() {
   local out="${1:-tui-bridge}"
   local gen_dir="${SCRIPT_DIR}/linux/gen"
@@ -58,8 +88,6 @@ build_linux() {
     "linux/gen/wlr-data-control-unstable-v1-protocol.c"
     "linux/gen/ext-data-control-v1-protocol.c"
   )
-  local cflags=("-O3" "-flto" "-DNDEBUG" "-s" "-Wl,--gc-sections" "-I${gen_dir}")
-
   mkdir -p "${gen_dir}"
   wayland-scanner client-header "${wlr_xml}" \
     "${gen_dir}/wlr-data-control-unstable-v1-client-protocol.h"
@@ -70,11 +98,14 @@ build_linux() {
   wayland-scanner private-code "${ext_xml}" \
     "${gen_dir}/ext-data-control-v1-protocol.c"
 
-  gcc "${sources[@]}" -o "${out}" "${VERSION_FLAG}" "${cflags[@]}" \
-    $(pkg-config --cflags --libs dbus-1 wayland-client x11) -lpthread
+  build_shared "$out" "${sources[@]}"
 }
 
 build_mac() {
+  # GNU gcc may precede Apple clang on PATH and does not support ObjC ARC.
+  if [[ "${TUI_BRIDGE_MANAGED:-0}" != 1 ]]; then
+    export CC=clang CXX=clang++
+  fi
   local out="${1:-tui-bridge}"
   local sources=(
     "third_party/cjson/cJSON.c"
@@ -84,9 +115,7 @@ build_mac() {
     "mac/clipboard-bridge.m"
     "mac/platform.c"
   )
-  local cflags=("-O3" "-flto" "-DNDEBUG" "-fobjc-arc" "-Wl,-dead_strip")
-  local ldflags=("-framework" "Carbon" "-framework" "AppKit")
-  clang "${sources[@]}" -o "${out}" "${VERSION_FLAG}" "${cflags[@]}" "${ldflags[@]}"
+  build_shared "$out" "${sources[@]}"
 }
 
 build_win() {

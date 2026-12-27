@@ -1,0 +1,11 @@
+[Unit]
+Description=TUI Bridge user socket
+
+[Socket]
+ListenStream=%t/tui-bridge/socket
+DirectoryMode=0700
+SocketMode=0600
+RemoveOnStop=yes
+
+[Install]
+WantedBy=sockets.target

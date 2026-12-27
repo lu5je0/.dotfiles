@@ -12,6 +12,7 @@ in
     ../modules/nix-ld.nix
     ../modules/nh.nix
     ../modules/zsh.nix
+    ../modules/tui-bridge.nix
     ../modules/oomd.nix
   ];
 

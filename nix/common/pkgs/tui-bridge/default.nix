@@ -6,6 +6,11 @@
   wayland,
   dbus,
   libx11,
+  callPackage,
+  gitMinimal,
+  python3,
+  zlib,
+  libiconv,
 }:
 
 let
@@ -22,15 +27,20 @@ stdenv.mkDerivation {
         (lib.fileset.unions [
           (sourceRoot + "/build.sh")
           (sourceRoot + "/VERSION")
+          (sourceRoot + "/linux/systemd")
+          (sourceRoot + "/tests/test-server.py")
+          (sourceRoot + "/prompt/Makefile")
+          (sourceRoot + "/prompt/test-highlight.cpp")
+          (sourceRoot + "/prompt/LICENSE")
           (lib.fileset.fileFilter (
-            file: file.hasExt "c" || file.hasExt "h" || file.hasExt "m" || file.hasExt "xml"
+            file: file.hasExt "cc" || file.hasExt "c" || file.hasExt "h" || file.hasExt "m" || file.hasExt "xml"
           ) sourceRoot)
         ])
         (
           lib.fileset.unions [
             (lib.fileset.maybeMissing (sourceRoot + "/build"))
             (lib.fileset.maybeMissing (sourceRoot + "/linux/gen"))
-            (sourceRoot + "/tests")
+            (lib.fileset.difference (sourceRoot + "/tests") (sourceRoot + "/tests/test-server.py"))
             (sourceRoot + "/win")
           ]
         );
@@ -40,10 +50,20 @@ stdenv.mkDerivation {
     pkg-config
     wayland-scanner
   ];
-  buildInputs = lib.optionals stdenv.hostPlatform.isLinux [
+  buildInputs = [
+    (callPackage ./libgit2.nix { })
+    zlib
+  ]
+  ++ lib.optionals stdenv.hostPlatform.isLinux [
     wayland
     dbus
     libx11
+  ]
+  ++ lib.optional stdenv.hostPlatform.isDarwin libiconv;
+  env.TUI_BRIDGE_MANAGED = "1";
+  nativeCheckInputs = [
+    gitMinimal
+    python3
   ];
 
   buildPhase = ''
@@ -56,17 +76,25 @@ stdenv.mkDerivation {
   checkPhase = ''
     runHook preCheck
     test "$(build/tui-bridge --version)" = "$version"
+    make -f prompt/Makefile check
+    python3 tests/test-server.py "$PWD/build/tui-bridge"
     runHook postCheck
   '';
 
   installPhase = ''
     runHook preInstall
     install -Dm755 build/tui-bridge "$out/bin/tui-bridge"
+    install -Dm644 prompt/LICENSE "$out/share/licenses/tui-bridge/LICENSE"
+    ${lib.optionalString stdenv.hostPlatform.isLinux ''
+      install -Dm644 linux/systemd/tui-bridge.socket "$out/lib/systemd/user/tui-bridge.socket"
+      substitute linux/systemd/tui-bridge.service "$out/lib/systemd/user/tui-bridge.service" \
+        --replace-fail "@bindir@" "$out/bin"
+    ''}
     runHook postInstall
   '';
 
   meta = {
-    description = "跨平台 TUI 输入法与剪贴板桥接工具";
+    description = "TUI 输入法、剪贴板和 Shell 提示符服务";
     mainProgram = "tui-bridge";
     platforms = lib.platforms.linux ++ lib.platforms.darwin;
   };

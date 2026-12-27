@@ -10,7 +10,6 @@
 #include "../im.h"
 
 static NSString *asciiSourceID = nil;
-static NSString *savedSourceID = nil;
 static NSString *lastReportedSourceID = nil;
 static BOOL initialized = NO;
 static BOOL watchEnabled = NO;
@@ -89,13 +88,15 @@ static void setup(void) {
     );
 }
 
-const char *im_normal(void) {
+const char *im_normal(char **saved) {
     @autoreleasepool {
         setup();
         
         NSString *currentID = getCurrentInputSourceID();
         if (currentID) {
-            savedSourceID = currentID;
+            char *copy = strdup(currentID.UTF8String);
+            free(*saved);
+            *saved = copy;
         }
         
         if (asciiSourceID && currentID && ![currentID isEqualToString:asciiSourceID]) {
@@ -106,10 +107,11 @@ const char *im_normal(void) {
     }
 }
 
-const char *im_insert(void) {
+const char *im_insert(const char *saved) {
     @autoreleasepool {
         setup();
         
+        NSString *savedSourceID = saved ? [NSString stringWithUTF8String:saved] : nil;
         if (savedSourceID && asciiSourceID && ![savedSourceID isEqualToString:asciiSourceID]) {
             selectInputSource(savedSourceID);
             return "ime";
