@@ -9,7 +9,7 @@
 手机桌面设置集中在 `profiles/phone.nix`，硬件设置集中在本目录。
 
 ```sh
-sudo nixos-rebuild build --flake .#oneplus6
+nix build --no-link --print-out-paths .#nixosConfigurations.oneplus6.config.system.build.toplevel
 ```
 
 U-Boot 是一加 6 的启动适配，加载标准 NixOS 的内核、initrd 和 extlinux 配置。
@@ -27,11 +27,12 @@ U-Boot 是一加 6 的启动适配，加载标准 NixOS 的内核、initrd 和 e
 - Android `boot_a`：U-Boot 镜像，A 槽已标记启动成功。
 - Android `boot_b`：固定到旧 Mobile NixOS generation 的回退镜像；旧系统另有 GC root 保留。
 
-手机的 `/etc/nixos` 指向 `/home/lu5je0/.dotfiles`。正常更新在手机执行：
+手机的 `/etc/nixos` 指向 `/home/lu5je0/.dotfiles`。私有 flake 输入需要 GitHub SSH 读取权限。
+在手机上用普通用户运行 `nh os boot`，重启后应用配置。
 
 ```sh
 cd ~/.dotfiles
-sudo nixos-rebuild switch --flake path:.#oneplus6
+git pull --ff-only && nh os boot && sudo systemctl reboot
 ```
 
 日常更新内核通过 extlinux 完成，不需要重新刷写 Android boot 分区。
