@@ -151,7 +151,7 @@ repeat 100; do
   [[ -f $marker && ! -e $forward.stamp && ! -e $cache/.cleanup-20000101 ]] && break
   sleep 0.02
 done
-local -a removed=( "$forward"{,.zwc,.stamp}(N) "$legacy"{,.zwc,.stamp}(N) "$orphan"{,.zwc}(N) )
+local -a removed=( "$forward"{,.zwc,.stamp,.lock}(N) "$legacy"{,.zwc,.stamp}(N) "$orphan"{,.zwc}(N) )
 [[ $#removed == 0 && -f $marker && ! -e $cache/.cleanup-20000101 ]]
 [[ -f $unrelated && -L $link && -s $reverse && -s $reverse.zwc && -s $reverse.stamp ]]
 [[ -s $dump && -s $dump.zwc && -n "$dump.stamp"(#qNmh-24) ]]
@@ -163,9 +163,10 @@ check one _first plain force
 check one _first plain manual
 zstat -A after +inode -- "$kitty_dump"{,.zwc,.stamp}
 [[ $original == "$after" ]]
-print '#compdef demo' > "$root/one/_first"
+print '#compdef demo' > "$root/replacement"
+mv "$root/replacement" "$root/one/_first"
 
-# 同一终端跨天刷新函数体。模拟检查时间，不等待真实的 24 小时。
+# 模拟同一终端在第 59 分钟和满 1 小时后检查补全函数。
 HOME=$root ZDOTDIR=$root XDG_CACHE_HOME="$root/cache" zsh -dfc '
   setopt err_exit
   typeset -A ZINIT=(COMPLETIONS_DIR "$HOME/plugins")
@@ -178,42 +179,128 @@ HOME=$root ZDOTDIR=$root XDG_CACHE_HOME="$root/cache" zsh -dfc '
   write_demo demo_second v1
   source "$1"
   _dotfiles_compinit
-  [[ $precmd_functions[(I)_dotfiles_compinit_daily] -gt 0 ]]
+  [[ $precmd_functions[(I)_dotfiles_compinit_hourly] -gt 0 ]]
   _personal_demo
   [[ $demo_value == v1 ]]
   zstat -A original +inode -- "$_comp_dumpfile"{,.zwc,.stamp}
   write_demo demo_second v2
-  (( _dotfiles_compinit_checked -= 23 * 3600 ))
-  _dotfiles_compinit_daily
+  (( _dotfiles_compinit_checked -= 59 * 60 ))
+  _dotfiles_compinit_hourly
   _personal_demo
   [[ $demo_value == v1 ]]
 
-  (( _dotfiles_compinit_checked -= 3600 ))
-  _dotfiles_compinit_daily
+  (( _dotfiles_compinit_checked -= 60 ))
+  _dotfiles_compinit_hourly
   _personal_demo
   [[ $demo_value == v2 ]]
   zstat -A after +inode -- "$_comp_dumpfile"{,.zwc,.stamp}
   [[ $original == "$after" ]]
 
   write_demo demo_second v3
-  _dotfiles_compinit_daily
+  _dotfiles_compinit_hourly
   _personal_demo
   [[ $demo_value == v2 ]]
   comprefresh
   _personal_demo
   [[ $demo_value == v3 && $_comps[test-replay] == _test_replay ]]
   write_demo demo_third v4
-  (( _dotfiles_compinit_checked -= 86400 ))
-  _dotfiles_compinit_daily
+  (( _dotfiles_compinit_checked -= 3600 ))
+  _dotfiles_compinit_hourly
   _personal_demo
   [[ $demo_value == v4 && -z $_comps[demo_second] && $_comps[demo_third] == _personal_demo ]]
-  [[ $precmd_functions[(i)_dotfiles_compinit_daily] == $precmd_functions[(I)_dotfiles_compinit_daily] ]]
+  [[ $precmd_functions[(i)_dotfiles_compinit_hourly] == $precmd_functions[(I)_dotfiles_compinit_hourly] ]]
   write_demo demo_second v5
-' daily "$script" </dev/null
+' hourly "$script" </dev/null
+
+# 暂停编译，验证交互式终端可以在发布缓存前返回。
+cat > "$root/interactive.zsh" <<'ZSH'
+emulate -L zsh
+setopt err_exit
+typeset -A ZINIT=(COMPLETIONS_DIR "$HOME/plugins")
+zinit() { : }
+zicdreplay() { print done >| "$HOME/replayed"; compdef _test_replay test-replay }
+source "$1"
+fpath=("$HOME/one" $fpath)
+mode=$2
+zcompile() {
+  print -r -- "$mode" >> "$HOME/builds"
+  [[ $mode != fail ]] || return 1
+  repeat 500; do
+    [[ -e $HOME/release ]] && break
+    sleep 0.02
+  done
+  builtin zcompile "$@"
+}
+_dotfiles_compinit
+if [[ $mode == cold* ]]; then
+  [[ -z $_comp_dumpfile && ! -e $_dotfiles_compinit_pending.stamp && ! -e $HOME/replayed ]]
+else
+  [[ $_comps[demo_second] == _personal_demo && -z $_comps[demo_async] ]]
+fi
+_dotfiles_compinit_adopt
+[[ -n $_dotfiles_compinit_pending ]]
+if [[ $mode == fail ]]; then
+  _dotfiles_compinit_deadline=0
+  _dotfiles_compinit_adopt
+  [[ -z $_dotfiles_compinit_pending && $_comps[demo_second] == _personal_demo ]]
+  exit 0
+fi
+print ready > "$HOME/$mode.ready"
+repeat 500; do
+  _dotfiles_compinit_adopt
+  [[ -z $_dotfiles_compinit_pending ]] && break
+  sleep 0.02
+done
+[[ -z $_dotfiles_compinit_pending && -z $_comps[demo_second] &&
+   $_comps[demo_async] == _personal_demo && $_comps[nix] == _nix-profile &&
+   $_comps[test-replay] == _test_replay ]]
+ZSH
+interactive_check() {
+  HOME=$root ZDOTDIR=$root XDG_CACHE_HOME="$interactive_cache" \
+    zsh -dfi "$root/interactive.zsh" "$script" "$1" </dev/null
+}
+# 在前面的测试后先确保该环境有可用的旧缓存。
+check one _first
+print '#compdef demo_async' > "$custom"
+zstat -A original +inode -- "$dump"{,.zwc,.stamp}
+local interactive_cache=$root/cache
+interactive_check fail
+repeat 500; do
+  [[ -s $root/builds && -z "$dump".<->.<->(#qN/) ]] && break
+  sleep 0.02
+done
+[[ $(<"$root/builds") == fail ]]
+zstat -A after +inode -- "$dump"{,.zwc,.stamp}
+[[ $original == "$after" ]]
+
+# 全新环境和有旧映射的环境都不等待编译，两个窗口只生成一次。
+local state first_pid second_pid
+for state in warm cold; do
+  if [[ $state == cold ]]; then
+    interactive_cache=$root/cold-cache
+    rm -- "$root/replayed" "$root/release"
+  fi
+  interactive_check ${state}1 &
+  first_pid=$!
+  interactive_check ${state}2 &
+  second_pid=$!
+  repeat 500; do
+    [[ -f $root/${state}1.ready && -f $root/${state}2.ready ]] && break
+    sleep 0.02
+  done
+  [[ -f $root/${state}1.ready && -f $root/${state}2.ready ]]
+  touch "$root/release"
+  wait "$first_pid"
+  wait "$second_pid"
+done
+local -a builds=( "${(@f)$(<"$root/builds")}" )
+[[ $#builds == 3 && $builds[2] == warm* && $builds[3] == cold* ]]
+active=demo_async inactive=demo_second
+check one _first
 
 # 缓存目录不安全时仍应注册补全，不写入缓存。
 chmod 777 "$cache"
 check one _first
 [[ $(<"$root/result") == /dev/null && ! -e $root/.zcompdump ]]
 [[ ! -e $root/audit ]]
-print 'PASS cold start, ordered fpath isolation, cross-terminal reuse, body-only reuse, in-place #compdef edit, SSH replacement, manual and daily body refresh, no compaudit, directory replacement, rename, permissions, daily cleanup and retention'
+print 'PASS cold start, ordered fpath isolation, cross-terminal reuse, body-only reuse, in-place #compdef edit, SSH replacement, manual and hourly body refresh, no compaudit, directory replacement, rename, permissions, daily cleanup, retention, async cold start, async refresh, concurrent windows and failure recovery'
