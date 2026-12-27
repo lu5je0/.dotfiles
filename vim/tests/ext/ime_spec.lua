@@ -5,6 +5,8 @@ local prefix = 'lu5je0.ext.'
 local original_has, original_uis = vim.fn.has, vim.api.nvim_list_uis
 local original_send, original_jobstart = vim.api.nvim_ui_send, vim.fn.jobstart
 local original_term, original_ssh, original_tmux = vim.env.TERM, vim.env.SSH_TTY, vim.env.TMUX
+-- Force the standalone path, independent of the host operating system.
+vim.env.XDG_RUNTIME_DIR, vim.env.HOME = nil, nil
 local platform = 'mac'
 vim.fn.has = function(name) return name == platform and 1 or 0 end
 vim.api.nvim_list_uis = function() return { {} } end
@@ -80,6 +82,7 @@ package.loaded[prefix .. 'ime.mac.backend'] = nil
 package.loaded[prefix .. 'tui-bridge.ext.im'] = nil
 
 -- Inspect real backend requests. Missing helper must neither install nor spawn.
+package.loaded[prefix .. 'tui-bridge.tui-bridge'] = nil
 local jobs, installed = {}, '/test/helper'
 vim.fn.jobstart = function(argv, opts)
   jobs[#jobs + 1] = { argv = argv, opts = opts }

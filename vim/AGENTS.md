@@ -22,8 +22,9 @@
 ## TUI Bridge
 
 - `lib/` 中的 native 资源由 `core/native.lua` 按平台解析。剪贴板入口在 `ext/clipboard/`，SSH 用 OSC 52，macOS 用 FFI，Linux 和 WSL 用 tui-bridge。`+` 在启动和 `FocusGained` 更新缓存，`*` 每次实时读取，`core/clipboard.lua` 只写 `+`。
-- IME 入口在 `ext/ime/`。macOS 日常切换用 XkbSwitchLib，本地 Linux 和 WSL 用 tui-bridge，Kitty 优先 OSC。临时输入界面用 `set_typing_context(name, active)`。`VimLeavePre` 无条件请求英文，本机用 detached helper，Kitty 先发 `insert` 解除 bypass。SSH 的 Kitty 只能解除 bypass。
+- IME 入口在 `ext/ime/`。macOS 日常切换用 XkbSwitchLib，本地 Linux 和 WSL 用 tui-bridge，Kitty 优先 OSC。临时输入界面用 `set_typing_context(name, active)`。`VimLeavePre` 无条件请求英文，本机 Linux 和 macOS 优先用共享连接的 `try_write`，未连通或无法立即写入时与 WSL 一样用 detached `-j`，Kitty 先发 `insert` 解除 bypass。SSH 的 Kitty 只能解除 bypass。
 - tmux 中的 OSC 需走 passthrough，内层 ESC 加倍，依赖 `allow-passthrough on`。
+- 本机 Linux 的剪贴板与 IME 共用 `ext/tui-bridge/tui-bridge.lua` 的异步管道，优先直连 `$XDG_RUNTIME_DIR/tui-bridge/socket`，由 systemd 用户 socket 激活服务。macOS 使用 ~/.local/state/tui-bridge/socket。本地套接字不可用时异步调用 --ensure，Nix 版使用用户服务，独立版启动脱离终端的共享进程。断线立即结束等待中的请求，已发送的请求不重放。SSH 和 WSL 不连接本地套接字。
 - 安装器读取 `module/tui-bridge/VERSION`。Nix 通过包管理器提供 helper，其他环境在对应后端需要时才下载，校验版本和 SHA-256 后原子替换。`singleton()` 在 `on_ready()` 后接管，IME 就绪后调用 `resync()`。WezTerm 共享版本声明，仅检查版本。
 
 ## 测试

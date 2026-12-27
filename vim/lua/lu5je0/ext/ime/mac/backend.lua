@@ -65,7 +65,7 @@ M.ascii_mode = function()
   M.get_im_switcher().switch_to_ime(ABC_IM_SOURCE_CODE)
 end
 
--- Exit uses the same detached helper as Linux / WSL, without waiting for it.
+-- Exit writes to the shared connection without waiting for a reply.
 M.on_exit = function()
   return require('lu5je0.ext.tui-bridge.ext.im').ascii_now()
 end
@@ -73,7 +73,7 @@ end
 M.on_suspend = M.ascii_mode
 
 M.setup = function()
-  require('lu5je0.ext.tui-bridge.installer').default().ensure()
+  require('lu5je0.ext.tui-bridge.tui-bridge').prepare_exit()
   return M
 end
 

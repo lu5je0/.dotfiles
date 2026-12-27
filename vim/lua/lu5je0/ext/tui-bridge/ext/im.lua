@@ -18,11 +18,6 @@ function M.insert()
 end
 
 --- Switch the input source to ASCII, for use on exit.
----
---- Uses a detached one-shot rather than the interactive helper: on exit a write
---- to our own child may never flush, and on hosts that do not otherwise run the
---- helper (kitty, where the terminal handles the IME itself) it would be
---- cold-spawned only to die immediately.
 function M.ascii_now()
   return require('lu5je0.ext.tui-bridge.tui-bridge').call_detached('ime', 'normal')
 end

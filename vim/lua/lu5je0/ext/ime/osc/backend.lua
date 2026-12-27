@@ -55,7 +55,7 @@ M.ascii_mode = function()
 end
 
 -- Most hosts switch the input source through OSC. Kitty instead uses OSC to
--- bypass IME, so it needs insert to undo that bypass, followed by a detached
+-- bypass IME, so it needs insert to undo that bypass, followed by a
 -- local backend request to switch the actual input source to English.
 M.on_exit = function()
   if vim.env.TERM ~= 'xterm-kitty' then
@@ -74,7 +74,7 @@ end
 
 M.setup = function()
   if vim.env.TERM == 'xterm-kitty' and not vim.env.SSH_TTY then
-    require('lu5je0.ext.tui-bridge.installer').default().ensure()
+    require('lu5je0.ext.tui-bridge.tui-bridge').prepare_exit()
   end
   return M
 end

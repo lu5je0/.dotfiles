@@ -1,240 +1,296 @@
 local M = {}
-
+local uv = vim.uv
 local installer = require('lu5je0.ext.tui-bridge.installer').default()
-local awaiting_install = false
 
-local state = {
-  process_handle = nil,
-  stdin_pipe = nil,
-  stdout_pipe = nil,
-  exe_path = nil,
-  is_running = false,
-  next_id = 1,
-  pending = {},
-  callbacks = {},
-  stdout_buffer = '',
-}
-
-local function reset_state()
-  state.process_handle = nil
-  state.stdin_pipe = nil
-  state.stdout_pipe = nil
-  state.is_running = false
-  state.pending = {}
-  state.callbacks = {}
-  state.stdout_buffer = ''
+local socket_path
+if
+  (vim.fn.has('linux') == 1 or vim.fn.has('mac') == 1)
+  and vim.fn.has('wsl') == 0
+  and not (vim.env.WSL_DISTRO_NAME or vim.env.SSH_TTY or vim.env.SSH_CLIENT or vim.env.SSH_CONNECTION)
+then
+  local runtime = vim.env.XDG_RUNTIME_DIR
+  if vim.fn.has('linux') == 1 and runtime and runtime:sub(1, 1) == '/' then
+    socket_path = runtime .. '/tui-bridge/socket'
+  elseif vim.env.HOME then
+    socket_path = vim.env.HOME .. '/.local/state/tui-bridge/socket'
+  end
 end
 
-local function process_stdout_line(line)
-  if line == '' then
+local current, opening
+local ready = {}
+local next_id = 0
+
+local function close(handle)
+  if handle and not handle:is_closing() then
+    handle:close()
+  end
+end
+
+local connect
+
+local function disconnect(conn, reason)
+  if current ~= conn then
     return
   end
+  current = nil
+  close(conn.input)
+  close(conn.output)
+  for _, finish in pairs(conn.pending) do
+    finish(nil, reason)
+  end
+  -- Reconnect after a daemon restart. A peer that immediately closes must
+  -- never cause a tight loop. Requests already sent are never replayed.
+  if conn.shared and conn.received then
+    vim.schedule(connect)
+  end
+end
 
+local function process_line(conn, line)
   local ok, resp = pcall(vim.json.decode, line)
-  if not ok or type(resp) ~= 'table' then
+  if not ok or type(resp) ~= 'table' or type(resp.id) ~= 'number' then
     return
   end
-
-  if type(resp.id) == 'number' then
-    local callback = state.callbacks[resp.id]
-    if callback then
-      state.callbacks[resp.id] = nil
-      vim.schedule(function()
-        if resp.ok ~= true then
-          local err = resp.error or {}
-          callback(nil, (err.code or 'unknown_error') .. ': ' .. (err.message or ''))
-        else
-          callback(resp.result)
-        end
-      end)
-    else
-      state.pending[resp.id] = resp
-    end
+  conn.received = true
+  local finish = conn.pending[resp.id]
+  if not finish then
     return
+  end
+  if resp.ok == true then
+    finish(resp.result)
+  else
+    local err = type(resp.error) == 'table' and resp.error or {}
+    finish(nil, ('%s: %s'):format(err.code or 'unknown_error', err.message or ''))
   end
 end
 
-local function on_stdout_data(data)
-  state.stdout_buffer = state.stdout_buffer .. data
-  while true do
-    local idx = state.stdout_buffer:find('\n', 1, true)
-    if not idx then
-      break
-    end
-    local line = state.stdout_buffer:sub(1, idx - 1)
-    state.stdout_buffer = state.stdout_buffer:sub(idx + 1)
-    process_stdout_line(line)
-  end
-end
-
-local function start_process()
-  if state.is_running and state.process_handle then
-    return true
-  end
-
-  if not state.exe_path or vim.fn.executable(state.exe_path) == 0 then
-    return false
-  end
-
-  local stdin = vim.uv.new_pipe(false)
-  local stdout = vim.uv.new_pipe(false)
-  local stderr = vim.uv.new_pipe(false)
-  if not stdin or not stdout or not stderr then
-    return false
-  end
-
-  local handle = vim.uv.spawn(state.exe_path, {
-    args = { '-i' },
-    stdio = { stdin, stdout, stderr },
-  }, function()
-    if stdin and not stdin:is_closing() then
-      stdin:close()
-    end
-    if stdout and not stdout:is_closing() then
-      stdout:close()
-    end
-    if stderr and not stderr:is_closing() then
-      stderr:close()
-    end
-
-    reset_state()
-  end)
-
-  if not handle then
-    if not stdin:is_closing() then
-      stdin:close()
-    end
-    if not stdout:is_closing() then
-      stdout:close()
-    end
-    if not stderr:is_closing() then
-      stderr:close()
-    end
-    vim.notify('启动 TUI Bridge 进程失败', vim.log.levels.ERROR, { title = 'TUI Bridge' })
-    return false
-  end
-
-  stderr:read_start(function(_, _) end)
-
-  stdout:read_start(function(err, data)
-    if err then
+local function attach(input, output)
+  local conn = { input = input, output = output, shared = input == output, pending = {} }
+  current, opening = conn, false
+  local buffer = ''
+  local started, err = output:read_start(function(read_err, data)
+    if not data then
+      disconnect(conn, read_err or 'disconnected')
       return
     end
-    if data then
-      on_stdout_data(data)
+    buffer = buffer .. data
+    local first = 1
+    while true do
+      local idx = buffer:find('\n', first, true)
+      if not idx then
+        buffer = buffer:sub(first)
+        break
+      end
+      process_line(conn, buffer:sub(first, idx - 1))
+      first = idx + 1
     end
   end)
+  if not started then
+    disconnect(conn, err)
+    return
+  end
+  for _, callback in ipairs(ready) do
+    vim.schedule(callback)
+  end
+  ready = {}
+end
 
-  state.process_handle = handle
-  state.stdin_pipe = stdin
-  state.stdout_pipe = stdout
-  state.is_running = true
-  return true
+local function start_helper()
+  if vim.v.exiting ~= vim.NIL then
+    return
+  end
+  installer.on_ready(function(path)
+    local input, output = uv.new_pipe(false), uv.new_pipe(false)
+    local handle
+    if input and output then
+      handle = uv.spawn(path, { args = { '-i' }, stdio = { input, output, nil } }, function()
+        close(handle)
+      end)
+    end
+    if not handle then
+      opening = false
+      close(input)
+      close(output)
+      vim.notify('启动 TUI Bridge 进程失败', vim.log.levels.ERROR, { title = 'TUI Bridge' })
+      return
+    end
+    attach(input, output)
+  end)
+end
+
+-- A cold connection asks the executable to activate launchd or start a
+-- detached server. Retry once, never start one private daemon per editor.
+local function activate(retried)
+  if not socket_path then
+    start_helper()
+    return
+  end
+  if retried then
+    opening = false
+    return
+  end
+  installer.ensure(function(path)
+    if not path or vim.v.exiting ~= vim.NIL then
+      opening = false
+      return
+    end
+    vim.system({ path, '--ensure' }, { timeout = 1500 }, vim.schedule_wrap(function(result)
+      opening = false
+      if result.code == 0 then
+        connect(true)
+      else
+        vim.notify('无法启动共享 tui-bridge，请检查用户服务或更新二进制', vim.log.levels.WARN)
+      end
+    end))
+  end)
+end
+
+connect = function(retried)
+  if current or opening or vim.v.exiting ~= vim.NIL then
+    return
+  end
+  opening = true
+  local stat = socket_path and uv.fs_lstat(socket_path)
+  local pipe = stat and stat.type == 'socket' and stat.uid == uv.getuid() and uv.new_pipe(false)
+  if not pipe then
+    activate(retried)
+    return
+  end
+
+  local timer = vim.defer_fn(function()
+    close(pipe)
+    activate(retried)
+  end, 500)
+  local function connected(err)
+    if pipe:is_closing() then
+      return
+    end
+    close(timer)
+    if err then
+      close(pipe)
+      vim.schedule(function() activate(retried) end)
+      return
+    end
+    attach(pipe, pipe)
+  end
+  if not pipe:connect2(socket_path, { no_truncate = true }, connected) then
+    connected('connect_failed')
+  end
 end
 
 function M.on_ready(callback)
-  installer.on_ready(function(path)
-    state.exe_path = path
-    if start_process() then callback() end
-  end)
+  if current then
+    vim.schedule(callback)
+    return
+  end
+  table.insert(ready, callback)
+  connect()
+end
+
+-- Prepare the shared connection before VimLeavePre, which cannot wait.
+function M.prepare_exit()
+  if socket_path then
+    connect()
+  else
+    installer.ensure()
+  end
 end
 
 function M.singleton()
   return M
 end
 
+local function encode(module, method, params, id)
+  if params == nil or (type(params) == 'table' and next(params) == nil) then
+    params = vim.empty_dict()
+  end
+  return vim.json.encode { id = id, module = module, method = method, params = params }
+end
+
 function M.call(module, method, params, opts)
   opts = opts or {}
-  local wait_response = opts.wait_response == true
-  local timeout = opts.timeout or 1500
-
-  if not start_process() then
-    if not awaiting_install then
-      awaiting_install = true
-      M.on_ready(function() awaiting_install = false end)
-    end
-    if opts.callback then
-      vim.schedule(function() opts.callback(nil, 'process_not_running') end)
+  local callback = opts.callback
+  local conn = current
+  if not conn then
+    connect()
+    if callback then
+      vim.schedule(function()
+        callback(nil, 'process_not_running')
+      end)
     end
     return nil, 'process_not_running'
   end
 
-  local id = state.next_id
-  state.next_id = state.next_id + 1
-
-  local callback = opts.callback
-  if callback then
-    state.callbacks[id] = callback
+  next_id = next_id + 1
+  local id = next_id
+  local payload = encode(module, method, params, id) .. '\n'
+  local timeout = opts.timeout or 1500
+  local result, failure, timer
+  if callback or opts.wait_response then
+    conn.pending[id] = function(value, err)
+      conn.pending[id] = nil
+      result, failure = value, err
+      if callback then
+        close(timer)
+        vim.schedule(function()
+          callback(value, err)
+        end)
+      end
+    end
+    if callback then
+      timer = vim.defer_fn(function()
+        if conn.pending[id] then
+          conn.pending[id](nil, 'timeout')
+        end
+      end, timeout)
+    end
   end
 
-  local payload_params = params
-  if payload_params == nil then
-    payload_params = vim.empty_dict()
-  elseif type(payload_params) == 'table' and next(payload_params) == nil then
-    payload_params = vim.empty_dict()
-  end
-
-  local payload = vim.json.encode({
-    id = id,
-    module = module,
-    method = method,
-    params = payload_params,
-  }) .. '\n'
-
-  state.stdin_pipe:write(payload, function(err)
-    if err then
-      state.pending[id] = {
-        id = id,
-        ok = false,
-        error = { code = 'WRITE_FAILED', message = err },
-      }
+  local written, err = conn.input:write(payload, function(write_err)
+    if write_err then
+      disconnect(conn, write_err)
     end
   end)
-
-  if callback then
+  if not written then
+    disconnect(conn, err)
+    return nil, err
+  end
+  if callback or not opts.wait_response then
     return true
   end
 
-  if not wait_response then
-    return true
-  end
-
-  local done = vim.wait(timeout, function()
-    return state.pending[id] ~= nil
-  end, 1, false)
-
-  local resp = state.pending[id]
-  state.pending[id] = nil
-
-  if not done or not resp then
+  vim.wait(timeout, function()
+    return conn.pending[id] == nil
+  end, 1)
+  if conn.pending[id] then
+    conn.pending[id] = nil
     return nil, 'timeout'
   end
-  if resp.ok ~= true then
-    local err = resp.error or {}
-    return nil, (err.code or 'unknown_error') .. ': ' .. (err.message or '')
-  end
-  return resp.result
+  return result, failure
 end
 
---- One-shot request in a detached process.
----
---- For exit-time calls: the interactive helper is our child, so a write issued
---- while quitting may never flush, and on hosts where it is not already running
---- it would be cold-spawned only to die immediately. A detached one-shot lives
---- on past us.
 function M.call_detached(module, method, params)
+  -- The daemon survives editor exit. Only a complete nonblocking write is
+  -- safe here: Neovim can quit before libuv flushes any queued bytes.
+  if current and current.shared then
+    next_id = next_id + 1
+    local line = encode(module, method, params, next_id) .. '\n'
+    local written = current.input:try_write(line)
+    if written == #line then
+      return true
+    end
+    if written and written > 0 then
+      disconnect(current, 'partial_write')
+    end
+  end
   local path = installer.installed_path()
   if not path then
     return false
   end
-  local payload = vim.json.encode({
-    id = 1,
-    module = module,
-    method = method,
-    params = params or vim.empty_dict(),
-  })
-  return vim.fn.jobstart({ path, '-j', payload }, {
-    detach = true, stdin = 'null', stdout = 'null', stderr = 'null',
+  return vim.fn.jobstart({ path, '-j', encode(module, method, params, 1) }, {
+    detach = true,
+    stdin = 'null',
+    stdout = 'null',
+    stderr = 'null',
   }) > 0
 end
 

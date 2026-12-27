@@ -519,7 +519,7 @@ end)
 
 local tui_bridge_path = (function()
   if is_mac then
-    for directory in (os.getenv('PATH') or ''):gmatch('[^:]+') do
+    for directory in ((os.getenv('PATH') or '') .. ':/run/current-system/sw/bin'):gmatch('[^:]+') do
       local candidate = directory .. '/tui-bridge'
       local binary = io.open(candidate, 'rb')
       if binary then
@@ -538,7 +538,7 @@ local tui_bridge_path = (function()
   end
 end)()
 
-local tui_bridge_pipe = nil
+local tui_bridge_pipes = {}
 local tui_bridge_ime_saved = {}
 local tui_bridge_verified = false
 local tui_bridge_warned = false
@@ -602,12 +602,29 @@ wezterm.on('user-var-changed', function(window, pane, name, value)
   if name == 'tui-bridge' then
     if not tui_bridge_ready() then return end
     if is_mac then
-      if tui_bridge_pipe == nil then
-        tui_bridge_pipe = io.popen("'" .. tui_bridge_path:gsub("'", "'\\''") .. "' -i", "w") or nil
+      -- WezTerm Lua has no Unix socket API. nc only forwards IME commands.
+      -- Give each pane its own connection so restore state stays local.
+      local ok, req = pcall(wezterm.json_parse, value)
+      if not ok or type(req) ~= 'table' or req.module ~= 'ime'
+          or (req.method ~= 'normal' and req.method ~= 'insert') then return end
+      local id = pane:pane_id()
+      local pipe = tui_bridge_pipes[id]
+      if not pipe then
+        for key, old in pairs(tui_bridge_pipes) do
+          local found, target = pcall(wezterm.mux.get_pane, key)
+          if not found or not target then
+            old:close()
+            tui_bridge_pipes[key] = nil
+          end
+        end
+        if not wezterm.run_child_process { tui_bridge_path, '--ensure' } then return end
+        pipe = io.popen('exec /usr/bin/nc -U "$HOME/.local/state/tui-bridge/socket" >/dev/null', 'w')
+        tui_bridge_pipes[id] = pipe
       end
-      if tui_bridge_pipe then
-        tui_bridge_pipe:write(value .. '\n')
-        tui_bridge_pipe:flush()
+      local line = '{"id":1,"module":"ime","method":"' .. req.method .. '","params":{}}\n'
+      if pipe and not (pipe:write(line) and pipe:flush()) then
+        pipe:close()
+        tui_bridge_pipes[id] = nil
       end
     elseif is_win then
       -- Single-shot `-j` per OSC (no console flash, unlike io.popen). The
