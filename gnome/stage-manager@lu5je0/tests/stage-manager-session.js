@@ -60,6 +60,19 @@ export default class StageTest extends Extension {
         }
         check(calc && notes, 'both windows mapped');
         const seat = global.stage.get_context().get_backend().get_default_seat();
+        const keyboard = seat.create_virtual_device(Clutter.InputDeviceType.KEYBOARD_DEVICE);
+        const key = (symbol, held) => keyboard.notify_keyval(GLib.get_monotonic_time(), symbol,
+            held ? Clutter.KeyState.PRESSED : Clutter.KeyState.RELEASED);
+        const pressCtrlT = async modifier => {
+            key(Clutter.KEY_Control_L, true);
+            key(modifier, true);
+            key(Clutter.KEY_t, true);
+            await sleep(50);
+            key(Clutter.KEY_t, false);
+            key(modifier, false);
+            key(Clutter.KEY_Control_L, false);
+            await sleep(200);
+        };
         const pointer = seat.create_virtual_device(Clutter.InputDeviceType.POINTER_DEVICE);
         const screen = seat.create_virtual_device(Clutter.InputDeviceType.TOUCHSCREEN_DEVICE);
         const down = (slot = 0) => screen.notify_touch_down(GLib.get_monotonic_time(), slot, 50, 410);
@@ -84,6 +97,12 @@ export default class StageTest extends Extension {
         await sleep(450);
         notes.activate(global.get_current_time());
         await move(700, 400);
+        await pressCtrlT(Clutter.KEY_Alt_L);
+        check(!notes.is_above(), 'Ctrl+Alt+T leaves the window unpinned');
+        await pressCtrlT(Clutter.KEY_Super_L);
+        check(notes.is_above() && !calc.is_above(), 'TileWindow pins only the focused window with Stage Manager off');
+        await pressCtrlT(Clutter.KEY_Super_L);
+        check(!notes.is_above(), 'Ctrl+Super+T unpins the window with Stage Manager off');
         ext._settings.set_boolean('active', true);
         await sleep(150);
         const view = ext._views.get(0);
@@ -645,9 +664,34 @@ export default class StageTest extends Extension {
         }
         Main.activateWindow(calc);
         await sleep(650);
-        const keyboard = seat.create_virtual_device(Clutter.InputDeviceType.KEYBOARD_DEVICE);
-        const key = (symbol, held) => keyboard.notify_keyval(GLib.get_monotonic_time(), symbol,
-            held ? Clutter.KeyState.PRESSED : Clutter.KeyState.RELEASED);
+        await pressCtrlT(Clutter.KEY_Super_L);
+        check(calc.is_above() && !dockView.model.groupOf(calc), 'Ctrl+Super+T removes the window from its stage');
+        await click(50, Math.round(dockView.layout.y + dockView.layout.height / 2));
+        check(global.display.focus_window === notes && topWindow() === calc && !calc.minimized &&
+            !dockView.previews.has(calc) && !ext._owned.has(calc),
+        'a card takes focus without hiding the pinned window');
+        Main.activateWindow(calc);
+        await sleep(200);
+        const currentStage = dockView.model.active;
+        await pressCtrlT(Clutter.KEY_Super_L);
+        check(!calc.is_above() && dockView.model.active === currentStage && currentStage[0] === calc &&
+            currentStage.includes(notes) && !notes.minimized && !calc.minimized,
+            'Ctrl+Super+T unpins into the current stage without hiding its members');
+        notes.minimize();
+        await sleep(650);
+        // Select a card before the queued above notification updates the model.
+        calc.make_above();
+        ext._activate(dockView, notes);
+        check(!calc.minimized && !dockView.previews.has(calc), 'an immediate card switch never parks a pinned window');
+        await sleep(650);
+        notes.minimize();
+        await sleep(650);
+        Main.activateWindow(calc);
+        await sleep(200);
+        calc.unmake_above();
+        await sleep(200);
+        check(dockView.model.active?.[0] === calc && notes.minimized && !calc.minimized,
+            'unpinning on an empty desktop leaves the other cards parked');
         const switchByTab = async (modifier, target, duration) => {
             key(modifier, true);
             await sleep(50);
@@ -959,6 +1003,23 @@ export default class StageTest extends Extension {
         check(stacks.model.active.length === 2 && stacks.model.active.includes(chosen) &&
             editors.length === 2 && editors.every(w => w.minimized) && !calc.minimized,
             'drag only the selected window off the expanded stack');
+        // Like a browser picture-in-picture window with its siblings parked.
+        Main.activateWindow(chosen);
+        await sleep(150);
+        await pressCtrlT(Clutter.KEY_Super_L);
+        const foregroundGroup = stacks.model.active;
+        check(chosen.is_above() && foregroundGroup.length === 1 && foregroundGroup[0] === calc,
+            'pinning a window leaves the other stage members visible');
+        let wokeSibling = false;
+        const watches = editors.map(w => [w, w.connect('notify::minimized', () => {
+            wokeSibling ||= !w.minimized;
+        })]);
+        await pressCtrlT(Clutter.KEY_Super_L);
+        for (const [w, id] of watches)
+            w.disconnect(id);
+        check(!chosen.is_above() && stacks.model.active === foregroundGroup && foregroundGroup[0] === chosen &&
+            !calc.minimized && !wokeSibling && editors.length === 2 && stacks.model.recent[0] === editors,
+            'unpinning never wakes the background card of the same application');
         const pos = chosen.get_frame_rect();
         const titleX = pos.x + Math.floor(pos.width * 0.44);
         await move(titleX, pos.y + 24);

@@ -516,7 +516,8 @@ export default class TileWindowExtension extends Extension {
                 this._minimizedOthers.add(pending);
             }
         });
-        bind('toggle-above', () => {
+        // Mutter already owns the unprefixed "toggle-above" action.
+        bind('tilewindow-toggle-above', () => {
             const client = getTargetWindow();
             if (!client)
                 return;

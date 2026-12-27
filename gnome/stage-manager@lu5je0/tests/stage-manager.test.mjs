@@ -88,6 +88,39 @@ test('a middle-clicked window joins the stage without restoring its app siblings
     }
 });
 
+test('unpin joins the current stage before app grouping and only affects the returning window', () => {
+    for (const groupApps of [false, true]) {
+        const model = new Stages();
+        const card = {app: 'chrome', minimized: true};
+        const pip = {app: 'chrome', minimized: false};
+        const work = {app: 'work', minimized: false};
+        const appId = w => w.app;
+        model.sync([card, work], work, appId, groupApps);
+        const background = model.groupOf(card);
+        const foreground = model.active;
+        model.unpin(pip);
+        model.sync([pip, card, work], pip, appId, groupApps);
+        assert.equal(model.active, foreground);
+        assert.deepEqual(model.active, [pip, work]);
+        assert.equal(model.recent[0], background);
+        assert.deepEqual(background, [card]);
+        model.sync([card, work, pip], work, appId, groupApps);
+        assert.deepEqual(model.active, [work, pip]);
+    }
+});
+
+test('unpin without a stage creates one without waking an existing app stack', () => {
+    const model = new Stages();
+    const card = {minimized: true};
+    const pip = {minimized: false};
+    const chrome = () => 'chrome';
+    model.sync([card], null, chrome, true);
+    model.unpin(pip);
+    model.sync([card, pip], pip, chrome, true);
+    assert.deepEqual(model.active, [pip]);
+    assert.deepEqual(model.recent, [[card]]);
+});
+
 test('a middle click cannot join an existing window or a vanished stage', () => {
     const model = new Stages();
     model.sync(['a', 'b'], 'a', app, false);

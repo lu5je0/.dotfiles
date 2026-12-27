@@ -537,12 +537,14 @@ export default class StageManager extends Extension {
         const windows = global.display.get_tab_list(Meta.TabList.NORMAL_ALL, ws).filter(w => {
             if (w.get_window_type() === Meta.WindowType.NORMAL)
                 this._watch(w);
+            const state = this._watched.get(w);
             if (!eligible(w)) {
+                if (state)
+                    state.pinned = w.is_above();
                 this._restore(w);
                 return false;
             }
             const actor = w.get_compositor_private();
-            const state = this._watched.get(w);
             if (state.firstFrame || !actor || actor.width <= 0 || actor.height <= 0)
                 return false;
             // Wait for the first buffer before activating a tray window.
@@ -598,10 +600,19 @@ export default class StageManager extends Extension {
             // Only unmanaged windows leave _watched. Moving a window to
             // another workspace doesn't count as closing it.
             const closed = model.active?.every(w => !this._watched.has(w));
+            const parking = [];
+            for (const w of list) {
+                const state = this._watched.get(w);
+                if (state.pinned) {
+                    state.pinned = false;
+                    model.unpin(w);
+                }
+                if (state.parking)
+                    parking.push(w);
+            }
             model.sync(list, focus?.minimized ? null : focus,
                 w => appFor(w)?.get_id() ?? w.get_wm_class(), this._settings.get_boolean('group-apps'),
                 this._takeDockWindow(list, model));
-            const parking = list.filter(w => this._watched.get(w)?.parking);
             if (parking.length)
                 model.parkMinimized(parking);
             if (this._moving?.view === view && !model.canSeparate(this._moving.window))
@@ -1010,6 +1021,9 @@ export default class StageManager extends Extension {
         for (const [i, group] of groups.entries()) {
             for (let depth = group.length - 1; depth >= 0; depth--) {
                 const w = group[depth];
+                // A card click can run before the queued notify::above sync.
+                if (w.is_above())
+                    continue;
                 const actor = w.get_compositor_private();
                 if (!actor || !actor.width || !actor.height)
                     continue;

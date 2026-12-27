@@ -29,7 +29,7 @@
       <default>['&lt;Control&gt;&lt;Super&gt;o']</default>
       <summary>Minimize or restore other windows on the focused window's monitor</summary>
     </key>
-    <key name="toggle-above" type="as">
+    <key name="tilewindow-toggle-above" type="as">
       <default>['&lt;Control&gt;&lt;Super&gt;t']</default>
       <summary>Toggle always on top</summary>
     </key>

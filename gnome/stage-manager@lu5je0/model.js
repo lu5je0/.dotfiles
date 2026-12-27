@@ -94,6 +94,18 @@ export class Stages {
         group.unshift(focus);
     }
 
+    // Unpinning leaves the visible desktop intact, even if another card
+    // belongs to the same app. sync() will put the focused member first.
+    unpin(window) {
+        if (window.minimized || this.groupOf(window))
+            return;
+        if (!this.active) {
+            this.active = [];
+            this.groups.unshift(this.active);
+        }
+        this.active.push(window);
+    }
+
     join(window) {
         const group = this.groupOf(window);
         if (!group || group === this.active)

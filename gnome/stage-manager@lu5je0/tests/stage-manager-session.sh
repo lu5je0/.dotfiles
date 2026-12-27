@@ -19,6 +19,8 @@ mkdir -m 700 "$XDG_RUNTIME_DIR"
 gnome-extensions pack --out-dir="$work" --extra-source=model.js --extra-source=preview.js \
     "$tests/.."
 gnome-extensions install "$work/stage-manager@lu5je0.shell-extension.zip"
+gnome-extensions pack --out-dir="$work" "$tests/../../tilewindow@lu5je0"
+gnome-extensions install "$work/tilewindow@lu5je0.shell-extension.zip"
 driver="$XDG_DATA_HOME/gnome-shell/extensions/stage-test@local"
 mkdir -p "$driver"
 cp "$tests/stage-manager-session.js" "$driver/extension.js"
@@ -34,7 +36,7 @@ gsettings set org.gnome.shell.app-switcher current-workspace-only false
 gsettings set org.gnome.desktop.wm.keybindings switch-windows "[]"
 gsettings set org.gnome.desktop.wm.keybindings switch-applications "['<Super>Tab', '<Alt>Tab']"
 gsettings set org.gnome.shell welcome-dialog-last-shown-version "'51.1'"
-gsettings set org.gnome.shell enabled-extensions "['stage-manager@lu5je0', 'stage-test@local']"
+gsettings set org.gnome.shell enabled-extensions "['tilewindow@lu5je0', 'stage-manager@lu5je0', 'stage-test@local']"
 gnome-shell --headless --force-animations --virtual-monitor 1280x800 --no-x11 &
 shell=$!
 trap 'kill "$shell" 2>/dev/null || true; wait "$shell" || true' EXIT
