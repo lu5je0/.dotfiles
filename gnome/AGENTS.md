@@ -124,7 +124,7 @@ hammerspoon/kwin/gnome 共用的统一配置（JSONC，支持 `//` 与 `/* */` �
 - 匹配：先 `rules[<os>]` 再 `rules.common`，各组内从前往后，取第一条「字段全匹配且 size 提供该 mode」的规则；
   每条规则由 `wm` / `app` / `screen` / `host` 四个可选字段 + `size` 组成，字段缺省即通配
 - 本端 `os` 固定为 `linux`、`wm` 固定为 `gnome`、`screen` 固定为 `default`；
-  `wm` / `app` 可为字符串或数组（数组 = 多端/多 app 共享一条规则）
+  `wm` / `app` 可为字符串或数组。仅 `app` 忽略大小写，按完整的 `get_wm_class()` 值匹配
 - 兼容旧的扁平数组写法（`"rules": [ ... ]` 仍可解析，全量当成本系统规则）
 - `host` 按本机短主机名匹配（`GLib.get_host_name()`，即 `hostname -s`，可为字符串或数组），
   用于同一份配置在不同机器上用不同尺寸

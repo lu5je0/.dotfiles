@@ -141,14 +141,17 @@ function rulesFor(config) {
 // wm/layout.jsonc: rules 从前往后，取第一条字段全匹配且提供该 mode 的规则
 // 字段可为字符串或数组，缺省即通配
 function findEntry(config, wm, app, screen, host, mode) {
-    const matchField = (spec, value) => {
+    const matchField = (spec, value, ignoreCase = false) => {
         if (spec == null)
             return true;
         const list = Array.isArray(spec) ? spec : [spec];
-        return list.includes(value);
+        if (!ignoreCase)
+            return list.includes(value);
+        const lower = value.toLowerCase();
+        return list.some(item => typeof item === 'string' && item.toLowerCase() === lower);
     };
     for (const rule of rulesFor(config)) {
-        if (!matchField(rule.wm, wm) || !matchField(rule.app, app)
+        if (!matchField(rule.wm, wm) || !matchField(rule.app, app, true)
             || !matchField(rule.screen, screen) || !matchField(rule.host, host))
             continue;
         if (rule.size && rule.size[mode])

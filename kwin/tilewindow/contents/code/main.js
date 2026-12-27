@@ -76,16 +76,14 @@ function rulesFor(config) {
 
 // wm/layout.jsonc: rules 从前往后，取第一条字段全匹配且提供该 mode 的规则
 // 字段可为字符串或数组，缺省即通配
-function matchField(spec, value) {
+function matchField(spec, value, ignoreCase = false) {
     if (spec === undefined || spec === null)
         return true;
-    if (typeof spec === "string")
-        return spec === value;
-    for (let i = 0; i < spec.length; i++) {
-        if (spec[i] === value)
-            return true;
-    }
-    return false;
+    const list = Array.isArray(spec) ? spec : [spec];
+    if (!ignoreCase)
+        return list.indexOf(value) !== -1;
+    const lower = value.toLowerCase();
+    return list.some(item => typeof item === "string" && item.toLowerCase() === lower);
 }
 
 // reload.sh 同步 layout.jsonc 时一并写入本机短主机名
@@ -97,7 +95,7 @@ function findEntry(config, wm, app, screen, host, mode) {
     const rules = rulesFor(config);
     for (let i = 0; i < rules.length; i++) {
         const rule = rules[i];
-        if (!matchField(rule.wm, wm) || !matchField(rule.app, app) || !matchField(rule.screen, screen)
+        if (!matchField(rule.wm, wm) || !matchField(rule.app, app, true) || !matchField(rule.screen, screen)
             || !matchField(rule.host, host))
             continue;
         if (rule.size && rule.size[mode])
@@ -125,8 +123,7 @@ function getCenterLayout(processName, position, sw, sh) {
     }
 
     // 内置兜底，与 wm/layout.jsonc 的全局 fallback 规则保持一致
-    const key = layoutConfig[processName] ? processName : "default";
-    const appMap = layoutConfig[key];
+    const appMap = layoutConfig[processName.toLowerCase()] || layoutConfig["default"];
     if (!appMap[position]) return null;
     return appMap[position](sw, sh);
 }

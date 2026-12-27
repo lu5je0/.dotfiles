@@ -6,6 +6,7 @@
   // 匹配顺序：先 rules[<os>] 再 rules.common，各组内从前往后，
   // 取第一条「wm/app/screen/host 字段全匹配且 size 提供该 mode」的规则。
   // 字段缺省即通配，可为字符串或数组。
+  // GNOME 和 KWin 的 app 按完整窗口类名匹配，忽略大小写。
   // host 为本机短主机名（Linux 取 hostname -s；macOS 取 hostname -s 或「电脑名称」，任一命中即可）。
   // screen：macOS 用 main / external；Linux 用 default（缺省）。
   "rules": {
@@ -87,7 +88,7 @@
     "linux": [
       {
         "wm": ["kwin", "gnome"],
-        "app": "kitty",
+        "app": ["kitty", "io.pawssh.desktop"],
         "host": "huskar",
         "size": {
           "center_i": { "w": 1727, "h": 1145 },

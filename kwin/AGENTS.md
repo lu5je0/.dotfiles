@@ -56,7 +56,7 @@ readConfig/callDBus 等，没有 XMLHttpRequest/readFile），所以由 `reload.
 - 匹配：先 `rules[<os>]` 再 `rules.common`，各组内从前往后，取第一条「字段全匹配且 size 提供该 mode」的规则；
   每条规则由 `wm` / `app` / `screen` / `host` 四个可选字段 + `size` 组成，字段缺省即通配
 - 本端 `os` 固定为 `linux`、`wm` 固定为 `kwin`、`screen` 固定为 `default`，
-  app 匹配用 `resourceClass`（小写）
+  `app` 可为字符串或数组。仅 `app` 忽略大小写，按完整的 `resourceClass` 值匹配
 - 兼容旧的扁平数组写法（`"rules": [ ... ]` 仍可解析，全量当成本系统规则）
 - `host` 按本机短主机名匹配（可为字符串或数组），值来自 reload.sh 写入的 `wm_host_name`，
   用于同一份配置在不同机器上用不同尺寸
