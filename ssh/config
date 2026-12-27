@@ -2,6 +2,7 @@
 Include config.d/*
 
 Host *
+    Include ~/.dotfiles/nix/common/ssh_config
     ServerAliveInterval 60
     ServerAliveCountMax 3
 
