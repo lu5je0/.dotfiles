@@ -1,8 +1,6 @@
 { ... }:
 
 {
-  programs.ssh.extraConfig = builtins.readFile ./ssh_config;
-
   nix.settings.experimental-features = [
     "nix-command"
     "flakes"

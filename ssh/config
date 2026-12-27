@@ -2,7 +2,10 @@
 Include config.d/*
 
 Host *
-    Include ~/.dotfiles/nix/common/ssh_config
+    # 让不支持此选项的旧版 OpenSSH 忽略它。
+    IgnoreUnknown ObscureKeystrokeTiming
+    # 关闭按键时序混淆，降低输入回显延迟，代价是按键节奏可能被推测。
+    ObscureKeystrokeTiming no
     ServerAliveInterval 60
     ServerAliveCountMax 3
 
