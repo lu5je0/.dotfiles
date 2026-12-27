@@ -2,6 +2,7 @@
 {
   imports = [
     ./hardware-configuration.nix
+    ./headless.nix
     ./audio.nix
     ./pkgs/battery-monitor/module.nix
     ./pkgs/bluetooth-address/module.nix
@@ -11,6 +12,11 @@
     ./qualcomm.nix
     ./usb-network.nix
   ];
+
+  hardware.oneplus6-headless = {
+    enable = true;
+    screenBlankTimeout = 30;
+  };
 
   hardware.oneplus6-charging = {
     bypassOnBoot = true;

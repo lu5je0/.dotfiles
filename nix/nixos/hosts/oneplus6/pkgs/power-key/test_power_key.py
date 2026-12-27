@@ -4,7 +4,7 @@ import importlib.util
 from pathlib import Path
 import tempfile
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, mock_open, patch
 
 
 spec = importlib.util.spec_from_file_location("power_key", Path(__file__).with_name("power-key.py"))
@@ -159,7 +159,6 @@ class PowerKeyTests(unittest.TestCase):
         self.assertEqual(events[-1], ("restore", 0, False))
 
     def test_failed_transition_restores_touch_along_with_panel(self):
-        from unittest.mock import Mock
         touch = Mock()
         self.gnome.stuck = True
         with self.assertRaises(RuntimeError):
@@ -169,7 +168,6 @@ class PowerKeyTests(unittest.TestCase):
         self.assertEqual(self.gnome.mode, 0)
 
     def test_cannot_blank_if_touch_grab_fails(self):
-        from unittest.mock import Mock
         touch = Mock()
         touch.block.side_effect = OSError("Touch device busy")
         with self.assertRaises(OSError):
@@ -179,9 +177,37 @@ class PowerKeyTests(unittest.TestCase):
         touch.close.assert_called_once()
 
 
+class ConsoleTests(unittest.TestCase):
+    @patch.dict("os.environ", {"ONEPLUS6_HEADLESS": "1"})
+    @patch("builtins.open", new_callable=mock_open)
+    @patch.object(power_key.fcntl, "ioctl")
+    def test_text_and_graphical_vts(self, ioctl, tty):
+        ioctl.side_effect = [power_key.struct.pack("i", mode) for mode in (0, 1)]
+        self.assertTrue(power_key.text_console())
+        self.assertFalse(power_key.text_console())
+
+    @patch.object(power_key, "text_console", return_value=True)
+    @patch.object(power_key, "session_bus", side_effect=AssertionError("GNOME required"))
+    @patch.object(power_key, "panel_off", side_effect=[False, True, True, False])
+    @patch.object(power_key.subprocess, "run")
+    @patch("builtins.open", new_callable=mock_open)
+    def test_console_blanks_and_wakes_without_gnome(self, tty, run, panel, bus, mode):
+        touch = Mock()
+        power_key.toggle_screen(touch)
+        power_key.toggle_screen(touch)
+        self.assertEqual([call.args[0][-1] for call in run.call_args_list], ["force", "poke"])
+        touch.block.assert_not_called()
+        self.assertEqual(touch.close.call_count, 2)
+        bus.assert_not_called()
+
+    @patch.dict("os.environ", {"ONEPLUS6_HEADLESS": "0"})
+    def test_desktop_mode_does_not_open_console(self):
+        with patch("builtins.open", side_effect=AssertionError("unexpected tty access")):
+            self.assertFalse(power_key.text_console())
+
+
 class TouchGuardTests(unittest.TestCase):
     def test_grab_is_idempotent_and_descriptor_is_closed_on_wake(self):
-        from unittest.mock import Mock
         device = Mock()
         factory = Mock(return_value=device)
         guard = power_key.TouchGuard(factory, lambda: "/dev/input/test-touch")
@@ -195,7 +221,6 @@ class TouchGuardTests(unittest.TestCase):
         self.assertIsNone(guard.device)
 
     def test_failed_grab_does_not_leak_descriptor(self):
-        from unittest.mock import Mock
         device = Mock()
         device.grab.side_effect = OSError("Busy")
         guard = power_key.TouchGuard(lambda path: device, lambda: "/dev/input/test-touch")

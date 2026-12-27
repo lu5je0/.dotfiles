@@ -1,8 +1,9 @@
-"""Use the phone's power key to blank or wake GNOME without locking or suspending."""
+"""Use the phone's power key to blank or wake the console or GNOME without locking or suspending."""
 
 import logging
 from contextlib import closing
 import fcntl
+import os
 from pathlib import Path
 import pwd
 import struct
@@ -59,7 +60,7 @@ def wait_until(predicate):
     deadline = time.monotonic() + TRANSITION_TIMEOUT
     while not predicate():
         if time.monotonic() >= deadline:
-            raise RuntimeError("GNOME display transition timed out")
+            raise RuntimeError("Display transition timed out")
         time.sleep(0.05)
 
 
@@ -108,7 +109,42 @@ class TouchGuard:
             logging.info("Touchscreen restored")
 
 
+def text_console():
+    if os.environ.get("ONEPLUS6_HEADLESS") != "1":
+        return False
+    # KDGETMODE on tty0 reports the active VT, even when GDM is started manually.
+    with open("/dev/tty0", "rb", buffering=0) as tty:
+        mode = fcntl.ioctl(tty, 0x4B3B, bytes(4))
+    return struct.unpack("i", mode)[0] == 0  # KD_TEXT
+
+
+def panel_off():
+    # fb0/blank can still report 4 after GDM hands back a lit console.
+    panel, = Path("/sys/class/drm").glob("card*-DSI-*/dpms")
+    state = panel.read_text().strip()
+    if state not in {"Off", "On"}:
+        raise RuntimeError(f"Unknown DSI power state: {state}")
+    return state == "Off"
+
+
+def toggle_console():
+    blank = not panel_off()
+    with open("/dev/tty0", "r+b", buffering=0) as tty:
+        subprocess.run(
+            ["setterm", "--term", "linux", "--blank", "force" if blank else "poke"],
+            stdin=tty, stdout=tty, check=True, timeout=5,
+        )
+    wait_until(lambda: panel_off() == blank)
+    logging.info("Console power %s", "off" if blank else "on")
+
+
 def toggle_screen(touch=None):
+    if text_console():
+        if touch is not None:
+            touch.close()
+        toggle_console()
+        return
+
     target = 3 if display_mode() == 0 else 0
     greeter = command(
         "loginctl", "show-session", active_session(), "-p", "Class", "--value"
@@ -175,7 +211,7 @@ def main():
         # This also prevents GNOME's tablet policy from requesting suspend.
         device.grab()
         try:
-            if display_mode() != 0:
+            if not text_console() and display_mode() != 0:
                 touch.block()
         except (OSError, ValueError, RuntimeError, subprocess.SubprocessError):
             # At boot GDM may not have created a session yet. The first

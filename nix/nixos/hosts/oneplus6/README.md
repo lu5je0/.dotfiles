@@ -130,7 +130,26 @@ __EGL_VENDOR_LIBRARY_DIRS=/run/opengl-driver/share/glvnd/egl_vendor.d \
 `oneplus6-camera-live-power` 仅在无需重启的调试中为新增的 LVS1 注册独立相机供电实例，
 避免重新绑定整机 PMIC。不要在相机正在使用时卸载这些临时 overlay；重启后由静态配置接管。
 
-`power.nix` 和 `pkgs/power-key/` 将物理电源键短按改为仅熄屏、再次点亮，不触发锁屏。
+### 无头模式和电源键
+
+`default.nix` 的 `hardware.oneplus6-headless.enable` 默认在这台手机上开启。
+开机进入 `multi-user.target`，保留 GNOME 软件包，按需启动 GDM。
+SSH、Wi-Fi、Docker 监控、旁路充电和电量记录均可在没有图形会话时运行。
+音频沿用 `audio.nix` 中的用户常驻设置和声卡权限，普通用户可通过 SSH 执行
+`pw-play /run/current-system/sw/share/sounds/alsa/Front_Center.wav` 验证扬声器。
+
+```sh
+sudo systemctl start display-manager  # 本次开机临时使用 GNOME
+sudo systemctl stop display-manager   # 先保存桌面工作，停止服务会结束图形会话
+```
+
+控制台空闲时间由 `hardware.oneplus6-headless.screenBlankTimeout` 设置，单位为秒，默认 30 秒。
+通过内核参数 `consoleblank` 生效。更改开关或超时时间后运行 `nh os boot` 并重启。
+电源键程序按活动虚拟终端的模式选择控制台或 GNOME。
+文本模式下读取内置 DSI 面板的电源状态，使用 `setterm` 强制熄屏或唤醒。
+可执行 `cat /sys/class/drm/card*-DSI*/dpms` 检查面板状态，SSH 活动不重置本机的控制台计时。
+
+图形模式下，`power.nix` 和 `pkgs/power-key/` 将物理电源键短按改为仅熄屏、再次点亮，不触发锁屏。
 本机默认关闭 GNOME 自动锁屏，避免熄屏后因空闲计时要求密码；仍可从桌面菜单手动锁屏。
 通过 GNOME 原生屏保接口协调显示状态，避免直接关闭未锁屏桌面的面板导致 Mutter 崩溃。
 手动锁屏后，电源键仅唤醒屏幕，仍需正常解锁。
