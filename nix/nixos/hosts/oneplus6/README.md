@@ -138,6 +138,10 @@ SSH、Wi-Fi、Docker 监控、旁路充电和电量记录均可在没有图形�
 音频沿用 `audio.nix` 中的用户常驻设置和声卡权限，普通用户可通过 SSH 执行
 `pw-play /run/current-system/sw/share/sounds/alsa/Front_Center.wav` 验证扬声器。
 
+同时按下机身音量上、下键并保持 3 秒，可从无头模式启动 GDM。再次长按会直接停止图形桌面，
+包括已经登录的会话，未保存的内容会丢失。两键按下间隔不超过 200 毫秒，松开后可再次触发。
+组合键仅匹配机身 GPIO 音量键。也可通过 SSH 操作：
+
 ```sh
 sudo systemctl start display-manager  # 本次开机临时使用 GNOME
 sudo systemctl stop display-manager   # 先保存桌面工作，停止服务会结束图形会话
@@ -148,6 +152,10 @@ sudo systemctl stop display-manager   # 先保存桌面工作，停止服务会�
 电源键程序按活动虚拟终端的模式选择控制台或 GNOME。
 文本模式下读取内置 DSI 面板的电源状态，使用 `setterm` 强制熄屏或唤醒。
 可执行 `cat /sys/class/drm/card*-DSI*/dpms` 检查面板状态，SSH 活动不重置本机的控制台计时。
+
+MSM 驱动在最后一个 DRM 客户端退出时可能重新点亮面板，此时 VT 仍处于熄屏状态。
+电源键服务保留一个只读渲染句柄，不占用显示控制权，空闲时 GPU 和显示控制器仍可休眠。
+排查意外亮屏时同时检查 `/sys/class/drm/card*-DSI*/dpms` 和 `/sys/class/graphics/fb0/blank`。
 
 图形模式下，`power.nix` 和 `pkgs/power-key/` 将物理电源键短按改为仅熄屏、再次点亮，不触发锁屏。
 本机默认关闭 GNOME 自动锁屏，避免熄屏后因空闲计时要求密码；仍可从桌面菜单手动锁屏。
