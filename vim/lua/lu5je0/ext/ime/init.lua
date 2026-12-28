@@ -25,7 +25,7 @@ local function toggle_save_last_ime()
 end
 
 local function select_backend_module()
-  if vim.env.TERM == 'xterm-kitty' then
+  if vim.env.TERM_PROGRAM == 'pico' or vim.env.TERM == 'xterm-kitty' then
     return 'lu5je0.ext.ime.osc.backend'
   end
   if vim.fn.has('wsl') == 1 then

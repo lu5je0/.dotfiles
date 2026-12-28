@@ -58,7 +58,7 @@ end
 -- bypass IME, so it needs insert to undo that bypass, followed by a
 -- local backend request to switch the actual input source to English.
 M.on_exit = function()
-  if vim.env.TERM ~= 'xterm-kitty' then
+  if vim.env.TERM ~= 'xterm-kitty' or vim.env.TERM_PROGRAM ~= 'pico' then
     -- The host executes the request, including over SSH. Restoring insert here
     -- would bring back the saved Chinese input source in WezTerm.
     M.normal()
