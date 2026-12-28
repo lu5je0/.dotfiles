@@ -30,7 +30,7 @@
 
 ### Unix 共享服务
 - 首次连接时按需启动。关闭全部终端或 Neovim 后保留每用户一个进程，不因空闲退出。按连接维护 IME 恢复目标和订阅，系统输入源与剪贴板仍由桌面共享。
-- macOS 固定使用 ~/.local/state/tui-bridge/socket。nix-darwin 注册 org.nixos.tui-bridge 用户代理，--ensure 通过 launchctl kickstart 启动，不能带 -k。AppKit 和 Carbon 的请求在主线程串行执行。WezTerm 使用系统 nc 按 pane 转发 IME，禁止通过 OSC 转发剪贴板操作。
+- macOS 固定使用 ~/.local/state/tui-bridge/socket。nix-darwin 激活时在当前控制台用户的 GUI 会话中补注册 org.nixos.tui-bridge，已注册时仅在 plist 变化后重新加载。无图形会话时由系统在登录时注册。--ensure 通过 launchctl kickstart 按需启动，不能带 -k。AppKit 和 Carbon 的请求在主线程串行执行。WezTerm 使用系统 nc 按 pane 转发 IME，禁止通过 OSC 转发剪贴板操作。
 - 仅 Nix 版本使用用户服务。独立版 --ensure 通过 posix_spawn 创建独立会话，后台执行 --serve-local，关闭终端后继续运行。linux/local.cc 对私有目录和同 UID 套接字做检查，用进程锁排除并发启动。独立 Linux 优先使用 $XDG_RUNTIME_DIR，缺失时使用与 macOS 相同的路径。
 - NixOS 用 systemd 用户套接字按需启动共享服务。每个用户使用私有的 $XDG_RUNTIME_DIR/tui-bridge/socket（目录 0700，套接字 0600），服务检查连接者 UID。--serve 使用 systemd 的监听描述符 3，不暴露 TCP 端口。
 - linux/server.cc 在同一监听端点按首字节识别连接类型。S 保留给独立的统计连接，统计协议和计时实现在 linux/stats.cc。Neovim 使用单行 JSON，Zsh 通过 zsh/tui-bridge.zsh 使用 US 分字段、RS 分帧的 C、N、G 和 H 请求。详见 prompt/README.md。响应按递增连接 ID 分发，禁止按可复用的描述符路由。输入、剪贴板及命令行原文不得写入日志。

@@ -1,15 +1,11 @@
 # 全局设置。更具体的规则放在前面，每个配置项单独取首个匹配值。
-font_size = 12.5
+font_size = 15.5
 padding = 0
 border = true
 safe_area = { top = 0, right = 0, bottom = 0, left = 0 }
+step_resize = true
 
 # 按屏幕单独调节时，取消下一段的注释。内置屏用 main，外接屏用 external。
-# [[rules]]
-# when = { os = "macos", host = "paladin", screen = "external" }
-# font_size = 13
-# padding = 2
-
 [[rules]]
-when = { host = "paladin" }
-font_size = 14.5
+when = { host = "undying", screen = "external" }
+font_size = 14

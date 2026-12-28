@@ -14,27 +14,6 @@
     "macos": [
       {
         "wm": "hammerspoon",
-        "app": "WezTerm",
-        "screen": "main",
-        "size": {
-          "center_i": { "w": 1126, "h": 862 },
-          "center_j": { "w": 1000, "h": 825 }
-        }
-      },
-      {
-        "wm": "hammerspoon",
-        "app": "WezTerm",
-        "screen": "external",
-        "size": {
-          "center_i": {
-            "w": { "ratio": 0.75, "offset": -27 },
-            "h": { "ratio": 1, "offset": -24 }
-          },
-          "center_j": { "w": 1013, "h": 840 }
-        }
-      },
-      {
-        "wm": "hammerspoon",
         "app": ["kitty", "pico"],
         "host": "paladin",
         "screen": "main",
@@ -45,7 +24,17 @@
       },
       {
         "wm": "hammerspoon",
-        "app": ["kitty", "pico"],
+        "app": ["pico"],
+        "host": "undying",
+        "screen": "main",
+        "size": {
+          "center_i": { "w": 1349, "h": 910, "x": { "offset": 25 } },
+          "center_j": { "w": 989, "h": 807, "x": { "offset": 25 } }
+        }
+      },
+      {
+        "wm": "hammerspoon",
+        "app": ["kitty"],
         "host": "undying",
         "screen": "main",
         "size": {
@@ -60,27 +49,6 @@
         "size": {
           "center_i": { "w": 1497, "h": 991 },
           "center_j": { "w": 1023, "h": 863 }
-        }
-      },
-      {
-        "wm": "hammerspoon",
-        "app": "Ghostty",
-        "screen": "main",
-        "size": {
-          "center_i": { "w": 1105, "h": 863 },
-          "center_j": { "w": 952, "h": 806 }
-        }
-      },
-      {
-        "wm": "hammerspoon",
-        "app": "Ghostty",
-        "screen": "external",
-        "size": {
-          "center_i": {
-            "w": { "ratio": 0.75, "offset": -20 },
-            "h": { "ratio": 1, "offset": -16 }
-          },
-          "center_j": { "w": 1016, "h": 846 }
         }
       }
     ],
