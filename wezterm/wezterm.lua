@@ -346,24 +346,11 @@ config.ssh_domains = {
 }
 config.ssh_backend = 'Ssh2'
 
-local tssh = (function()
-  if is_mac then
-    return 'tssh'
-  elseif is_win then
-    return '/mnt/c/Users/lu5je0/scoop/shims/tssh.exe'
-  elseif is_linux then
-    return 'tssh'
-  end
-end)()
 config.launch_menu = {}
 local launch_menu = {
   {
     label = "raider-mux",
     domain = { DomainName = "raider" }
-  },
-  {
-    label = 'raider-tssh',
-    args = { tssh, 'raider.665665.xyz' },
   },
   {
     args = { 'wsl' },

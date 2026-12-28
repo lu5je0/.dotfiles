@@ -12,7 +12,7 @@ in
   localPkgs = import platformPkgs (args // { inherit commonPkgs; });
 
   commonSystemPackages = with pkgs; [
-    commonPkgs.trzsz-go
+    lrzsz
     kitty.terminfo
     (python3.withPackages (pythonPackages: [ pythonPackages.requests ]))
     htop
@@ -27,7 +27,6 @@ in
     killall
     fd
     tmux
-    trzsz-ssh
     file
     cmake
     gcc

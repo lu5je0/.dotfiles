@@ -39,7 +39,6 @@ elif [[ -n $WSL_DISTRO_NAME ]]; then
   alias cmd='/mnt/c/Windows/System32/cmd.exe /c'
   alias scoop="PATH=$PATH:/mnt/c/Windows/SysWOW64/WindowsPowerShell/v1.0/ $WIN_HOME/scoop/shims/scoop"
   alias powershell='/mnt/c/Windows/SysWOW64/WindowsPowerShell/v1.0/powershell.exe'
-  alias tssh="$WIN_HOME/scoop/shims/tssh.exe"
   clippaste() {
     /mnt/c/Windows/System32/powershell.exe -noprofile -command Get-Clipboard | tr -d '\r'
   }
