@@ -1,0 +1,14 @@
+{
+  "version": "0.1.10",
+  "tag": "desktop-v0.1.10",
+  "artifacts": {
+    "x86_64-linux": {
+      "name": "pico-linux-x86_64.tar.gz",
+      "sha256": "a9888c7f4614ac42499e5ad630833d8b385c4e8c7aae05d3a06f621f43943be7"
+    },
+    "aarch64-darwin": {
+      "name": "pico-macos-aarch64.zip",
+      "sha256": "e20e3937b34ff3fbfc6ae5f6bcc23c10db7176111617f39c04eb266d284173a0"
+    }
+  }
+}

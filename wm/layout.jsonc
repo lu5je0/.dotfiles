@@ -35,7 +35,7 @@
       },
       {
         "wm": "hammerspoon",
-        "app": "kitty",
+        "app": ["kitty", "pico"],
         "host": "paladin",
         "screen": "main",
         "size": {
@@ -45,7 +45,7 @@
       },
       {
         "wm": "hammerspoon",
-        "app": "kitty",
+        "app": ["kitty", "pico"],
         "host": "undying",
         "screen": "main",
         "size": {
@@ -55,7 +55,7 @@
       },
       {
         "wm": "hammerspoon",
-        "app": "kitty",
+        "app": ["kitty", "pico"],
         "screen": "external",
         "size": {
           "center_i": { "w": 1497, "h": 991 },
@@ -88,7 +88,7 @@
     "linux": [
       {
         "wm": ["kwin", "gnome"],
-        "app": ["kitty", "io.pawssh.desktop"],
+        "app": ["kitty", "io.pico.desktop"],
         "host": "huskar",
         "size": {
           "center_i": { "w": 1727, "h": 1145 },
