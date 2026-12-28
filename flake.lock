@@ -205,6 +205,19 @@
         "url": "https://channels.nixos.org/nixos-26.11/nixexprs.tar.zst"
       }
     },
+    "nixpkgs_4": {
+      "locked": {
+        "lastModified": 1796465000,
+        "narHash": "sha256-hCvvJHIIXqLkWF3s8ea3wXsDV8QvGEtaSucBEtKTRHg=",
+        "rev": "c8885d2a398f53541d10ffc942829889bb43c941",
+        "type": "tarball",
+        "url": "https://releases.nixos.org/nixos/26.11/nixos-26.11.1344.c8885d2a398f/nixexprs.tar.zst"
+      },
+      "original": {
+        "type": "tarball",
+        "url": "https://channels.nixos.org/nixos-26.11/nixexprs.tar.zst"
+      }
+    },
     "panel-stats": {
       "flake": false,
       "locked": {
@@ -221,6 +234,24 @@
         "type": "github"
       }
     },
+    "pico": {
+      "inputs": {
+        "nixpkgs": "nixpkgs_4"
+      },
+      "locked": {
+        "lastModified": 1798441999,
+        "narHash": "sha256-vsz4Wa1Gl2wR8IiTfaCQdWsfZLQUN4Qk3EX2NFJ39DI=",
+        "owner": "lu5je0",
+        "repo": "pico",
+        "rev": "bd766e5ff605404fc9b4b6833ce4b46933dd2b3d",
+        "type": "github"
+      },
+      "original": {
+        "owner": "lu5je0",
+        "repo": "pico",
+        "type": "github"
+      }
+    },
     "root": {
       "inputs": {
         "arcglyph": "arcglyph",
@@ -230,6 +261,7 @@
         "nixpkgs": "nixpkgs_3",
         "nixpkgs-unstable": "nixpkgs-unstable",
         "panel-stats": "panel-stats",
+        "pico": "pico",
         "wayland-scroll-factor": "wayland-scroll-factor"
       }
     },

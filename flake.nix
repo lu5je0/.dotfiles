@@ -16,6 +16,8 @@
       url = "github:numtide/llm-agents.nix";
     };
 
+    pico.url = "github:lu5je0/pico";
+
     panel-stats = {
       url = "github:lu5je0/panel-stats";
       flake = false;
