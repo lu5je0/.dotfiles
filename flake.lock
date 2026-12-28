@@ -7,11 +7,11 @@
         ]
       },
       "locked": {
-        "lastModified": 1798286594,
-        "narHash": "sha256-STxWjNrA7uTQXqNru136xrKBaWbzuxwWxBp/PnNzmy0=",
+        "lastModified": 1798460986,
+        "narHash": "sha256-CCqEyDpZWnmtn7nMhehSa2JFxGbAzF7O+yERziUMA7g=",
         "owner": "lu5je0",
         "repo": "arcglyph",
-        "rev": "e1e13818d60f52001b0172b51fe5fb1f0e708cd3",
+        "rev": "dcd97432e5c9f2b520ac038df1f9f19f14645c7b",
         "type": "github"
       },
       "original": {
@@ -221,11 +221,11 @@
     "panel-stats": {
       "flake": false,
       "locked": {
-        "lastModified": 1798458214,
-        "narHash": "sha256-yZTgWd545IZoD+4Ltb8qMrIlampiWRgTFdTXnw45Jtg=",
+        "lastModified": 1798460941,
+        "narHash": "sha256-DSz3Ik4tvtGOfaiAoOR8JZEHDJwdDiQKFPZ1YW2pnAc=",
         "owner": "lu5je0",
         "repo": "panel-stats",
-        "rev": "bfdce46cd379e696e1cc083f7f340bf2655ab7c7",
+        "rev": "b03e73b6e5f1878b2c82115d47160da12d640004",
         "type": "github"
       },
       "original": {

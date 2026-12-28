@@ -7,7 +7,6 @@
 
 commonPkgs
 // {
-  arcglyph = inputs.arcglyph.packages.${pkgs.stdenv.hostPlatform.system}.default;
   btop = pkgs.callPackage ./btop { };
   codex-desktop = pkgs.callPackage ./codex-desktop { flake = inputs.llm-agents; };
   dsh-desktop = pkgs.callPackage ./dsh-desktop { };
@@ -32,4 +31,7 @@ commonPkgs
   wine = pkgs.callPackage ./wine { };
   wps = pkgs.callPackage ./wps { };
   yahei = pkgs.vista-fonts-chs;
+}
+// pkgs.lib.optionalAttrs (pkgs.stdenv.hostPlatform.system == "x86_64-linux") {
+  arcglyph = inputs.arcglyph.packages.x86_64-linux.prebuilt;
 }
