@@ -176,6 +176,7 @@ Mark Shot 由 NixOS desktop 配置安装，包定义在 `nix/nixos/pkgs/mark-sho
 
 `glass-dock@lu5je0/` 是 GNOME Shell 51 的独立扩展。NixOS 桌面默认安装并启用 Glass Dock，使用 GNOME 收藏夹。
 
+- Glass Dock 和台前调度按应用 ID `io.github.bugaevc.wl-clipboard` 识别剪贴板辅助窗口。保留 Wayland 获取焦点所需的窗口，不为它显示运行图标或卡片，也不将它最小化。
 - 默认在每块屏幕右侧显示。右键应用图标使用 GNOME 原生应用菜单，列出已打开的窗口，并按应用能力提供新建窗口、快捷操作、固定或取消固定、退出等选项。
   仅右键分隔线及其所在的图标间隙显示「拓展坞设置」。下载、废纸篓和应用网格没有右键菜单。
   末尾的九宫格打开 GNOME 应用网格。拖动应用到收藏区可固定或排序，各显示器共用 GNOME 收藏夹。

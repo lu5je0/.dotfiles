@@ -20,6 +20,8 @@ import {TrashDrop} from './trash.js';
 import {badgeMetrics, favoriteDrop, geometry, overlaps, iconProfile, itemsFor, PERIOD, rise, snapToTexture, tileCenter, tileMetrics, wave} from './model.js';
 
 const Mode = Clutter.AnimationMode;
+// wl-clipboard uses a temporary Wayland surface to get clipboard access.
+const WL_CLIPBOARD = 'io.github.bugaevc.wl-clipboard';
 const folders = {
     '#downloads': ['folder-download', '下载'],
     '#trash': ['user-trash', '废纸篓'],
@@ -443,7 +445,7 @@ export default class GlassDock extends Extension {
             ![Meta.WindowType.NORMAL, Meta.WindowType.DIALOG, Meta.WindowType.MODAL_DIALOG].includes(win.get_window_type()))
             return;
         const changed = () => this.queueOverlap();
-        const ids = ['position-changed', 'size-changed', 'notify::minimized', 'workspace-changed']
+        const ids = ['position-changed', 'size-changed', 'notify::minimized', 'workspace-changed', 'notify::wm-class']
             .map(sig => win.connect(sig, changed));
         ids.push(win.connect('unmanaged', () => {
             this.unwatch(win);
@@ -527,7 +529,7 @@ export default class GlassDock extends Extension {
         const favorites = this.favorites.getFavorites();
         const running = this.system.get_running().filter(a => a.get_windows().some(w =>
             !w.skip_taskbar && !w.customJS_ding?.desktopWindow &&
-            w.get_window_type() === Meta.WindowType.NORMAL));
+            w.get_window_type() === Meta.WindowType.NORMAL && w.get_wm_class() !== WL_CLIPBOARD));
         const launching = [...this.cursor.pending].map(id => this.system.lookup_app(id)).filter(Boolean);
         const items = itemsFor(favorites, [...running, ...this.starting, ...launching],
             this.settings.get_boolean('show-folders'));
@@ -809,7 +811,7 @@ class DockView {
             for (const win of this.owner.watched.keys()) {
                 if (!win.minimized && !win.customJS_ding?.desktopWindow &&
                     win.located_on_workspace(workspace) && win.showing_on_its_workspace() &&
-                    overlaps(win.get_frame_rect(), this.g)) {
+                    overlaps(win.get_frame_rect(), this.g) && win.get_wm_class() !== WL_CLIPBOARD) {
                     covered = true;
                     break;
                 }

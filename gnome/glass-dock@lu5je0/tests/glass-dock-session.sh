@@ -42,6 +42,20 @@ app.connect('activate', () => {
 });
 app.run([]);
 JS
+cat > "$work/clipboard.js" <<'JS'
+// Keep the helper mapped long enough to check both extensions after focus moves.
+imports.gi.versions.Gtk = '4.0';
+const {Gtk, GLib} = imports.gi;
+const id = 'io.github.bugaevc.wl-clipboard';
+GLib.set_prgname(id);
+const app = new Gtk.Application({application_id: id});
+app.connect('activate', () => {
+    const w = new Gtk.ApplicationWindow({application: app, decorated: false, resizable: false,
+        default_width: 1, default_height: 1});
+    w.present();
+});
+app.run([]);
+JS
 cat > "$XDG_DATA_HOME/applications/org.example.Lens.desktop" <<DESKTOP
 [Desktop Entry]
 Type=Application

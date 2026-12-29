@@ -41,12 +41,21 @@ function matchesTrayProcess(window, pid, opening) {
         exe === GLib.file_read_link(`/proc/${window.get_pid()}/exe`);
 }
 
+// wl-copy and wl-paste need keyboard focus on a temporary Wayland surface.
+// Mutter can announce the window before the client supplies its app ID.
+const WL_CLIPBOARD = 'io.github.bugaevc.wl-clipboard';
+
+function isAppWindow(window) {
+    return window.get_window_type() === Meta.WindowType.NORMAL &&
+        window.get_wm_class() !== WL_CLIPBOARD;
+}
+
 function eligible(window) {
     // DING maps its desktop as a regular GTK window before assigning DESKTOP.
     if (window.customJS_ding?.desktopWindow ||
         (window.get_gtk_application_id() === 'com.desktop.ding' && window.title?.startsWith('@!')))
         return false;
-    return window.get_window_type() === Meta.WindowType.NORMAL &&
+    return isAppWindow(window) &&
         !window.skip_taskbar && !window.get_transient_for() &&
         !window.is_above() && window.can_minimize() &&
         (!window.is_on_all_workspaces() ||
@@ -152,8 +161,11 @@ export default class StageManager extends Extension {
         this._history = new SwitchHistory();
         this._history.focus(focusedWindow());
         listen(global.display, 'notify::focus-window', () => {
+            const focus = focusedWindow();
+            if (focus?.get_wm_class() === WL_CLIPBOARD)
+                return;
             this._trayAction = null;
-            this._history.focus(focusedWindow());
+            this._history.focus(focus);
             queue();
         });
         listen(global.display, 'window-demands-attention', (_display, w) => {
@@ -161,7 +173,7 @@ export default class StageManager extends Extension {
                 this._activateTrayWindow(w, false);
         });
         listen(global.display, 'window-created', (_display, w) => {
-            if (w.get_window_type() === Meta.WindowType.NORMAL) {
+            if (isAppWindow(w)) {
                 this._watch(w, true);
                 this._dockAction?.windows.add(w);
                 if (this._trayAction && !this._trayAction.opening && popupGrab()) {
@@ -381,7 +393,7 @@ export default class StageManager extends Extension {
     _watch(w, created = false) {
         if (this._watched.has(w))
             return;
-        const ids = ['notify::fullscreen', 'notify::above', 'notify::on-all-workspaces',
+        const ids = ['notify::fullscreen', 'notify::above', 'notify::on-all-workspaces', 'notify::wm-class',
             'notify::window-type', 'notify::skip-taskbar',
             'workspace-changed', 'position-changed', 'size-changed'].map(signal =>
             w.connect(signal, () => this._queue()));

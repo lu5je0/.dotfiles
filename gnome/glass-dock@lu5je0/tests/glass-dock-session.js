@@ -612,6 +612,32 @@ export default class GlassTest extends Extension {
             check(added && global.display.focus_window === added && !added.minimized &&
                 !win.minimized && parked.every(w => w.minimized),
             'middle click adds only the new Files window to the current stage');
+            const manager = Main.extensionManager.lookup(stageId).stateObj;
+            const stage = manager._views.get(added.get_monitor());
+            const active = stage.model.active;
+            const clipboard = Gio.Subprocess.new(['gjs', GLib.get_home_dir() + '/clipboard.js'], Gio.SubprocessFlags.NONE);
+            try {
+                let helper;
+                for (let i = 0; i < 40 && !helper; i++) {
+                    await sleep(75);
+                    helper = global.get_window_actors().find(a =>
+                        a.meta_window?.get_wm_class() === 'io.github.bugaevc.wl-clipboard')?.meta_window;
+                }
+                check(helper && !helper.skip_taskbar, 'clipboard helper maps as a normal task window');
+                Main.activateWindow(helper);
+                await sleep(300);
+                check(global.display.focus_window === helper && !win.minimized && !added.minimized,
+                    'clipboard access can take focus without parking the foreground stage');
+                Main.activateWindow(added);
+                await sleep(650);
+                const app = Shell.WindowTracker.get_default().get_window_app(helper);
+                check(app && !dock.tiles.has(app.get_id()), 'clipboard helper has no running Dock icon');
+                check(!helper.minimized && !stage.model.groupOf(helper) && !stage.previews.has(helper) &&
+                    stage.model.active === active && parked.every(w => w.minimized),
+                'clipboard helper remains outside the stage and card strip after losing focus');
+            } finally {
+                clipboard.force_exit();
+            }
         } finally {
             Main.extensionManager.disableExtension(stageId);
         }
