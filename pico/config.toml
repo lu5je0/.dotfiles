@@ -11,3 +11,11 @@ local_persistence = false
 when = { host = "undying", screen = "main" }
 font_size = 16
 tab_font_size = 14
+
+[[rules]]
+when = { host = "huskar" }
+font_size = 12.5
+
+[[rules]]
+when = { os = "linux" }
+fallback_font = "Noto Sans CJK SC"
