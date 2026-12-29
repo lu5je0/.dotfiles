@@ -160,6 +160,8 @@ end)
 assert(vim.fn.filereadable(uml_file) == 0)
 vim.cmd.DocumentPreviewStop()
 
+local original_program, original_bin, original_socket = vim.env.TERM_PROGRAM, vim.env.PICO_BIN, vim.env.PICO_LISTEN_ON
+vim.env.TERM_PROGRAM, vim.env.PICO_BIN, vim.env.PICO_LISTEN_ON = 'pico', '/test/pico', '/test/socket'
 local terminal_args
 local terminal_code = 0
 local has = vim.fn.has
@@ -195,6 +197,59 @@ vim.cmd.DocumentPreviewStop()
 wait_for('terminal preview did not close the HTTP listener', function()
   return request(terminal_args[3]).code == 7
 end)
+vim.env.SSH_CONNECTION = nil
+local exepath = vim.fn.exepath
+vim.fn.exepath = function(name)
+  return name == 'terminal-browser' and '/test path/terminal-browser' or exepath(name)
+end
+vim.fn.executable = function(name)
+  return (name == 'terminal-browser' or name == '/test/pico') and 1 or executable(name)
+end
+local terminal_system, runs, cancelled = vim.system, 0, 0
+vim.system = function(args, opts, callback)
+  if args[1] ~= '/test/pico' then
+    return terminal_system(args, opts, callback)
+  end
+  runs = runs + 1
+  terminal_args = args
+  return {
+    kill = function(_, signal)
+      assert(signal == 15)
+      cancelled = cancelled + 1
+      callback { code = 143 }
+    end,
+  }
+end
+vim.cmd('DocumentPreview!')
+wait_for('pico right split was not requested', function()
+  return runs == 1
+end)
+local preview_url = terminal_args[#terminal_args]
+assert(vim.deep_equal(terminal_args, {
+  '/test/pico',
+  'split',
+  'right',
+  '--keep-focus',
+  '--wait',
+  '--',
+  '/test path/terminal-browser',
+  'open',
+  '--no-merge',
+  preview_url,
+}))
+assert(request(preview_url).code == 0)
+vim.cmd('DocumentPreview terminal')
+assert(runs == 1)
+vim.cmd.DocumentPreviewStop()
+assert(cancelled == 1)
+wait_for('pico preview did not close the HTTP listener', function()
+  return request(preview_url).code == 7
+end)
+vim.fn.exepath, vim.system = exepath, terminal_system
+vim.fn.executable = function(name)
+  return name == 'terminal-browser' and 1 or executable(name)
+end
+vim.env.TERM_PROGRAM, vim.env.PICO_BIN, vim.env.PICO_LISTEN_ON = nil, nil, nil
 vim.env.SSH_CONNECTION, vim.env.TERM = ssh_connection, term
 
 local api = vim.api
@@ -277,3 +332,5 @@ end)
 assert(split_attempted and terminal_args[3] == opened)
 assert(printed_link(opened), 'fallback to browser preview must print its URL')
 vim.cmd.DocumentPreviewStop()
+
+vim.env.TERM_PROGRAM, vim.env.PICO_BIN, vim.env.PICO_LISTEN_ON = original_program, original_bin, original_socket

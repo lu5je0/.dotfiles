@@ -17,6 +17,10 @@ local function stop(buf)
   if api.nvim_buf_is_valid(buf) then
     api.nvim_clear_autocmds { group = group, buffer = buf }
   end
+  if session.terminal then
+    -- Closing the waiting CLI's socket disposes only its temporary PTY.
+    pcall(session.terminal.kill, session.terminal, 15)
+  end
   if session.split then
     session.split.close()
   end
@@ -63,6 +67,10 @@ local function open_terminal(session, fallback)
   if sessions[session.buf] ~= session then
     return
   end
+  if session.terminal then
+    return
+  end
+  local pico = (vim.env.TERM_PROGRAM == 'pico' or vim.env.PICO_LISTEN_ON ~= nil) and not vim.env.SSH_CONNECTION
   if vim.fn.executable('terminal-browser') == 0 or (fallback and vim.fn.has('ttyout') == 0) then
     if fallback then
       open_browser(session)
@@ -83,18 +91,47 @@ local function open_terminal(session, fallback)
     end
   end
 
+  local args = { 'terminal-browser', 'open', session.url, '--split', 'right' }
+  if pico then
+    if not vim.env.PICO_LISTEN_ON or not vim.env.PICO_BIN or vim.fn.executable(vim.env.PICO_BIN) == 0 then
+      notify('请在新版 pico 的本地终端中打开预览，旧持久化会话需重新创建')
+      return
+    end
+    -- terminal-browser needs its own graphics-capable PTY. Keep argv intact.
+    args = {
+      vim.env.PICO_BIN,
+      'split',
+      'right',
+      '--keep-focus',
+      '--wait',
+      '--',
+      vim.fn.exepath('terminal-browser'),
+      'open',
+      '--no-merge',
+      session.url,
+    }
+  end
   local ok, result = pcall(
     vim.system,
-    { 'terminal-browser', 'open', session.url, '--split', 'right' },
+    args,
     { text = true },
     vim.schedule_wrap(function(output)
+      if sessions[session.buf] ~= session then
+        return
+      end
+      if pico then
+        session.terminal = nil
+      end
       if output.code ~= 0 then
         local detail = vim.trim(output.stderr or '')
-        failed(detail ~= '' and detail or 'terminal-browser 启动失败')
+        failed(detail ~= '' and detail or ('terminal-browser 已退出（状态 %d）'):format(output.code))
       end
     end)
   )
   if ok then
+    if pico then
+      session.terminal = result
+    end
     session.external = true
   else
     failed(tostring(result))
