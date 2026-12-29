@@ -410,6 +410,16 @@ def run(out, on_close=None):
             return None
 
 
+def set_ime(enabled):
+    """Emit OSC 1337 for the picker pane on both kitty and WezTerm."""
+    value = "MQ==" if enabled else "MA=="
+    seq = f"\x1b]1337;SetUserVar=ime_enabled={value}\x07"
+    if os.environ.get("TMUX"):
+        seq = "\x1bPtmux;" + seq.replace("\x1b", "\x1b\x1b") + "\x1b\\"
+    sys.stdout.write(seq)
+    sys.stdout.flush()
+
+
 def pick(items, on_enter=None, on_exit=None, stream=None, on_close=None):
     """Full picker entry: set raw mode + alt screen, run loop, restore.
 

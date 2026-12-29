@@ -5,6 +5,7 @@ border = true
 safe_area = { top = 0, right = 0, bottom = 0, left = 0 }
 step_resize = true
 local_persistence = false
+vsync = true
 
 # 按屏幕单独调节时，取消下一段的注释。内置屏用 main，外接屏用 external。
 [[rules]]

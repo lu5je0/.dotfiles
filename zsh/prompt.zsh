@@ -104,6 +104,10 @@ _prompt_layout() {
 
 _prompt_preexec() {
   _prompt_started=$EPOCHREALTIME
+  # pico ssh already installs a preexec hook in its remote Zsh.
+  if [[ $TERM == xterm-pico && -z $functions[_pico_ssh_command] ]]; then
+    builtin print -rn -- $'\e]2;'"${(V)1}"$'\a'
+  fi
 }
 
 _prompt_precmd() {

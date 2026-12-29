@@ -8,7 +8,6 @@
 import argparse
 import array
 import atexit
-import base64
 import errno
 import fcntl
 import hashlib
@@ -1173,34 +1172,10 @@ def do_unmount(cfg, override=None):
     die(f"卸载失败，请关闭占用 {target} 的程序或检查卸载权限")
 
 
-# ── kitty IME 闸门 ────────────────────────────────────────────
-# 这个 kitty fork 支持按 window 彻底旁路输入法（见 fork 的 AGENTS.md
-# 「特性：按 window 彻底禁用输入法」）：
-#
-#   OSC 1337 ; SetUserVar=tui-bridge=<base64 of {"id":1,"module":"ime",
-#                                             "method":"normal"|"insert","params":{}}> BEL
-#
-# `normal` 关闸（IME 完全收不到按键，无候选窗、无 preedit），`insert` 开闸。
-# 字节与 nvim 的 osc backend、zsh 的 vi-im-switch 完全一致，kitty 在 C 层
-# （vt-parser.c）直接识别，不经过任何子进程。
-#
-# 关键约束：kitty 是**旁路** IME 而不是切输入源，留着关闸状态出去，用户手动
-# 切输入源也救不回来（逃生阀是 kitty.conf 里的 `ctrl+b>i enable_ime`）。
-# 所以每条退出路径都必须开闸：正常退出、异常、SIGTERM/SIGHUP/SIGQUIT，
-# 以及 Ctrl-Z 挂起期间。
-#
-# q-restic 全程只做导航、不需要输入法，关闸后 j/k/g/G 也不会被输入法吃掉。
-
+# OSC 1337 SetUserVar. Always release the gate on exit and suspend.
 IME_OSC = {
-    method: "\x1b]1337;SetUserVar=tui-bridge="
-    + base64.b64encode(
-        json.dumps(
-            {"id": 1, "module": "ime", "method": method, "params": {}},
-            separators=(",", ":"),
-        ).encode()
-    ).decode()
-    + "\x07"
-    for method in ("normal", "insert")
+    "normal": "\x1b]1337;SetUserVar=ime_enabled=MA==\x07",
+    "insert": "\x1b]1337;SetUserVar=ime_enabled=MQ==\x07",
 }
 
 
@@ -1212,13 +1187,11 @@ def tmux_wrap(osc):
     return "\x1bPtmux;" + osc.replace("\x1b", "\x1b\x1b") + "\x1b\\"
 
 
-def terminal_is_kitty():
-    """是否在会认这个 OSC 的 kitty 窗口里。
-
-    只认 xterm-kitty，避免往其它终端乱写私有序列。tmux 会把 TERM 改成自己的
-    terminfo，所以要问 tmux 客户端真实的终端名（与 nvim 的 is_kitty() 同一套判断）。
-    """
-    if os.environ.get("TERM") == "xterm-kitty":
+def terminal_supports_ime():
+    """Only target terminals configured for ime_enabled."""
+    names = ("xterm-kitty", "xterm-pico")
+    if (os.environ.get("TERM") in names or os.environ.get("TERM_PROGRAM") == "WezTerm"
+            or os.environ.get("WEZTERM_PANE")):
         return True
     if not os.environ.get("TMUX"):
         return False
@@ -1234,18 +1207,18 @@ def terminal_is_kitty():
         )
     except (OSError, subprocess.SubprocessError):
         return False
-    return result.stdout.strip() == "xterm-kitty"
+    return result.stdout.strip() in names
 
 
-class KittyIMEGate:
-    """进入 TUI 时关掉 kitty 的 IME 闸门，退出时开闸。
+class TerminalIMEGate:
+    """进入 TUI 时关掉终端的 IME 闸门，退出时开闸。
 
     "退出"含正常退出、抛异常、收到终止信号与 Ctrl-Z 挂起，因为关着闸出去
     用户就再也打不出中文了。所有路径都幂等，重复调用安全。
     """
 
     def __init__(self, enabled=True):
-        self.supported = bool(enabled) and terminal_is_kitty()
+        self.supported = bool(enabled) and terminal_supports_ime()
         self.armed = False          # 闸门当前是否由我们关着
         # Q_RESTIC_IME_DEBUG=<file> 时把每次开关记一笔，方便验证退出路径
         self.log_path = os.environ.get("Q_RESTIC_IME_DEBUG")
@@ -2425,7 +2398,7 @@ def main():
     if not sys.stdin.isatty():
         parser.print_help()
         return 1
-    gate = KittyIMEGate()
+    gate = TerminalIMEGate()
     gate.install()
     try:
         gate.disable()

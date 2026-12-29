@@ -77,22 +77,17 @@
 - **版本 diff 交给 Neovim 展示**：restic stdout 直接写临时 `.diff` 文件，以只读、不可修改的
   diff buffer 打开 `nvim`，不在 TUI 中自行渲染。退出编辑器后清理临时文件并恢复 TUI；
   restic 或编辑器失败时在普通屏等待按键，错误不能被备用屏盖掉。
-- **kitty IME 闸门**：进入 TUI 时发送 `OSC 1337;SetUserVar=tui-bridge=<base64>`（`method=normal`）禁用 IME，离开时恢复。
+- **终端输入法**：进入 TUI 发 `OSC 1337;SetUserVar=ime_enabled=MA==`，离开时用 `MQ==` 恢复。
   kitty 在此执行 IME bypass，不切换输入源；未恢复时切换输入源也不会启用 IME。
-  `KittyIMEGate` 覆盖以下路径：
+  `TerminalIMEGate` 覆盖以下路径：
   正常退出/异常（`main()` 的 `finally` + `atexit`）、`SIGTERM`/`SIGHUP`/`SIGQUIT`、
   `SIGTSTP` 挂起（挂起期间 shell 要能用，`SIGCONT` 后重新关闸）。
   修改入口与退出流程时保留这些恢复路径。
-- **IME 协议字节一致性**：`zsh/vi-im-switch.zsh`、nvim 的 `ext/ime/osc/backend.lua`、
-  `kitty/tabpick.py`、`wezterm/tabpick.py` 使用相同的 base64 序列，kitty 在 `vt-parser.c` 中直接匹配。
-  规则见 kitty fork 的
-  `AGENTS.md`「特性：按 window 彻底禁用输入法」。
+- **IME 报文一致性**：Zsh、Neovim、两个 tabpick 和 q-clash 使用同一对 ASCII 值 `0` / `1` 的 Base64 编码，以 BEL 结尾。
 - **恢复 TUI 时重发闸门**：子进程可能修改 IME 状态；`Terminal.resume()` 调用 `reassert()` 强制重发。
   `disable()` 在 `armed` 为真时不发送，不能用于此恢复路径。
-- **只往 `xterm-kitty` 发**：`terminal_is_kitty()` 在 tmux 内查询
-  `tmux display-message -p '#{client_termname}'`（tmux 会改写 `TERM`）。tmux 会吞掉这个 OSC，
-  所以 `TMUX` 存在时要用 DCS passthrough 包一层（内层 ESC 加倍），依赖 tmux 的
-  `allow-passthrough on`。
+- **宿主范围**：`terminal_supports_ime()` 识别 Kitty、Pico 和 WezTerm，tmux 内可查询客户端 TERM。
+  在 tmux 中使用 DCS passthrough，内层 ESC 加倍，需要启用 `allow-passthrough on`。
 
 - **启动路径不能阻塞**：首屏先绘制，版本列表由 `start_load()` 后台加载，靠 `select` 超时重绘。
   `restic stats` 需要遍历仓库，不在首屏同步调用。版本数据量取 `snapshots --json` 的 summary；版本列表底部的
@@ -164,7 +159,7 @@ restic 原生还有「桶装不满时额外保留最老的那个」的兜底；q
   （`XDG_CONFIG_HOME=<临时目录>` 指向一个本地仓库，不要拿真仓库试）。
 - 改 TUI：使用 `pty.fork()` 启动子进程、写入按键并读取输出，验证真实终端交互。
 - 改 IME 闸门：`Q_RESTIC_IME_DEBUG=<file>` 记录开关与 `armed` 状态。测试覆盖正常退出、`SIGTERM`、
-  `SIGTSTP`+`SIGCONT` 与非 kitty 终端；`TERM=xterm-256color` 时不发送闸门序列。
+  `SIGTSTP`+`SIGCONT` 与未识别终端。只有 `TERM=xterm-256color` 且无宿主标记时不发。
   tmux 包装测试同时设置 `TMUX` 与 `TERM=xterm-kitty`，检查 `\ePtmux;`。
   在独立 pty 中测试，避免转义序列修改当前终端的 IME 状态。
 - 测试使用临时仓库，结束时回收子进程、挂载与残留锁；导航测试设置模拟 EDITOR，避免启动真实编辑器。

@@ -1,14 +1,14 @@
-if [[ -n $WSL_DISTRO_NAME ]]; then
+if [[ -n $WSL_DISTRO_NAME && -z $WEZTERM_PANE && $TERM_PROGRAM != WezTerm && $TERM != (xterm-kitty|xterm-pico) ]]; then
   function disable_ime_cmd {
     "/mnt/d/bin/toDisableIME.exe"
   }
   function enable_ime_cmd {
     "/mnt/d/bin/toDisableIME.exe"
   }
-# elif [[ $UNAME_INFO =~ "Darwin" ]]; then
 else
-  _ime_osc_normal=$'\033]1337;SetUserVar=tui-bridge=eyJpZCI6MSwibW9kdWxlIjoiaW1lIiwibWV0aG9kIjoibm9ybWFsIiwicGFyYW1zIjp7fX0=\007'
-  _ime_osc_insert=$'\033]1337;SetUserVar=tui-bridge=eyJpZCI6MSwibW9kdWxlIjoiaW1lIiwibWV0aG9kIjoiaW5zZXJ0IiwicGFyYW1zIjp7fX0=\007'
+  # Standard Base64 for ASCII 0 (pause) and 1 (allow).
+  _ime_osc_normal=$'\033]1337;SetUserVar=ime_enabled=MA==\007'
+  _ime_osc_insert=$'\033]1337;SetUserVar=ime_enabled=MQ==\007'
 
   # tmux consumes OSC 1337 instead of forwarding it, so inside tmux the escape has
   # to travel in a DCS passthrough wrapper with every inner ESC doubled. Requires

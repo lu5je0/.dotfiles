@@ -198,6 +198,7 @@ wait_for('terminal preview did not close the HTTP listener', function()
   return request(terminal_args[3]).code == 7
 end)
 vim.env.SSH_CONNECTION = nil
+vim.env.TERM, vim.env.TERM_PROGRAM = 'xterm-pico', nil
 local exepath = vim.fn.exepath
 vim.fn.exepath = function(name)
   return name == 'terminal-browser' and '/test path/terminal-browser' or exepath(name)

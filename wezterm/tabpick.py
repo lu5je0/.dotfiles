@@ -27,11 +27,6 @@ def set_user_var(name, value):
     sys.stdout.flush()
 
 
-def ime(method):
-    req = json.dumps({"id": 1, "module": "ime", "method": method, "params": {}})
-    set_user_var("tui-bridge", req)
-
-
 def close_tab(item):
     set_user_var("tabpick_close", item["active_pane_id"])
 
@@ -48,8 +43,8 @@ def main():
 
     target = tabpick_core.pick(
         items,
-        on_enter=lambda: ime("normal"),
-        on_exit=lambda: ime("insert"),
+        on_enter=lambda: tabpick_core.set_ime(False),
+        on_exit=lambda: tabpick_core.set_ime(True),
         on_close=close_tab,
     )
 

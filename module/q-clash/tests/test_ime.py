@@ -11,8 +11,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from q_clash import app, ui
 
 
-NORMAL = b"\x1b]1337;SetUserVar=tui-bridge=eyJpZCI6MSwibW9kdWxlIjoiaW1lIiwibWV0aG9kIjoibm9ybWFsIiwicGFyYW1zIjp7fX0=\x07"
-INSERT = b"\x1b]1337;SetUserVar=tui-bridge=eyJpZCI6MSwibW9kdWxlIjoiaW1lIiwibWV0aG9kIjoiaW5zZXJ0IiwicGFyYW1zIjp7fX0=\x07"
+NORMAL = b"\x1b]1337;SetUserVar=ime_enabled=MA==\x07"
+INSERT = b"\x1b]1337;SetUserVar=ime_enabled=MQ==\x07"
 
 
 @patch.dict(os.environ, {"TMUX": ""})

@@ -339,14 +339,14 @@ def main():
             return 1
     parser = argparse.ArgumentParser(description='读取剪贴板或文件，输出路径，并显示文件类型。')
     parser.add_argument('--wrap', nargs=argparse.REMAINDER, help='作为首个参数包装交互命令，上报 OSC 7501 并接收 OSC 5522 粘贴事件')
-    parser.add_argument('--pico', action='store_true', help='未传递 TERM_PROGRAM 时显式使用 pico')
+    parser.add_argument('--pico', action='store_true', help='显式指定 pico 文件接收方式')
     parser.add_argument('--drop', action='store_true', help='pico 用 rz 选择文件，Kitty 接收拖入的文件或目录')
     parser.add_argument('files', nargs='*', type=Path, metavar='FILE', help='指定文件时直接使用这些文件')
     args = parser.parse_args()
     if args.wrap is not None:
         parser.error('用法：ssh-paste --wrap COMMAND [ARGS...]')
     in_ssh = any(os.environ.get(key) for key in ('SSH_CONNECTION', 'SSH_CLIENT', 'SSH_TTY'))
-    pico = args.pico or os.environ.get('TERM_PROGRAM') == 'pico'
+    pico = args.pico or os.environ.get('TERM') == 'xterm-pico'
     if args.drop and args.files:
         parser.error('--drop 与文件参数不能同时使用')
 

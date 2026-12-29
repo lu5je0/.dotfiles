@@ -70,7 +70,7 @@ local function open_terminal(session, fallback)
   if session.terminal then
     return
   end
-  local pico = (vim.env.TERM_PROGRAM == 'pico' or vim.env.PICO_LISTEN_ON ~= nil) and not vim.env.SSH_CONNECTION
+  local pico = vim.env.TERM == 'xterm-pico' and not vim.env.SSH_CONNECTION
   if vim.fn.executable('terminal-browser') == 0 or (fallback and vim.fn.has('ttyout') == 0) then
     if fallback then
       open_browser(session)

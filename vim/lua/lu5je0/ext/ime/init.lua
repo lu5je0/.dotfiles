@@ -25,7 +25,9 @@ local function toggle_save_last_ime()
 end
 
 local function select_backend_module()
-  if vim.env.TERM_PROGRAM == 'pico' or vim.env.TERM == 'xterm-kitty' then
+  local term, program = vim.env.TERM, vim.env.TERM_PROGRAM
+  if program == 'WezTerm' or term == 'xterm-kitty' or term == 'xterm-pico'
+    or vim.env.WEZTERM_PANE or vim.env.TMUX then
     return 'lu5je0.ext.ime.osc.backend'
   end
   if vim.fn.has('wsl') == 1 then
@@ -82,7 +84,7 @@ local function sync()
 end
 
 -- Exit bypasses throttling, then prevents late mode/focus/ready callbacks from
--- restoring a non-ASCII source while the detached switch is running.
+-- changing the mode after handing the terminal back to the shell.
 local function exit_now(suspend)
   if not state.backend then return end
   if suspend then

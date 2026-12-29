@@ -5,6 +5,8 @@ local prefix = 'lu5je0.ext.'
 local original_has, original_uis = vim.fn.has, vim.api.nvim_list_uis
 local original_send, original_jobstart = vim.api.nvim_ui_send, vim.fn.jobstart
 local original_term, original_ssh, original_tmux = vim.env.TERM, vim.env.SSH_TTY, vim.env.TMUX
+local original_program, original_pane = vim.env.TERM_PROGRAM, vim.env.WEZTERM_PANE
+vim.env.TERM_PROGRAM, vim.env.WEZTERM_PANE = nil, nil
 -- Force the standalone path, independent of the host operating system.
 vim.env.XDG_RUNTIME_DIR, vim.env.HOME = nil, nil
 local platform = 'mac'
@@ -56,25 +58,35 @@ package.loaded[prefix .. 'tui-bridge.installer'] = {
 vim.api.nvim_ui_send = function(data) escapes[#escapes + 1] = data end
 backend.on_exit = function() local_exits = local_exits + 1 end
 package.loaded[prefix .. 'tui-bridge.ext.im'] = { ascii_now = backend.on_exit }
-local function osc_exit(term, ssh, tmux)
-  vim.env.TERM, vim.env.SSH_TTY, vim.env.TMUX = term, ssh, tmux
+local function check_osc(term, program, ssh, tmux)
+  vim.env.TERM, vim.env.TERM_PROGRAM, vim.env.SSH_TTY, vim.env.TMUX = term, program, ssh, tmux
   package.loaded[prefix .. 'ime.osc.backend'] = nil
-  require(prefix .. 'ime.osc.backend').setup().on_exit()
-  local data = escapes[#escapes]
-  local payload = data:match('tui%-bridge=([^\7]+)')
-  return vim.json.decode(vim.base64.decode(payload)).method, data
+  local osc = require(prefix .. 'ime.osc.backend').setup()
+  local start = #escapes
+  osc.normal()
+  osc.insert()
+  osc.ascii_mode()
+  osc.on_exit()
+  assert(#escapes == start + 4)
+  for i, value in ipairs({ 'MA==', 'MQ==', 'MA==', 'MQ==' }) do
+    local msg = '\27]1337;SetUserVar=ime_enabled=' .. value .. '\7'
+    if tmux then msg = '\27Ptmux;\27' .. msg .. '\27\\' end
+    assert(escapes[start + i] == msg, term .. ' message ' .. i)
+  end
 end
-assert(osc_exit('xterm-256color', '/dev/pts/1') == 'normal')
-assert(local_exits == 0 and preparations == 0, 'SSH must only switch on the host')
-local method, wrapped = osc_exit('xterm-256color', '/dev/pts/1', 'tmux')
-assert(method == 'normal' and wrapped:sub(1, 7) == '\27Ptmux;')
-assert(osc_exit('xterm-kitty') == 'insert' and local_exits == 1)
+check_osc('xterm-256color', nil, '/dev/pts/1')
+check_osc('tmux-256color', 'tmux', '/dev/pts/1', 'tmux')
+check_osc('xterm-pico')
+check_osc('xterm-pico', nil, '/dev/pts/1')
+check_osc('xterm-256color', 'WezTerm')
+assert(local_exits == 0 and preparations == 0)
+check_osc('xterm-kitty')
 platform = 'linux'
-assert(osc_exit('xterm-kitty') == 'insert' and local_exits == 2)
-assert(osc_exit('xterm-kitty', '/dev/pts/1') == 'insert' and local_exits == 2)
-assert(preparations == 2, 'only local kitty setup should prepare the helper')
-print('PASS OSC host, tmux, local kitty macOS/Linux, and SSH kitty routing')
-
+check_osc('xterm-kitty')
+check_osc('xterm-kitty', nil, '/dev/pts/1')
+assert(local_exits == 2 and preparations == 2, 'only local kitty uses the exit helper')
+print('PASS ime_enabled, exit, tmux, pico, WezTerm, local/SSH kitty')
+vim.env.TERM_PROGRAM, vim.env.WEZTERM_PANE = original_program, original_pane
 vim.fn.has, vim.api.nvim_list_uis = original_has, original_uis
 vim.api.nvim_ui_send = original_send
 vim.env.TERM, vim.env.SSH_TTY, vim.env.TMUX = original_term, original_ssh, original_tmux

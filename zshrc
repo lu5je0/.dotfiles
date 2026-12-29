@@ -357,8 +357,8 @@ if [[ ! -f ~/.ohmyenv ]]; then
 fi
 source ~/.ohmyenv
 
-# pico SSH sessions may lose TERM_PROGRAM when sshd filters SendEnv.
-if [[ -n $SSH_TTY && ( $TERM_PROGRAM == pico || ( -z $TERM_PROGRAM && $TERM == xterm-256color ) ) ]]; then
+# Only enable Pico-specific SSH integration on its own PTY type.
+if [[ -n $SSH_TTY && $TERM == xterm-pico ]]; then
   function codex() {
     if [[ -t 0 && -t 1 ]]; then
       case "$1" in

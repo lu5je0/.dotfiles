@@ -505,7 +505,7 @@ wezterm.on('format-tab-title', function(tab, tabs, panes, config, hover, max_wid
 end)
 
 local tui_bridge_path = (function()
-  if is_mac then
+  if is_mac or is_linux then
     for directory in ((os.getenv('PATH') or '') .. ':/run/current-system/sw/bin'):gmatch('[^:]+') do
       local candidate = directory .. '/tui-bridge'
       local binary = io.open(candidate, 'rb')
@@ -520,7 +520,7 @@ local tui_bridge_path = (function()
     return nil
   end
 
-  if is_mac or is_win then
+  if is_mac or is_linux or is_win then
     return home .. "/.local/bin/tui-bridge"
   end
 end)()
@@ -562,6 +562,72 @@ local function tui_bridge_ready()
   return tui_bridge_verified
 end
 
+-- Accept only the two decoded OSC values. The helper's private JSON
+-- interface never receives a command or parameters from terminal output.
+local function apply_ime(id, enabled)
+  if not tui_bridge_path or not tui_bridge_ready() then return false end
+  local method = enabled and 'insert' or 'normal'
+  local request = '{"id":1,"module":"ime","method":"' .. method .. '","params":{}}'
+  if is_mac then
+    -- Keep the restore state on the same connection as the disable request.
+    local pipe = tui_bridge_pipes[id]
+    if not pipe then
+      for key, old in pairs(tui_bridge_pipes) do
+        local found, target = pcall(wezterm.mux.get_pane, key)
+        if not found or not target then
+          old:close()
+          tui_bridge_pipes[key] = nil
+        end
+      end
+      if not wezterm.run_child_process { tui_bridge_path, '--ensure' } then return false end
+      pipe = io.popen('exec /usr/bin/nc -U "$HOME/.local/state/tui-bridge/socket" >/dev/null', 'w')
+      if not pipe then return false end
+      tui_bridge_pipes[id] = pipe
+    end
+    if pipe:write(request .. '\n') and pipe:flush() then return true end
+    pipe:close()
+    tui_bridge_pipes[id] = nil
+    return false
+  end
+
+  -- On Windows and Linux, ime.normal reports the previous input state.
+  if enabled then
+    local restore = tui_bridge_ime_saved[id]
+    if not restore then return false end
+    request = wezterm.json_encode { id = 1, module = 'ime', method = 'insert', params = { restore = restore } }
+  end
+  local ok, stdout = wezterm.run_child_process { tui_bridge_path, '-j', request }
+  if not ok then return false end
+  local parsed, resp = pcall(wezterm.json_parse, stdout)
+  if not parsed or type(resp) ~= 'table' or not resp.ok then return false end
+  if enabled then
+    tui_bridge_ime_saved[id] = nil
+  else
+    local state = resp.result and resp.result.state
+    if state ~= 'ascii' and state ~= 'ime' then return false end
+    tui_bridge_ime_saved[id] = state
+  end
+  return true
+end
+
+-- The input source is shared. Release the previous pane before applying
+-- another pane's policy. A duplicate request must not replace saved state.
+local suspended_by
+local function sync_ime(window, pane)
+  if not pane or not window:is_focused() then return end
+  local value = pane:get_user_vars().ime_enabled
+  local id = pane:pane_id()
+  if suspended_by == id and value ~= '1' then return end
+  if suspended_by then
+    if not apply_ime(suspended_by, true) then return end
+    suspended_by = nil
+  end
+  if value == '0' and apply_ime(id, false) then suspended_by = id end
+end
+
+wezterm.on('window-focus-changed', sync_ime)
+wezterm.on('update-status', sync_ime)
+
 wezterm.on('user-var-changed', function(window, pane, name, value)
   if name == 'tabpick_close' then
     -- kill the tab that owns the given pane, keep the picker running
@@ -583,63 +649,9 @@ wezterm.on('user-var-changed', function(window, pane, name, value)
     end
     return
   end
-  if not tui_bridge_path then
-    return
-  end
-  if name == 'tui-bridge' then
-    if not tui_bridge_ready() then return end
-    if is_mac then
-      -- WezTerm Lua has no Unix socket API. nc only forwards IME commands.
-      -- Give each pane its own connection so restore state stays local.
-      local ok, req = pcall(wezterm.json_parse, value)
-      if not ok or type(req) ~= 'table' or req.module ~= 'ime'
-          or (req.method ~= 'normal' and req.method ~= 'insert') then return end
-      local id = pane:pane_id()
-      local pipe = tui_bridge_pipes[id]
-      if not pipe then
-        for key, old in pairs(tui_bridge_pipes) do
-          local found, target = pcall(wezterm.mux.get_pane, key)
-          if not found or not target then
-            old:close()
-            tui_bridge_pipes[key] = nil
-          end
-        end
-        if not wezterm.run_child_process { tui_bridge_path, '--ensure' } then return end
-        pipe = io.popen('exec /usr/bin/nc -U "$HOME/.local/state/tui-bridge/socket" >/dev/null', 'w')
-        tui_bridge_pipes[id] = pipe
-      end
-      local line = '{"id":1,"module":"ime","method":"' .. req.method .. '","params":{}}\n'
-      if pipe and not (pipe:write(line) and pipe:flush()) then
-        pipe:close()
-        tui_bridge_pipes[id] = nil
-      end
-    elseif is_win then
-      -- Single-shot `-j` per OSC (no console flash, unlike io.popen). The
-      -- per-process saved state is lost between calls, so we hold it here in
-      -- the long-lived WezTerm Lua process, keyed by pane so SSH sessions
-      -- don't clobber each other.
-      local ok_req, req = pcall(wezterm.json_parse, value)
-      local pane_id = pane and pane:pane_id() or 0
-      if ok_req and type(req) == 'table' and req.module == 'ime' and req.method == 'normal' then
-        local ok, stdout = wezterm.run_child_process { tui_bridge_path, '-j', value }
-        if ok and stdout then
-          local ok_resp, resp = pcall(wezterm.json_parse, stdout)
-          if ok_resp and type(resp) == 'table' and resp.ok and resp.result and resp.result.state then
-            tui_bridge_ime_saved[pane_id] = resp.result.state
-          end
-        end
-      elseif ok_req and type(req) == 'table' and req.module == 'ime' and req.method == 'insert' then
-        local restore = tui_bridge_ime_saved[pane_id]
-        if restore then
-          req.params = req.params or {}
-          req.params.restore = restore
-          value = wezterm.json_encode(req)
-        end
-        wezterm.run_child_process { tui_bridge_path, '-j', value }
-      else
-        wezterm.run_child_process { tui_bridge_path, '-j', value }
-      end
-    end
+  if name == 'ime_enabled' and (value == '0' or value == '1') then
+    local active = window:active_pane()
+    if active and active:pane_id() == pane:pane_id() then sync_ime(window, active) end
   end
 end)
 

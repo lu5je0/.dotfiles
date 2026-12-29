@@ -1,36 +1,18 @@
--- OSC backend: proxies IME operations over OSC 1337 SetUserVar escapes using
--- the tui-bridge message format. Works with any host that understands it:
--- the local tui-bridge daemon (including over ssh, since the escape travels on
--- the pty), and kitty, which handles the same message natively and hard-disables
--- its own IME per window.
+-- OSC 1337 SetUserVar carries one ASCII digit, encoded once as Base64.
 local M = {}
+local osc = {
+  normal = '\27]1337;SetUserVar=ime_enabled=MA==\7',
+  insert = '\27]1337;SetUserVar=ime_enabled=MQ==\7',
+}
 
--- Queue escapes with the TUI renderer so they cannot interleave with a partial
--- screen update. This is the same path Neovim's built-in OSC 52 backend uses.
-local function write(osc)
-  vim.api.nvim_ui_send(osc)
+-- tmux requires allow-passthrough and doubled ESC bytes inside DCS.
+if vim.env.TMUX and vim.env.TMUX ~= '' then
+  for mode, seq in pairs(osc) do
+    osc[mode] = '\27Ptmux;' .. seq:gsub('\27', '\27\27') .. '\27\\'
+  end
 end
 
--- tmux consumes OSC 1337 instead of forwarding it, so inside tmux the escape has
--- to travel in a DCS passthrough wrapper with every inner ESC doubled. Requires
--- `set -g allow-passthrough on` (tmux/tmux.conf).
-local function tmux_wrap(osc)
-  return '\27Ptmux;' .. (osc:gsub('\27', '\27\27')) .. '\27\\'
-end
-
--- There are only ever two payloads, so encode them once instead of formatting
--- and base64-ing the same strings on every mode change.
-local OSC = {}
-for _, method in ipairs { 'normal', 'insert' } do
-  local payload = string.format('{"id":1,"module":"ime","method":"%s","params":{}}', method)
-  local osc = string.format('\27]1337;SetUserVar=tui-bridge=%s\7', require('lu5je0.ext.base64').encode(payload))
-  OSC[method] = vim.env.TMUX and tmux_wrap(osc) or osc
-end
-
--- Read once: an env var cannot change mid-session, and vim.env goes through a
--- metatable that costs more than the write itself.
 local debug_log = vim.env.IME_DEBUG_LOG
-
 local function send(method)
   if debug_log then
     local f = io.open(debug_log, 'a')
@@ -39,43 +21,31 @@ local function send(method)
       f:close()
     end
   end
-  write(OSC[method])
+  -- Queue with the TUI renderer so a partial redraw cannot split the OSC.
+  vim.api.nvim_ui_send(osc[method])
 end
 
-M.insert = function()
+function M.insert()
   send('insert')
 end
 
-M.normal = function()
+function M.normal()
   send('normal')
 end
 
-M.ascii_mode = function()
-  M.normal()
-end
+M.ascii_mode = M.normal
 
--- Most hosts switch the input source through OSC. Kitty instead uses OSC to
--- bypass IME, so it needs insert to undo that bypass, followed by a
--- local backend request to switch the actual input source to English.
-M.on_exit = function()
-  if vim.env.TERM ~= 'xterm-kitty' or vim.env.TERM_PROGRAM ~= 'pico' then
-    -- The host executes the request, including over SSH. Restoring insert here
-    -- would bring back the saved Chinese input source in WezTerm.
-    M.normal()
-    return
-  end
+-- Local kitty also requests English from the host helper on editor exit.
+-- Releasing the pane's IME is independent of that input-source preference.
+local local_kitty = vim.env.TERM == 'xterm-kitty' and not vim.env.SSH_TTY
+
+function M.on_exit()
   M.insert()
-  -- over ssh the helper binary lives on the other machine
-  if vim.env.SSH_TTY then
-    return
-  end
-  require('lu5je0.ext.tui-bridge.ext.im').ascii_now()
+  if local_kitty then require('lu5je0.ext.tui-bridge.ext.im').ascii_now() end
 end
 
-M.setup = function()
-  if vim.env.TERM == 'xterm-kitty' and not vim.env.SSH_TTY then
-    require('lu5je0.ext.tui-bridge.tui-bridge').prepare_exit()
-  end
+function M.setup()
+  if local_kitty then require('lu5je0.ext.tui-bridge.tui-bridge').prepare_exit() end
   return M
 end
 
