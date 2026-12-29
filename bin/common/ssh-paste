@@ -2,10 +2,12 @@
 """Save clipboard contents or transfer files and print their paths."""
 
 import argparse
+import base64
 import json
 import mimetypes
 import os
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import sys
@@ -115,7 +117,22 @@ def read_clipboard(directory, in_ssh):
     return [path]
 
 
-def receive_drop(directory):
+def receive_pico_file(directory):
+    # Keep the wire traffic off stdout, even inside $(ssh-paste --drop).
+    if not shutil.which('rz'):
+        raise ValueError('接收文件需要在远端安装 lrzsz')
+    with open('/dev/tty', 'r+b', buffering=0) as terminal:
+        subprocess.run(['rz', '-R', '-p', '-q', '-b'], cwd=directory, stdin=terminal,
+                       stdout=terminal, stderr=terminal, check=True)
+    paths = sorted(directory.iterdir())
+    if any(p.is_symlink() or not p.is_file() for p in paths):
+        raise ValueError('pico 仅支持接收普通文件')
+    return paths
+
+
+def receive_drop(directory, pico):
+    if pico:
+        return receive_pico_file(directory)
     subprocess.run([
         'kitten', 'dnd', '--drop-dest', str(directory), '--drop-anywhere', 'copy',
         '--copy-mode', 'independent', '--drop', 'text/plain', '--exit-on', 'drop-finish,esc-key',
@@ -153,12 +170,183 @@ def copy_paths(paths, in_ssh):
         print('ssh-paste: 请手动复制输出的路径。', file=sys.stderr)
 
 
+def write_all(fd, data):
+    view = memoryview(data)
+    while view:
+        view = view[os.write(fd, view):]
+
+
+def paste_image(master, root):
+    # kitten negotiates OSC 5522 MIME types, converting raster formats to PNG.
+    # Keep the child's output off the wire until the terminal finishes replying.
+    directory = Path(tempfile.mkdtemp(dir=root))
+    path = directory / 'clipboard.png'
+    try:
+        subprocess.run(['kitten', 'clipboard', '-g', str(path)], check=True,
+                       stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, timeout=60)
+        with path.open('rb') as image:
+            if not image.read(8) == b'\x89PNG\r\n\x1a\n':
+                raise ValueError('未收到 PNG 图片')
+        write_all(master, b'\x1b[200~' + os.fsencode(path) + b'\x1b[201~')
+    except (ValueError, OSError, subprocess.SubprocessError) as error:
+        shutil.rmtree(directory, ignore_errors=True)
+        if isinstance(error, subprocess.CalledProcessError):
+            error = '无法获取图片，请检查剪贴板和终端的 OSC 5522 支持'
+        print(f'\r\nssh-paste: {error}\r', file=sys.stderr)
+
+
+# libghostty emits an unsolicited OSC 5522 read of MIME ".". Only consume a
+# complete paste event with the same one-time password on all three packets.
+# Every other key (including Ctrl+V) belongs to the foreground program.
+PASTE_START = b'\x1b]5522;type=read:status=OK:pw='
+PASTE_EVENT = re.compile(
+    re.escape(PASTE_START) + rb'([a-zA-Z0-9+/=]{1,128})\x1b\\'
+    rb'\x1b\]5522;type=read:status=DATA:mime=Lg==:pw=\1;([a-zA-Z0-9+/=]+)\x1b\\'
+    rb'\x1b\]5522;type=read:status=DONE:pw=\1\x1b\\'
+)
+
+
+def forward_input(master, root, data):
+    while data:
+        start = data.find(PASTE_START)
+        if start < 0:
+            # Keep a possible partial header across SSH reads.
+            start = data.rfind(b'\x1b', -len(PASTE_START))
+            if start < 0 or not PASTE_START.startswith(data[start:]):
+                write_all(master, data)
+                return b''
+            write_all(master, data[:start])
+            return data[start:]
+        write_all(master, data[:start])
+        data = data[start:]
+        event = PASTE_EVENT.match(data)
+        if not event:
+            if len(data) < 8192 and data.count(b'\x1b\\') < 3:
+                return data
+            write_all(master, data[:1])
+            data = data[1:]
+            continue
+        data = data[event.end():]
+        try:
+            types = base64.b64decode(event[2], validate=True).split()
+            if any(t.startswith(b'image/') for t in types):
+                paste_image(master, root)
+            elif b'text/plain' in types:
+                text = subprocess.run(
+                    ['kitten', 'clipboard', '-g', '-m', 'text/plain', '/dev/stdout'],
+                    stdout=subprocess.PIPE, check=True, timeout=30,
+                ).stdout
+                write_all(master, b'\x1b[200~' + text.replace(b'\x1b', b'') + b'\x1b[201~')
+            else:
+                raise ValueError('剪贴板没有可粘贴的文本或图片')
+        except (ValueError, OSError, subprocess.SubprocessError) as error:
+            print(f'\r\nssh-paste: {error}\r', file=sys.stderr)
+    return b''
+
+
+def run_wrapped(args):
+    # OSC 7501 announces the program. OSC 5522 carries paste events and data.
+    app = os.path.basename(args[0])
+    if not re.fullmatch(r'[a-zA-Z0-9_.+-]{1,64}', app):
+        raise ValueError('命令名不能用作 OSC 7501 app')
+    if not os.isatty(0) or not os.isatty(1):
+        raise ValueError('--wrap 需要交互式终端')
+    if not shutil.which(args[0]):
+        raise ValueError(f'找不到命令 {args[0]}')
+
+    import errno
+    import fcntl
+    import pty
+    import select
+    import signal
+    import termios
+    import tty
+    import time
+
+    def size():
+        return fcntl.ioctl(0, termios.TIOCGWINSZ, bytes(8))
+
+    def stop(signum, _frame):
+        raise SystemExit(128 + signum)
+
+    original = termios.tcgetattr(0)
+    initial_size = size()
+    pid, master = pty.fork()
+    if not pid:
+        os.environ['TTY'] = os.ttyname(0)
+        if 'SSH_TTY' in os.environ:
+            os.environ['SSH_TTY'] = os.ttyname(0)
+        fcntl.ioctl(0, termios.TIOCSWINSZ, initial_size)
+        os.execvp(args[0], args)
+
+    def resize(*_):
+        fcntl.ioctl(master, termios.TIOCSWINSZ, size())
+
+    try:
+        signal.signal(signal.SIGWINCH, resize)
+        signal.signal(signal.SIGHUP, stop)
+        signal.signal(signal.SIGTERM, stop)
+        tty.setraw(0, termios.TCSANOW)
+        resize()
+        with tempfile.TemporaryDirectory(prefix='ssh-paste-', dir='/tmp') as root:
+            write_all(1, f'\x1b]7501;state=idle:app={app}\x1b\\\x1b[?5522h'.encode())
+            tail = b''
+            deadline = 0
+            while True:
+                # Continuous child output must not indefinitely delay Escape.
+                timeout = max(0, deadline - time.monotonic()) if tail else None
+                ready, _, _ = select.select([master, 0], [], [], timeout)
+                if tail and 0 not in ready and time.monotonic() >= deadline:
+                    write_all(master, tail)
+                    tail = b''
+                if master in ready:
+                    try:
+                        output = os.read(master, 65536)
+                    except OSError as error:
+                        if error.errno == errno.EIO:
+                            break
+                        raise
+                    if not output:
+                        break
+                    write_all(1, output)
+                if 0 in ready:
+                    data = os.read(0, 65536)
+                    if not data:
+                        break
+                    tail = forward_input(master, root, tail + data)
+                    if tail:
+                        deadline = time.monotonic() + (0.025 if tail == b'\x1b' else 2)
+    finally:
+        signal.signal(signal.SIGWINCH, signal.SIG_DFL)
+        os.close(master)
+        try:
+            write_all(1, b'\x1b[?5522l\x1b]7501;state=clear\x1b\\')
+        except OSError:
+            pass  # disconnected SSH tty
+        try:
+            termios.tcsetattr(0, termios.TCSANOW, original)
+        except termios.error:
+            pass
+    return os.waitstatus_to_exitcode(os.waitpid(pid, 0)[1])
+
+
 def main():
+    if sys.argv[1:2] == ['--wrap'] and len(sys.argv) >= 3:
+        try:
+            return run_wrapped(sys.argv[2:])
+        except (ValueError, OSError) as error:
+            print(f'ssh-paste: {error}', file=sys.stderr)
+            return 1
     parser = argparse.ArgumentParser(description='读取剪贴板或文件，输出路径，并显示文件类型。')
-    parser.add_argument('--drop', action='store_true', help='在 Kitty 窗口接收拖入的文件或目录')
+    parser.add_argument('--wrap', nargs=argparse.REMAINDER, help='作为首个参数包装交互命令，上报 OSC 7501 并接收 OSC 5522 粘贴事件')
+    parser.add_argument('--pico', action='store_true', help='未传递 TERM_PROGRAM 时显式使用 pico')
+    parser.add_argument('--drop', action='store_true', help='pico 用 rz 选择文件，Kitty 接收拖入的文件或目录')
     parser.add_argument('files', nargs='*', type=Path, metavar='FILE', help='指定文件时直接使用这些文件')
     args = parser.parse_args()
+    if args.wrap is not None:
+        parser.error('用法：ssh-paste --wrap COMMAND [ARGS...]')
     in_ssh = any(os.environ.get(key) for key in ('SSH_CONNECTION', 'SSH_CLIENT', 'SSH_TTY'))
+    pico = args.pico or os.environ.get('TERM_PROGRAM') == 'pico'
     if args.drop and args.files:
         parser.error('--drop 与文件参数不能同时使用')
 
@@ -166,7 +354,7 @@ def main():
     keep_directory = False
     try:
         if args.drop:
-            paths = receive_drop(directory)
+            paths = receive_drop(directory, pico)
         elif args.files:
             paths = args.files
         else:

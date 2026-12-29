@@ -356,3 +356,18 @@ if [[ ! -f ~/.ohmyenv ]]; then
   echo "# export PATH=~/.local/share/neovim/bin:$PATH\n# export USER_HTTP_PROXY='http://127.0.0.1:1081'" >~/.ohmyenv
 fi
 source ~/.ohmyenv
+
+# pico SSH sessions may lose TERM_PROGRAM when sshd filters SendEnv.
+if [[ -n $SSH_TTY && ( $TERM_PROGRAM == pico || ( -z $TERM_PROGRAM && $TERM == xterm-256color ) ) ]]; then
+  function codex() {
+    if [[ -t 0 && -t 1 ]]; then
+      case "$1" in
+        exec|e|app-server|mcp-server|login|logout|--version|-V|--help|-h|completion|review)
+          command codex "$@"; return ;;
+      esac
+      command ssh-paste --wrap codex "$@"
+    else
+      command codex "$@"
+    fi
+  }
+fi
