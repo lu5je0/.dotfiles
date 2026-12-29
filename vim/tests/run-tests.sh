@@ -10,6 +10,9 @@ if [[ $# -ne 0 ]]; then
   exit 2
 fi
 
+# Headless and embedded Neovim instances can auto-detect desktop clipboard tools.
+unset WAYLAND_DISPLAY DISPLAY
+
 run_spec() {
   case "$1" in
     "${SCRIPT_DIR}/ext/cron-parser_spec.lua")

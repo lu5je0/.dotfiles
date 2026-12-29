@@ -8,12 +8,17 @@ local ok, err = xpcall(function()
     assert(vim.uv.fs_copyfile(vim.fs.joinpath(source, name), vim.fs.joinpath(tests, name)))
   end
   local failing = vim.fs.joinpath(tests, 'b_spec.lua')
-  vim.fn.writefile({ "print('passing output')" }, vim.fs.joinpath(tests, 'a_spec.lua'))
+  vim.fn.writefile({ 'assert(not vim.env.WAYLAND_DISPLAY and not vim.env.DISPLAY)', "print('passing output')" }, vim.fs.joinpath(tests, 'a_spec.lua'))
   vim.fn.writefile({ "print('failure details')", 'os.exit(7)' }, failing)
   vim.fn.writefile({ "dofile('tests/status.lua').skip('skip reason')" }, vim.fs.joinpath(tests, 'c_spec.lua'))
 
   local function run()
-    return vim.system({ 'bash', vim.fs.joinpath(tests, 'run-tests.sh') }, { text = true, env = { NVIM_TEST_JOBS = '2' } }):wait()
+    return vim
+      .system({ 'bash', vim.fs.joinpath(tests, 'run-tests.sh') }, {
+        text = true,
+        env = { NVIM_TEST_JOBS = '2', WAYLAND_DISPLAY = 'wayland-test', DISPLAY = ':99' },
+      })
+      :wait()
   end
 
   local result = run()

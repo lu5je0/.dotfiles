@@ -65,6 +65,14 @@ local function child(kind, mode, via_files)
   c.q(
     [[
     local repo, mode = ...
+    -- Exercise the real copy mappings without touching the desktop, even when run standalone.
+    local copy, paste = {}, {}
+    for _, reg in ipairs({ '+', '*' }) do
+      local value = { { '' }, 'v' }
+      copy[reg] = function(lines, regtype) value = { lines, regtype } end
+      paste[reg] = function() return value end
+    end
+    vim.g.clipboard = { name = 'git-selection-test', copy = copy, paste = paste }
     vim.g.mapleader = ','
     vim.o.columns, vim.o.lines = 140, 36
     _G.saved_diff_prefs = { line_log_diff_mode = mode, line_log_diff_changes_only = false, sidebar_diff_mode = mode, sidebar_diff_changes_only = false }
@@ -538,12 +546,15 @@ end)
 
 run('History yn and yp copy the name and path of the current tree item', function()
   local c = child('project')
+  assert(c.q([[return vim.fn['provider#clipboard#Executable']()]]) == 'git-selection-test')
   local function check_copy(row, name, path)
     c.go(row)
     c.feed('yn')
     assert(c.q([[return vim.fn.getreg('"')]]) == name)
     c.feed('yp')
     assert(c.q([[return vim.fn.getreg('"')]]) == repo .. '/' .. path)
+    assert(c.q([[return vim.fn.getreg('+')]]) == repo .. '/' .. path)
+    assert(c.q([[return vim.fn.getreg('*')]]) == '')
   end
   c.go('picked-change')
   c.feed('l')
