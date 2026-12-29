@@ -43,7 +43,6 @@ elif [[ -n $WSL_DISTRO_NAME ]]; then
     /mnt/c/Windows/System32/powershell.exe -noprofile -command Get-Clipboard | tr -d '\r'
   }
   export PATH=$WIN_HOME/scoop/shims:$PATH
-  . $HOME'/.dotfiles/win/wsl2/wezterm.sh'
 fi
 
 if [[ $OSTYPE == linux-gnu* ]]; then

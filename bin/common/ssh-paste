@@ -195,7 +195,7 @@ def paste_image(master, root):
         print(f'\r\nssh-paste: {error}\r', file=sys.stderr)
 
 
-# libghostty emits an unsolicited OSC 5522 read of MIME ".". Only consume a
+# The terminal emits an unsolicited OSC 5522 read of MIME ".". Only consume a
 # complete paste event with the same one-time password on all three packets.
 # Every other key (including Ctrl+V) belongs to the foreground program.
 PASTE_START = b'\x1b]5522;type=read:status=OK:pw='

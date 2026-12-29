@@ -5,7 +5,7 @@ Runs ONLY handle_result (no_ui), i.e. inside the kitty process with access to
 boss. It walks every tab/window of the focused OS window, reading each window's
 pixel geometry and colored text directly (no `kitten @` subprocesses), builds
 the shared `items` structure, and writes it to a temp JSON file that the UI
-kitten (tabpick.py) then reads. This mirrors wezterm's zero-subprocess design.
+kitten (tabpick.py) then reads.
 """
 
 import json

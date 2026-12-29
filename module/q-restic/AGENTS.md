@@ -83,10 +83,10 @@
   正常退出/异常（`main()` 的 `finally` + `atexit`）、`SIGTERM`/`SIGHUP`/`SIGQUIT`、
   `SIGTSTP` 挂起（挂起期间 shell 要能用，`SIGCONT` 后重新关闸）。
   修改入口与退出流程时保留这些恢复路径。
-- **IME 报文一致性**：Zsh、Neovim、两个 tabpick 和 q-clash 使用同一对 ASCII 值 `0` / `1` 的 Base64 编码，以 BEL 结尾。
+- **IME 报文一致性**：Zsh、Neovim、Kitty tabpick 和 q-clash 使用同一对 ASCII 值 `0` / `1` 的 Base64 编码，以 BEL 结尾。
 - **恢复 TUI 时重发闸门**：子进程可能修改 IME 状态；`Terminal.resume()` 调用 `reassert()` 强制重发。
   `disable()` 在 `armed` 为真时不发送，不能用于此恢复路径。
-- **宿主范围**：`terminal_supports_ime()` 识别 Kitty、Pico 和 WezTerm，tmux 内可查询客户端 TERM。
+- **宿主范围**：`terminal_supports_ime()` 识别 Kitty 和 Pico，tmux 内可查询客户端 TERM。
   在 tmux 中使用 DCS passthrough，内层 ESC 加倍，需要启用 `allow-passthrough on`。
 
 - **启动路径不能阻塞**：首屏先绘制，版本列表由 `start_load()` 后台加载，靠 `select` 超时重绘。

@@ -394,7 +394,6 @@ SnapWithSwap(side) {
 {
     static forkWhitelist := Map(
         "chrome.exe", true,
-        "wezterm-gui.exe", true,
         "explorer.exe", true,
     )
 
@@ -425,7 +424,6 @@ SnapWithSwap(side) {
 {
     static forkWhitelist := Map(
         "chrome.exe", true,
-        "wezterm-gui.exe", true,
         "explorer.exe", true,
     )
 
@@ -443,9 +441,6 @@ SnapWithSwap(side) {
     }
     if (!exePath)
         return
-
-    if (processName = "wezterm-gui.exe")
-        FileAppend "", A_Temp "\wezterm_skip_resize.flag"
 
     ; 启动前快照：所有当前同 exe 的可见窗口
     existing := Map()

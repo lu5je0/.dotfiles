@@ -30,7 +30,7 @@
 
 ### Unix 共享服务
 - 首次连接时按需启动。关闭全部终端或 Neovim 后保留每用户一个进程，不因空闲退出。按连接维护 IME 恢复目标和订阅，系统输入源与剪贴板仍由桌面共享。
-- macOS 固定使用 ~/.local/state/tui-bridge/socket。nix-darwin 激活时在当前控制台用户的 GUI 会话中补注册 org.nixos.tui-bridge，已注册时仅在 plist 变化后重新加载。无图形会话时由系统在登录时注册。--ensure 通过 launchctl kickstart 按需启动，不能带 -k。AppKit 和 Carbon 的请求在主线程串行执行。WezTerm 使用系统 nc 按 pane 转发 IME，禁止通过 OSC 转发剪贴板操作。
+- macOS 固定使用 ~/.local/state/tui-bridge/socket。nix-darwin 激活时在当前控制台用户的 GUI 会话中补注册 org.nixos.tui-bridge，已注册时仅在 plist 变化后重新加载。无图形会话时由系统在登录时注册。--ensure 通过 launchctl kickstart 按需启动，不能带 -k。AppKit 和 Carbon 的请求在主线程串行执行。
 - 仅 Nix 版本使用用户服务。独立版 --ensure 通过 posix_spawn 创建独立会话，后台执行 --serve-local，关闭终端后继续运行。linux/local.cc 对私有目录和同 UID 套接字做检查，用进程锁排除并发启动。独立 Linux 优先使用 $XDG_RUNTIME_DIR，缺失时使用与 macOS 相同的路径。
 - NixOS 用 systemd 用户套接字按需启动共享服务。每个用户使用私有的 $XDG_RUNTIME_DIR/tui-bridge/socket（目录 0700，套接字 0600），服务检查连接者 UID。--serve 使用 systemd 的监听描述符 3，不暴露 TCP 端口。
 - linux/server.cc 在同一监听端点按首字节识别连接类型。S 保留给独立的统计连接，统计协议和计时实现在 linux/stats.cc。Neovim 使用单行 JSON，Zsh 通过 zsh/tui-bridge.zsh 使用 US 分字段、RS 分帧的 C、N、G 和 H 请求。详见 prompt/README.md。响应按递增连接 ID 分发，禁止按可复用的描述符路由。输入、剪贴板及命令行原文不得写入日志。
@@ -63,7 +63,6 @@
 - 仅启用需要 helper 的后端（含 macOS / 本地 kitty 的退出切换）、实际调用 bridge 或执行 `:TuiBridgeInstall` 时检查版本和安装；模块加载与退出均不触发下载。版本检查、下载、SHA256 校验与候选文件版本检查使用异步子进程。
 - 安装在目标目录下使用临时目录与安装锁；校验成功后原子替换。失败保留已有文件，只提示一次，通过 `:TuiBridgeInstall` 重试。五分钟前遗留的安装锁可自动清理，正常退出会终止安装并清理临时文件与锁。
 - bridge 就绪后才接管 Neovim 剪贴板，并按当前输入上下文同步 IME，不重放安装期间的操作。
-- WezTerm 使用同一个 `VERSION`，Windows 端通过 `wslpath -w` 解析默认 WSL 发行版中 `~/.local/bin/tui-bridge` 的路径，macOS 优先查找 PATH，再使用本机 `~/.local/bin/tui-bridge`；首次使用时校验版本，不负责下载。
 
 ## 协议
 
@@ -111,7 +110,7 @@
 
 ### 终端适配
 
-OSC 1337 的 `ime_enabled` 只接受单个 ASCII 数字 `0`（暂停）或 `1`（允许）的标准 Base64。WezTerm 的 Lua 回调接收解码值，按聚焦分屏在本地构造下面的 `ime.normal` / `ime.insert` 请求。不可把来自终端的 JSON 或参数交给 helper。macOS 保留同一分屏的连接，Linux 和 Windows 保存并回填上一次暂停前的状态。重复消息不覆盖保存值。
+OSC 1337 的 `ime_enabled` 只接受单个 ASCII 数字 `0`（暂停）或 `1`（允许）的标准 Base64。Pico 和 Kitty 只处理输入法开关，禁止通过终端变量执行任意本地桥接命令。
 
 ### IME 接口
 1. `ime.normal`
@@ -128,7 +127,7 @@ OSC 1337 的 `ime_enabled` 只接受单个 ASCII 数字 `0`（暂停）或 `1`�
 - 结果：`{"state":"ime"}` 或 `{"state":"ascii"}`
 - 说明：
   - macOS: 还原 `normal`（上次 Esc）时记录的输入源。若当刻是英文则保持英文（返回 ascii）；是非英文源才切回并返回 ime。忽略 `restore` 参数。
-  - Windows: 若带 `params.restore`（`ime`/`ascii`），直接按它设置并返回；否则回退到进程内 `normal` 保存的 open/close 状态。`restore` 用于 SSH → WezTerm 这条每次都是全新进程、进程内无记忆的链路：由 WezTerm Lua 记住 `normal` 的返回值，再在 `insert` 时回填。
+  - Windows: 若带 `params.restore`（`ime`/`ascii`），直接按它设置并返回；否则回退到进程内 `normal` 保存的 open/close 状态。无状态调用方可保存暂停前的状态并在恢复时回填。
   - Linux: `params.restore` 优先，否则用当前连接（命令行模式下为当前进程）最近一次 `normal` 保存的状态，缺省为 `ascii`。目标是 `ime` 时将当前 Rime 或 WeTypeX 引擎切回中文，目标是 `ascii` 时不改变当前状态。
 
 3. `ime.watch`

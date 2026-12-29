@@ -6,8 +6,6 @@
   { "name": "maven", "source": "m2/settings.xml", "target": "~/.m2/settings.xml" },
   { "name": "ideavimrc", "source": "ideavimrc", "target": "~/.ideavimrc" },
   { "name": "tmux", "source": "tmux", "target": "~/.config/tmux" },
-  { "name": "ghostty", "source": "ghostty", "target": "~/.config/ghostty" },
-  { "name": "wezterm", "source": "wezterm", "target": "~/.config/wezterm" },
   { "name": "yazi", "source": "yazi", "target": "~/.config/yazi" },
   { "name": "kitty", "source": "kitty", "target": "~/.config/kitty" },
   { "name": "pico", "source": "pico", "target": "~/.config/pico" },
@@ -137,14 +135,6 @@
     "os": ["linux"]
   },
   {
-    "name": "wezterm-win",
-    "action": "link",
-    "desc": "WezTerm config (Windows side junction)",
-    "script": "win/wezterm.sh",
-    "checks": [{ "link": "$WIN_HOME/.config/wezterm" }],
-    "os": ["win"]
-  },
-  {
     "name": "gitconfig",
     "action": "link",
     "desc": "gitconfig (Windows side symlink)",
@@ -158,14 +148,6 @@
     "desc": "wslconfig (Windows side symlink)",
     "script": "win/wslconfig.sh",
     "checks": [{ "link": "$WIN_HOME/.wslconfig" }],
-    "os": ["win"]
-  },
-  {
-    "name": "neovide",
-    "action": "link",
-    "desc": "neovide config.toml (Windows side symlink)",
-    "script": "win/neovide.sh",
-    "checks": [{ "link": "$WIN_HOME/AppData/Roaming/neovide/config.toml" }],
     "os": ["win"]
   }
 ]

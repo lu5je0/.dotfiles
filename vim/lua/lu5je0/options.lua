@@ -10,15 +10,15 @@ vim.fn.has = function(feature)
   end
 
   if feature == 'gui' then
-    has = vim.g.gonvim_running ~= nil or vim.g.neovide
+    has = vim.g.gonvim_running ~= nil
   elseif feature == 'wsl' then
     has = os.getenv('WSLENV') ~= nil
   elseif feature == 'ssh_client' then
     has = os.getenv('SSH_CLIENT') ~= nil
   elseif feature == 'kitty' then
     has = os.getenv('TERM') == 'xterm-kitty'
-  elseif feature == 'ghostty' then
-    has = os.getenv('TERM') == 'xterm-ghostty'
+  elseif feature == 'pico' then
+    has = os.getenv('TERM') == 'xterm-pico'
   end
 
   return has and 1 or 0
@@ -42,36 +42,6 @@ end
 
 -- win: JetBrainsMonoNL Nerd Font Mono
 -- https://github.com/ryanoasis/nerd-fonts/raw/master/patched-fonts/JetBrainsMono/NoLigatures/Medium/JetBrainsMonoNLNerdFontMono-Medium.ttf
-
--- neovide
-if g.neovide then
-  -- wsl config path: config.toml
-  -- $HOME\AppData\Roaming\neovide
-  if has('wsl') then
-    o.guifont = "JetBrainsMonoNL NFM:h11"
-  else
-    o.guifont = "JetBrainsMonoNL Nerd Font Mono:h14"
-  end
-  
-  require("lu5je0.ext.neovide-ime").setup()
-
-  g.neovide_input_ime = false
-  vim.cmd [[
-  augroup ime_input
-  autocmd!
-  autocmd InsertLeave * execute "let g:neovide_input_ime=v:false"
-  autocmd InsertEnter * execute "let g:neovide_input_ime=v:true"
-  autocmd CmdlineLeave [/\?] execute "let g:neovide_input_ime=v:false"
-  autocmd CmdlineEnter [/\?] execute "let g:neovide_input_ime=v:true"
-  augroup END
-  
-  " gui paste
-  inoremap <S-Insert> <C-R>+
-  ]]
-  g.neovide_remember_window_size = true
-  g.neovide_hide_mouse_when_typing = true
-  g.neovide_floating_shadow = false
-end
 
 require('vim._core.ui2').enable({}) 
 -- 关闭message超过cmdheight时需要hit-enter

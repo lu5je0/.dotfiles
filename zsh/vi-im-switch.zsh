@@ -1,4 +1,4 @@
-if [[ -n $WSL_DISTRO_NAME && -z $WEZTERM_PANE && $TERM_PROGRAM != WezTerm && $TERM != (xterm-kitty|xterm-pico) ]]; then
+if [[ -n $WSL_DISTRO_NAME && $TERM != (xterm-kitty|xterm-pico) ]]; then
   function disable_ime_cmd {
     "/mnt/d/bin/toDisableIME.exe"
   }

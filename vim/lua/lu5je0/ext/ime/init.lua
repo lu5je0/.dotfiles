@@ -25,9 +25,8 @@ local function toggle_save_last_ime()
 end
 
 local function select_backend_module()
-  local term, program = vim.env.TERM, vim.env.TERM_PROGRAM
-  if program == 'WezTerm' or term == 'xterm-kitty' or term == 'xterm-pico'
-    or vim.env.WEZTERM_PANE or vim.env.TMUX then
+  local term = vim.env.TERM
+  if term == 'xterm-kitty' or term == 'xterm-pico' or vim.env.TMUX then
     return 'lu5je0.ext.ime.osc.backend'
   end
   if vim.fn.has('wsl') == 1 then

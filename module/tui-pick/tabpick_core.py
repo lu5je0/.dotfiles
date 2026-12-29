@@ -1,10 +1,9 @@
 #!/usr/bin/env python3
-"""Shared TUI core for the wezterm/kitty tab picker (tmux choose-tree style).
+"""Shared TUI core for the kitty tab picker (tmux choose-tree style).
 
 Terminal-agnostic: renders a top list of tabs and a bottom split-layout preview
 of the selected tab's panes/windows, using raw ANSI so native truecolor is
-preserved. Both the wezterm script and the kitty kitten import this module and
-feed it a common `items` structure:
+preserved. The kitty kitten imports this module and supplies an `items` structure:
 
   item = {
     tab_id, active (bool), name, cwd, active_pane_id,
@@ -411,7 +410,7 @@ def run(out, on_close=None):
 
 
 def set_ime(enabled):
-    """Emit OSC 1337 for the picker pane on both kitty and WezTerm."""
+    """Emit OSC 1337 for the picker pane."""
     value = "MQ==" if enabled else "MA=="
     seq = f"\x1b]1337;SetUserVar=ime_enabled={value}\x07"
     if os.environ.get("TMUX"):

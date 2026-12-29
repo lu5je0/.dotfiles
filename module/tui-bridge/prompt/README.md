@@ -19,7 +19,7 @@ NixOS 通过 `nix/nixos/profiles/base.nix` 引入 `nix/nixos/modules/tui-bridge.
 
 macOS 使用 `~/.local/state/tui-bridge/socket`。nix-darwin 注册用户级 launchd 代理，首次使用时由 `tui-bridge --ensure` 请求启动。Linux 和 macOS 独立版通过同一命令启动脱离终端的后台进程，无需安装服务。独立 Linux 没有有效的 `XDG_RUNTIME_DIR` 时采用与 macOS 相同的路径。已连接的客户端无需启动器。
 
-关闭最后一个终端后，主进程保持运行。可在重新打开窗口后执行 `tui-bridge stats` 确认 PID 不变。进程退出后，下一次连接会重新请求启动。每个本地 Neovim 独立连接，macOS 输入源恢复目标与订阅按连接保存。WezTerm 的 OSC 通道借助系统 nc 按窗格转发输入法操作。
+关闭最后一个终端后，主进程保持运行。可在重新打开窗口后执行 `tui-bridge stats` 确认 PID 不变。进程退出后，下一次连接会重新请求启动。每个本地 Neovim 独立连接，macOS 输入源恢复目标与订阅按连接保存。
 
 ## 通信
 

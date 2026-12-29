@@ -19,20 +19,6 @@ global LayoutConfig := Map(
             { width: w, height: h, x: (sw - w) / 2, y: wt + ((wb - wt) - h) / 2 }
         ),
     ),
-    "wezterm-gui.exe", Map(
-        "center_i", (sw, sh) => (
-            MonitorGetWorkArea(MonitorGetPrimary(), &wl, &wt, &wr, &wb),
-            margin := 43,
-            h := (wb - wt) - margin * 2,
-            { width: 2710, height: h, x: (sw - 2713) / 2, y: wt + margin }
-        ),
-        "center_j", (sw, sh) => (
-            MonitorGetWorkArea(MonitorGetPrimary(), &wl, &wt, &wr, &wb),
-            w := 1996,
-            h := 1689,
-            { width: w, height: h, x: (sw - w) / 2, y: wt + ((wb - wt) - h) / 2 }
-        ),
-    ),
     "WindowsTerminal.exe", Map(
         "center_i", (sw, sh) => (
             MonitorGetWorkArea(MonitorGetPrimary(), &wl, &wt, &wr, &wb),

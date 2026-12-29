@@ -11,7 +11,7 @@ Usage:
   echo "text" | q-qrencode [--kitty|--ansi]
 
 Modes:
-  kitty  default; prefer kitty/wezterm image protocol
+  kitty  default; prefer kitty image protocol
   ansi   terminal text mode
 USAGE
 }
@@ -47,13 +47,7 @@ else
 fi
 
 detect_image_terminal() {
-  if { [ "${TERM:-}" = "xterm-kitty" ] || [ -n "${KITTY_WINDOW_ID:-}" ]; } && command -v kitty &>/dev/null; then
-    echo "kitty"
-    return 0
-  fi
-
-  if [ "${TERM_PROGRAM:-}" = "WezTerm" ] && command -v wezterm &>/dev/null; then
-    echo "wezterm"
+  if { [ "${TERM:-}" = "xterm-kitty" ] || [ "${TERM:-}" = "xterm-pico" ] || [ -n "${KITTY_WINDOW_ID:-}" ]; } && command -v kitty &>/dev/null; then
     return 0
   fi
 
@@ -66,24 +60,18 @@ render_ansi() {
 
 render_kitty() {
   local tmp_png
-  local image_term
   local rc
 
-  image_term="$(detect_image_terminal)" || {
-    echo "q-qrencode: kitty mode requires kitty or wezterm terminal" >&2
+  detect_image_terminal >/dev/null || {
+    echo "q-qrencode: kitty mode requires a Kitty-compatible terminal" >&2
     return 1
   }
 
   tmp_png="$(mktemp /tmp/q-qrencode.XXXXXX.png)"
 
   qrencode -s 10 -o "$tmp_png" <<< "$input"
-  if [ "$image_term" = "kitty" ]; then
-    kitty +kitten icat --transfer-mode stream --stdin no "$tmp_png"
-    rc=$?
-  else
-    wezterm imgcat "$tmp_png"
-    rc=$?
-  fi
+  kitty +kitten icat --transfer-mode stream --stdin no "$tmp_png"
+  rc=$?
 
   rm -f "$tmp_png"
   return "$rc"

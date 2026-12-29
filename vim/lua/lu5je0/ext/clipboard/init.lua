@@ -9,7 +9,7 @@ M.setup = function()
   -- linux中 * 是selection clipboard，+ 是system clipboard，
   -- 如果设置了unamedplus，所有的操作都会自动被粘贴进system clipboard
   if has('ssh_client') then
-    if has('kitty') or has('ghostty') then
+    if has('kitty') or has('pico') then
       vim.o.clipboard = 'unnamedplus'
       vim.g.clipboard = 'osc52'
     else

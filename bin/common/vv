@@ -3,14 +3,9 @@ import sys
 import os
 import subprocess
 import struct
-import json
 import shutil
 import time
 from base64 import standard_b64encode
-
-def is_wezterm():
-    return (os.environ.get('TERM_PROGRAM') == 'WezTerm' and
-            shutil.which('wezterm') is not None)
 
 def is_kitty():
     # 没有 kitty CLI 时，使用下面内置的 graphics protocol 输出。
@@ -20,53 +15,6 @@ def is_kitty():
 def is_tmux():
     return bool(os.environ.get('TMUX')) or \
         os.environ.get('TERM', '').startswith(('tmux', 'screen'))
-
-def is_wsl_wezterm():
-    return (os.path.exists('/proc/sys/fs/binfmt_misc/WSLInterop') and
-            os.environ.get('TERM_PROGRAM') == 'WezTerm')
-
-def find_wezterm_exe():
-    exe = shutil.which('wezterm.exe')
-    if exe:
-        return exe
-    win_home = os.environ.get('WIN_HOME')
-    if win_home:
-        path = os.path.join(win_home, 'scoop', 'shims', 'wezterm.exe')
-        if os.path.isfile(path):
-            return path
-    return None
-
-def get_wezterm_pane_size():
-    exe = find_wezterm_exe()
-    if not exe:
-        return None
-    try:
-        result = subprocess.run([exe, 'cli', 'list', '--format', 'json'],
-                                capture_output=True, text=True, timeout=2)
-        if result.returncode != 0:
-            return None
-        panes = json.loads(result.stdout)
-    except Exception:
-        return None
-
-    try:
-        term = os.get_terminal_size()
-    except OSError:
-        return None
-
-    best, best_score = None, -1
-    for pane in panes:
-        size = pane.get('size') or {}
-        pw, ph = size.get('pixel_width', 0), size.get('pixel_height', 0)
-        pc, pr = size.get('cols', 0), size.get('rows', 0)
-        if pw > 0 and ph > 0 and pc > 0 and pr > 0:
-            score = ((2 if pc == term.columns else 0) +
-                     (2 if pr == term.lines else 0) +
-                     (1 if pane.get('is_active') else 0))
-            if score > best_score:
-                best = {'cols': pc, 'rows': pr, 'pw': pw, 'ph': ph}
-                best_score = score
-    return best
 
 def get_image_dimensions(data):
     # PNG
@@ -223,27 +171,12 @@ def display_image(image_data):
     if is_kitty():
         p = subprocess.Popen(['kitty', '+kitten', 'icat'], stdin=subprocess.PIPE)
         p.communicate(input=image_data)
-    elif is_wezterm():
-        p = subprocess.Popen(['wezterm', 'imgcat'], stdin=subprocess.PIPE)
-        p.communicate(input=image_data)
     else:
         image_data = maybe_downscale(image_data)
         if is_tmux():
             display_tmux(image_data)
             return
-        extra = {}
-        if is_wsl_wezterm():
-            pane = get_wezterm_pane_size()
-            if pane:
-                img_w, img_h = get_image_dimensions(image_data)
-                if img_w and img_h:
-                    cell_w = pane['pw'] / pane['cols']
-                    cell_h = pane['ph'] / pane['rows']
-                    max_cols = pane['cols']
-                    scale = min(max_cols * cell_w / img_w, 1.0)
-                    extra['c'] = max(1, int(img_w * scale / cell_w))
-                    extra['r'] = max(1, int(img_h * scale / cell_h))
-        write_chunked(a='T', f=100, data=image_data, **extra)
+        write_chunked(a='T', f=100, data=image_data)
 
 if __name__ == "__main__":
     # 检查是否有数据从管道输入

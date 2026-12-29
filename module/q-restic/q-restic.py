@@ -1190,8 +1190,7 @@ def tmux_wrap(osc):
 def terminal_supports_ime():
     """Only target terminals configured for ime_enabled."""
     names = ("xterm-kitty", "xterm-pico")
-    if (os.environ.get("TERM") in names or os.environ.get("TERM_PROGRAM") == "WezTerm"
-            or os.environ.get("WEZTERM_PANE")):
+    if os.environ.get("TERM") in names:
         return True
     if not os.environ.get("TMUX"):
         return False

@@ -5,8 +5,8 @@ local prefix = 'lu5je0.ext.'
 local original_has, original_uis = vim.fn.has, vim.api.nvim_list_uis
 local original_send, original_jobstart = vim.api.nvim_ui_send, vim.fn.jobstart
 local original_term, original_ssh, original_tmux = vim.env.TERM, vim.env.SSH_TTY, vim.env.TMUX
-local original_program, original_pane = vim.env.TERM_PROGRAM, vim.env.WEZTERM_PANE
-vim.env.TERM_PROGRAM, vim.env.WEZTERM_PANE = nil, nil
+local original_program = vim.env.TERM_PROGRAM
+vim.env.TERM_PROGRAM = nil
 -- Force the standalone path, independent of the host operating system.
 vim.env.XDG_RUNTIME_DIR, vim.env.HOME = nil, nil
 local platform = 'mac'
@@ -78,15 +78,14 @@ check_osc('xterm-256color', nil, '/dev/pts/1')
 check_osc('tmux-256color', 'tmux', '/dev/pts/1', 'tmux')
 check_osc('xterm-pico')
 check_osc('xterm-pico', nil, '/dev/pts/1')
-check_osc('xterm-256color', 'WezTerm')
 assert(local_exits == 0 and preparations == 0)
 check_osc('xterm-kitty')
 platform = 'linux'
 check_osc('xterm-kitty')
 check_osc('xterm-kitty', nil, '/dev/pts/1')
 assert(local_exits == 2 and preparations == 2, 'only local kitty uses the exit helper')
-print('PASS ime_enabled, exit, tmux, pico, WezTerm, local/SSH kitty')
-vim.env.TERM_PROGRAM, vim.env.WEZTERM_PANE = original_program, original_pane
+print('PASS ime_enabled, exit, tmux, pico, local/SSH kitty')
+vim.env.TERM_PROGRAM = original_program
 vim.fn.has, vim.api.nvim_list_uis = original_has, original_uis
 vim.api.nvim_ui_send = original_send
 vim.env.TERM, vim.env.SSH_TTY, vim.env.TMUX = original_term, original_ssh, original_tmux
