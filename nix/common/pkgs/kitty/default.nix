@@ -12,8 +12,8 @@ let
   src = fetchFromGitHub {
     owner = "lu5je0";
     repo = "kitty";
-    rev = "add737df4653b112a63a1fe9b2688291df4d38f2";
-    hash = "sha256-EMnnJaQIn/VMQV9K7pvtdXMLMnC30pGp0XrCnFvXyFI=";
+    rev = "fbcda1b215d063ab6a914b8353364ac9aa8d1b14";
+    hash = "sha256-INIxRv+aIJagYxljGXEXG2SOlLh3JfXtV6UOgbSeoBs=";
   };
 in
 kitty.overrideAttrs (old: {
