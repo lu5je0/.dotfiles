@@ -128,7 +128,7 @@ _tui_commands_unchanged() {
   return 0
 }
 
-# C、N 在出现提示符时发送一次。H 只包含正在编辑的内容。
+# 在提示符出现或延迟加载改变命令列表后同步 C、N。
 _tui_sync() {
   local comments=${1:-$options[interactivecomments]} autocd=${2:-$options[autocd]}
   emulate -L zsh
@@ -164,6 +164,18 @@ _tui_sync() {
   fi
   # 每次重连都是独立会话，不能因为本地命中而省略 N 帧。
   _tui_send
+}
+
+# Zinit 在 atload 返回后才移除当前任务。同一批插件只在最后同步一次。
+_tui_loaded() {
+  [[ -n $_tui_fd ]] && (( $#ZINIT_RUN <= 1 )) && zle || return 0
+  zle _tui_refresh
+}
+
+# 在 ZLE 小部件中读取当前输入，沿用提示符处的选项，避免读到插件的局部选项。
+_tui_refresh() {
+  _tui_sync "$_tui_meta[comments]" "$_tui_meta[autocd]" || { _tui_failed; return 0; }
+  _tui_highlight
 }
 
 _tui_highlight() {
@@ -238,5 +250,9 @@ autoload -Uz add-zsh-hook add-zle-hook-widget
 add-zsh-hook preexec _tui_close
 add-zsh-hook zshexit _tui_close
 add-zle-hook-widget line-pre-redraw _tui_highlight
+if (( $+functions[@zinit-register-annex] )); then
+  zle -N _tui_refresh
+  @zinit-register-annex tui-bridge hook:atload-99 _tui_loaded
+fi
 # history-substring-search 会调用此入口。缺失时它会在每次输入后清空全部颜色。
 _zsh_highlight() { _tui_highlight; }

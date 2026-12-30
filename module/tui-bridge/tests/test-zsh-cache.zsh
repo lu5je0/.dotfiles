@@ -13,6 +13,7 @@ socket=$XDG_RUNTIME_DIR/tui-bridge/socket
 trap '[[ ! -S $socket ]] || unlink "$socket"; rmdir "$XDG_RUNTIME_DIR/tui-bridge" "$XDG_RUNTIME_DIR"' EXIT
 zsocket -l "$socket" || die listen
 listener=$REPLY
+@zinit-register-annex() { [[ $2 == hook:atload-<-> ]] && on_load=$3 }
 source "${0:A:h:h:h:h}/zsh/tui-bridge.zsh" || die source
 zsocket -a $listener || die accept
 peer=$REPLY
@@ -121,6 +122,37 @@ alias demo_null=$'echo demo_secret\0ls'
 sync_frame miss
 alias demo_null=$'echo demo_secret\0cd'
 sync_frame miss
+
+# 模拟同批加载的函数和别名，旧的高亮请求仍在途中。
+(
+  zle() {
+    (( $# )) || return 0
+    [[ $1 == _tui_refresh ]] || die unexpected-widget
+    _tui_refresh
+  }
+  [[ -n $on_load ]] || die atload
+  BUFFER=late_cmd
+  _tui_highlight
+  old=$_tui_busy
+  sysread -t 1 -i $peer chunk || die first-request
+  [[ $chunk == H$old$'\x1flate_cmd\x1e' ]] || die first-buffer
+  ZINIT_RUN=(functions aliases)
+  late_cmd() { :; }
+  "$on_load"
+  (( _tui_seq == old )) || die early-refresh
+  ZINIT_RUN=(aliases)
+  alias late_alias='late_cmd demo_secret'
+  "$on_load"
+  _tui_apply H$old '0 8 fg=red,bold'
+  (( _tui_busy > old )) || die stale-highlight
+  raw=''
+  while [[ $raw != *$'\x1e'H$_tui_busy$'\x1flate_cmd\x1e' ]]; do
+    sysread -t 1 -i $peer chunk || die refresh-read
+    raw+=$chunk
+  done
+  [[ $raw == C*$'\x1eN\x1f'* && $raw == *$'\x1flate_cmd\x1f'* &&
+     $raw == *$'\x1dplain\x1dlate_alias'* && $raw != *demo_secret* ]] || die refresh-names
+) || die delayed-load
 _tui_close
 exec {peer}>&-
 exec {listener}>&-
