@@ -1,1 +1,1 @@
-require("codex")
+require("paste")

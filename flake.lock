@@ -239,11 +239,11 @@
         "nixpkgs": "nixpkgs_4"
       },
       "locked": {
-        "lastModified": 1798559372,
-        "narHash": "sha256-GTjTU8ZPBEuIqX9g4kjLcOYLF5q1e0X5dWHicvc1O18=",
+        "lastModified": 1798600059,
+        "narHash": "sha256-bhR/x8A5RtnBSucta0wSDNRAxaI1DKv+QwcoDLMFGFY=",
         "owner": "lu5je0",
         "repo": "pico",
-        "rev": "00267487d876d86c84f0a45aa25a857f0febcf20",
+        "rev": "5a38eb0b16bc8eb123812a21dbb2695c00375967",
         "type": "github"
       },
       "original": {
