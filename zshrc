@@ -356,18 +356,3 @@ if [[ ! -f ~/.ohmyenv ]]; then
   echo "# export PATH=~/.local/share/neovim/bin:$PATH\n# export USER_HTTP_PROXY='http://127.0.0.1:1081'" >~/.ohmyenv
 fi
 source ~/.ohmyenv
-
-# Only enable Pico-specific SSH integration on its own PTY type.
-if [[ -n $SSH_TTY && $TERM == xterm-pico ]]; then
-  function codex() {
-    if [[ -t 0 && -t 1 ]]; then
-      case "$1" in
-        exec|e|app-server|mcp-server|login|logout|--version|-V|--help|-h|completion|review)
-          command codex "$@"; return ;;
-      esac
-      command ssh-paste --wrap codex "$@"
-    else
-      command codex "$@"
-    fi
-  }
-fi
