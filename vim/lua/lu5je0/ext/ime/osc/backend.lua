@@ -35,17 +35,22 @@ end
 
 M.ascii_mode = M.normal
 
--- Local kitty also requests English from the host helper on editor exit.
--- Releasing the pane's IME is independent of that input-source preference.
-local local_kitty = vim.env.TERM == 'xterm-kitty' and not vim.env.SSH_TTY
+-- Releasing the pane's IME leaves the system input source unchanged.
+local term = vim.env.TERM
+local ssh = vim.env.SSH_TTY or vim.env.SSH_CLIENT or vim.env.SSH_CONNECTION
+local use_exit_helper = not ssh and (term == 'xterm-pico' or term == 'xterm-kitty')
 
 function M.on_exit()
   M.insert()
-  if local_kitty then require('lu5je0.ext.tui-bridge.ext.im').ascii_now() end
+  if use_exit_helper then
+    require('lu5je0.ext.tui-bridge.ext.im').ascii_now()
+  end
 end
 
 function M.setup()
-  if local_kitty then require('lu5je0.ext.tui-bridge.tui-bridge').prepare_exit() end
+  if use_exit_helper then
+    require('lu5je0.ext.tui-bridge.tui-bridge').prepare_exit()
+  end
   return M
 end
 

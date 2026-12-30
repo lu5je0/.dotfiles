@@ -60,7 +60,7 @@
 - Neovim 的 `ext/tui-bridge/installer.lua` 按 `VERSION` 下载固定 tag；WSL 选择 Windows 产物，Neovim 仅支持 macOS、Linux 与 WSL，均安装为 `~/.local/bin/tui-bridge`，不使用 `.exe` 安装后缀。
 - 原生 Linux / macOS 的 Neovim 优先校验并使用 PATH 中的 helper（包括 Nix 安装）。存在 `/nix/store` 目录时禁止下载：缺失或版本不符仅提示通过 Nix 安装或更新，`:TuiBridgeInstall` 同样只检查；其他环境保留下载到 `~/.local/bin`，不修改包管理器目录。WSL 始终使用 Windows 产物；显式 `install_dir` 保持隔离，但不绕过 Nix 的下载限制。
 - Linux 的 `aarch64` / `arm64` 架构均选择 `linux-aarch64` 资产；WSL 仅支持 x86_64，不将 WSL ARM 误识别为原生 Linux ARM。
-- 仅启用需要 helper 的后端（含 macOS / 本地 kitty 的退出切换）、实际调用 bridge 或执行 `:TuiBridgeInstall` 时检查版本和安装；模块加载与退出均不触发下载。版本检查、下载、SHA256 校验与候选文件版本检查使用异步子进程。
+- 仅启用需要 helper 的后端（含 macOS、本地 Pico 和 Kitty 的退出切换）、实际调用 bridge 或执行 `:TuiBridgeInstall` 时检查版本和安装；模块加载与退出均不触发下载。版本检查、下载、SHA256 校验与候选文件版本检查使用异步子进程。
 - 安装在目标目录下使用临时目录与安装锁；校验成功后原子替换。失败保留已有文件，只提示一次，通过 `:TuiBridgeInstall` 重试。五分钟前遗留的安装锁可自动清理，正常退出会终止安装并清理临时文件与锁。
 - bridge 就绪后才接管 Neovim 剪贴板，并按当前输入上下文同步 IME，不重放安装期间的操作。
 
@@ -141,7 +141,7 @@ OSC 1337 的 `ime_enabled` 只接受单个 ASCII 数字 `0`（暂停）或 `1`�
 
 Neovim 的 IME 适配层只调用 `normal` / `insert`，不提供 keeper、`watch` 或事件订阅接口；上述原生监听 API 仍保留。
 
-Neovim 退出时，macOS 和 Linux 优先直接写入共享连接，无法立即写入时与 WSL 一样使用已安装 helper 的 detached `-j` 单次 `ime.normal`，stdio 关闭且不等待响应；macOS 日常模式切换仍用 XkbSwitchLib。macOS / 本地 kitty 在 IME setup 时异步准备 helper，退出时缺失则跳过。OSC 宿主在挂起和退出时发送 `ime_enabled=MQ==` 解除暂停，本地 Kitty 再请求英文。WeTypeX 切到内部英文后仍处于激活状态，shell 可继续用 Shift 切回中文。
+Neovim 退出时，macOS 和 Linux 优先直接写入共享连接，无法立即写入时与 WSL 一样使用已安装 helper 的 detached `-j` 单次 `ime.normal`，stdio 关闭且不等待响应；macOS 日常模式切换仍用 XkbSwitchLib。macOS 后端及本地 Pico 和 Kitty 在 IME setup 时异步准备 helper，退出时缺失则跳过。OSC 宿主在挂起和退出时发送 `ime_enabled=MQ==` 解除暂停，本地 Pico 和 Kitty 再请求切到英文。SSH 会话只发送 OSC。WeTypeX 切到内部英文后仍处于激活状态，shell 可继续用 Shift 切回中文。
 
 ### IME 事件
 当 `ime.watch` 启用后，输入法变化时会主动推送事件（无 `id` 字段）。事件契约在各平台统一：始终带 `source_id` 与归一化的 `state`（`ascii`/`ime`）：

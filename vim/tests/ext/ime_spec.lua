@@ -5,8 +5,8 @@ local prefix = 'lu5je0.ext.'
 local original_has, original_uis = vim.fn.has, vim.api.nvim_list_uis
 local original_send, original_jobstart = vim.api.nvim_ui_send, vim.fn.jobstart
 local original_term, original_ssh, original_tmux = vim.env.TERM, vim.env.SSH_TTY, vim.env.TMUX
-local original_program = vim.env.TERM_PROGRAM
-vim.env.TERM_PROGRAM = nil
+local original_client, original_connection = vim.env.SSH_CLIENT, vim.env.SSH_CONNECTION
+vim.env.SSH_CLIENT, vim.env.SSH_CONNECTION = nil, nil
 -- Force the standalone path, independent of the host operating system.
 vim.env.XDG_RUNTIME_DIR, vim.env.HOME = nil, nil
 local platform = 'mac'
@@ -58,34 +58,44 @@ package.loaded[prefix .. 'tui-bridge.installer'] = {
 vim.api.nvim_ui_send = function(data) escapes[#escapes + 1] = data end
 backend.on_exit = function() local_exits = local_exits + 1 end
 package.loaded[prefix .. 'tui-bridge.ext.im'] = { ascii_now = backend.on_exit }
-local function check_osc(term, program, ssh, tmux)
-  vim.env.TERM, vim.env.TERM_PROGRAM, vim.env.SSH_TTY, vim.env.TMUX = term, program, ssh, tmux
+local function check_osc(term, opts)
+  opts = opts or {}
+  vim.env.TERM, vim.env.SSH_TTY, vim.env.TMUX = term, opts.tty, opts.tmux
+  vim.env.SSH_CLIENT, vim.env.SSH_CONNECTION = opts.client, opts.connection
+  local_exits, preparations = 0, 0
   package.loaded[prefix .. 'ime.osc.backend'] = nil
   local osc = require(prefix .. 'ime.osc.backend').setup()
+  local expected = opts.helper and 1 or 0
+  assert(preparations == expected, term .. ' exit helper preparation')
   local start = #escapes
   osc.normal()
   osc.insert()
   osc.ascii_mode()
+  assert(local_exits == 0, term .. ' mode changes must only send OSC')
   osc.on_exit()
+  assert(local_exits == expected, term .. ' exit helper request')
   assert(#escapes == start + 4)
-  for i, value in ipairs({ 'MA==', 'MQ==', 'MA==', 'MQ==' }) do
+  for i, value in ipairs { 'MA==', 'MQ==', 'MA==', 'MQ==' } do
     local msg = '\27]1337;SetUserVar=ime_enabled=' .. value .. '\7'
-    if tmux then msg = '\27Ptmux;\27' .. msg .. '\27\\' end
+    if opts.tmux then
+      msg = '\27Ptmux;\27' .. msg .. '\27\\'
+    end
     assert(escapes[start + i] == msg, term .. ' message ' .. i)
   end
 end
-check_osc('xterm-256color', nil, '/dev/pts/1')
-check_osc('tmux-256color', 'tmux', '/dev/pts/1', 'tmux')
-check_osc('xterm-pico')
-check_osc('xterm-pico', nil, '/dev/pts/1')
-assert(local_exits == 0 and preparations == 0)
-check_osc('xterm-kitty')
-platform = 'linux'
-check_osc('xterm-kitty')
-check_osc('xterm-kitty', nil, '/dev/pts/1')
-assert(local_exits == 2 and preparations == 2, 'only local kitty uses the exit helper')
-print('PASS ime_enabled, exit, tmux, pico, local/SSH kitty')
-vim.env.TERM_PROGRAM = original_program
+check_osc('xterm-256color', { tty = '/dev/pts/1' })
+check_osc('tmux-256color', { tmux = 'tmux', tty = '/dev/pts/1' })
+for _, term in ipairs { 'xterm-pico', 'xterm-kitty' } do
+  platform = 'mac'
+  check_osc(term, { helper = true })
+  platform = 'linux'
+  check_osc(term, { helper = true })
+  check_osc(term, { tty = '/dev/pts/1' })
+  check_osc(term, { client = '127.0.0.1 1234 22' })
+  check_osc(term, { connection = '127.0.0.1 1234 127.0.0.1 22' })
+end
+print('PASS ime_enabled, exit, tmux, local/SSH Pico and Kitty')
+vim.env.SSH_CLIENT, vim.env.SSH_CONNECTION = original_client, original_connection
 vim.fn.has, vim.api.nvim_list_uis = original_has, original_uis
 vim.api.nvim_ui_send = original_send
 vim.env.TERM, vim.env.SSH_TTY, vim.env.TMUX = original_term, original_ssh, original_tmux
@@ -95,6 +105,7 @@ package.loaded[prefix .. 'tui-bridge.ext.im'] = nil
 -- Inspect real backend requests. Missing helper must neither install nor spawn.
 package.loaded[prefix .. 'tui-bridge.tui-bridge'] = nil
 local jobs, installed = {}, '/test/helper'
+preparations = 0
 vim.fn.jobstart = function(argv, opts)
   jobs[#jobs + 1] = { argv = argv, opts = opts }
   return 1
@@ -109,13 +120,13 @@ local bridge = require(prefix .. 'tui-bridge.tui-bridge')
 require(prefix .. 'ime.tui-bridge.backend').on_exit()
 assert(vim.json.decode(jobs[1].argv[3]).method == 'normal')
 local mac = require(prefix .. 'ime.mac.backend').setup()
-assert(preparations == 3, 'macOS setup must prepare the helper asynchronously')
+assert(preparations == 1, 'macOS setup must prepare the helper asynchronously')
 assert(mac.on_exit())
 local mac_job = jobs[2]
 assert(vim.deep_equal(mac_job.argv, jobs[1].argv), 'macOS must use the same helper request')
 installed = nil
 assert(not bridge.call_detached('ime', 'normal') and #jobs == 2)
-assert(not mac.on_exit() and #jobs == 2 and preparations == 3, 'exit must not install a missing helper')
+assert(not mac.on_exit() and #jobs == 2 and preparations == 1, 'exit must not install a missing helper')
 for _, job in ipairs(jobs) do
   assert(job.opts.detach and job.opts.stdin == 'null' and job.opts.stdout == 'null' and job.opts.stderr == 'null')
 end
