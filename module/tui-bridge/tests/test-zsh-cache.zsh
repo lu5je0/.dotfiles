@@ -100,13 +100,14 @@ sync_frame miss
   [[ $data == 'head-test' ]] || die leading-dash-content
 }
 
-# Exercise UTF-8 cut across syswrite boundaries and the large message path.
+# The peer reads after each send. Fit both multi-block frames in macOS's 8 KiB socket buffer.
 saved_path=$PATH
-PATH=$PATH:${(pl:4600::界:)""}
+PATH=/bin:/usr/bin:${(pl:4096::x:)""}
 sync_frame miss
 long_frame=$frame
 (( $#_tui_frames > 1 )) || die short
-payload=${(pl:4200::测:)""}
+# H42 and US take four bytes, so 测 straddles the 4096-byte boundary.
+payload=${(pl:4091::x:)""}测
 _tui_send H42 "$payload" || die long-send
 raw=''
 while [[ $raw != *$'\x1e' ]]; do
@@ -125,10 +126,17 @@ sync_frame miss
 
 # 模拟同批加载的函数和别名，旧的高亮请求仍在途中。
 (
+  # 两种异步回调都要保留 LASTWIDGET，否则会打断连续的 Ctrl+D。
+  handler=( ${(z)"$(zle -F -L $_tui_fd)"} )
+  [[ $handler[3] == $_tui_fd ]] || die fd-widget
   zle() {
     (( $# )) || return 0
-    [[ $1 == _tui_refresh ]] || die unexpected-widget
-    _tui_refresh
+    [[ $2 == -f && $3 == nolast ]] || die last-widget
+    case $1 in
+      _tui_refresh) _tui_refresh ;;
+      _tui_receive) _tui_receive "$argv[-1]" ;;
+      *) die unexpected-widget ;;
+    esac
   }
   [[ -n $on_load ]] || die atload
   BUFFER=late_cmd
@@ -143,7 +151,8 @@ sync_frame miss
   ZINIT_RUN=(aliases)
   alias late_alias='late_cmd demo_secret'
   "$on_load"
-  _tui_apply H$old '0 8 fg=red,bold'
+  syswrite -o $peer -- H$old$'\x1f0 8 fg=red,bold\x1e' || die reply
+  "$handler[-1]" $_tui_fd
   (( _tui_busy > old )) || die stale-highlight
   raw=''
   while [[ $raw != *$'\x1e'H$_tui_busy$'\x1flate_cmd\x1e' ]]; do

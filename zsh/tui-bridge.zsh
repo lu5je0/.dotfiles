@@ -26,7 +26,7 @@ _tui_connect() {
   fi
   # 留出 3–9 给用户的重定向。zsocket 不支持 CLOEXEC，执行命令前主动关闭。
   exec {_tui_fd}>&$REPLY {REPLY}>&- || return 1
-  zle -F -w $_tui_fd _tui_receive || { _tui_close; return 1; }
+  zle -F $_tui_fd _tui_readable || { _tui_close; return 1; }
 }
 
 _tui_close() {
@@ -169,7 +169,7 @@ _tui_sync() {
 # Zinit 在 atload 返回后才移除当前任务。同一批插件只在最后同步一次。
 _tui_loaded() {
   [[ -n $_tui_fd ]] && (( $#ZINIT_RUN <= 1 )) && zle || return 0
-  zle _tui_refresh
+  zle _tui_refresh -f nolast
 }
 
 # 在 ZLE 小部件中读取当前输入，沿用提示符处的选项，避免读到插件的局部选项。
@@ -203,6 +203,11 @@ _tui_apply() {
   region_highlight=( "${(@)region_highlight:#* memo=tui-bridge}" )
   [[ -z $1 ]] || region_highlight=( "${^@} memo=tui-bridge" "${region_highlight[@]}" )
   zle -R
+}
+
+# zle -F -w 会覆盖 LASTWIDGET，打断连续的 Ctrl+D 等按键。
+_tui_readable() {
+  zle _tui_receive -f nolast -- "$1"
 }
 
 _tui_receive() {

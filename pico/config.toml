@@ -2,15 +2,16 @@
 font_size = 14
 padding = 0
 border = true
-safe_area = { top = 0, right = 0, bottom = 0, left = 0 }
+safe_area = { top = 0.0, right = 2.0, bottom = 2.0, left = 2.0 }
 step_resize = true
 local_persistence = false
 vsync = true
+adaptive_background = true
 
 # 按屏幕单独调节时，取消下一段的注释。内置屏用 main，外接屏用 external。
 [[rules]]
 when = { host = "undying", screen = "main" }
-font_size = 16
+font_size = 15.5
 tab_font_size = 14
 
 [[rules]]
