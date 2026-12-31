@@ -6,8 +6,7 @@
 +import GLib from 'gi://GLib';
  import GObject from 'gi://GObject';
  import Mtk from 'gi://Mtk';
-@@ -6,3 +7,5 @@
- import * as Main from 'resource:///org/gnome/shell/ui/main.js';
+@@ -7,2 +8,4 @@
  import * as Params from 'resource:///org/gnome/shell/misc/params.js';
 +import {adaptPanelText} from './candidateText.js';
 +import {PanelFrame} from './panelFrame.js';
@@ -18,12 +17,13 @@
 +    adaptPanelText(label);
      return label;
  }
-@@ -27,3 +31,4 @@
+@@ -27,4 +31,5 @@
          this.panel = new BoxPointer.BoxPointer(this._arrowSide,
                                                 {x_align : Clutter.ActorAlign.START});
 +        this.panel.set_offscreen_redirect(Clutter.OffscreenRedirect.AUTOMATIC_FOR_OPACITY);
          this.panel.style_class = 'popup-menu-boxpointer';
-@@ -36,5 +41,6 @@
+         this.panel.add_style_class_name('popup-menu');
+@@ -37,5 +42,6 @@
 -            style_class : 'popup-menu-content',
              orientation : Clutter.Orientation.VERTICAL,
          });
@@ -39,16 +39,32 @@
 +            style_class : 'kimpanel-candidates',
              orientation : this.kimpanel.isLookupTableVertical() ?
                  Clutter.Orientation.VERTICAL : Clutter.Orientation.HORIZONTAL,
-@@ -158,5 +165,11 @@
+@@ -152,11 +159,27 @@
+         // update label and text
+         let lookupTable = this.lookupTableLayout.get_children();
++        const defaultFont = this.kimpanel.settings.get_user_value('font') === null;
+         for (let i = 0; i < lookupTable.length; i++) {
+             if (label[i].length == 0)
+                 lookupTable[i].ignore_focus = true;
+             else
                  lookupTable[i].ignore_focus = false;
              lookupTable[i].candidate_index = i;
 -            lookupTable[i].text = label[i] + table[i];
 +            const number = label[i].match(/^(\d+)[.]?\s*$/u);
-+            const prefix = number ? number[1] + '\u2005' : label[i];
-+            const escapedLabel = GLib.markup_escape_text(prefix, -1);
-+            const escapedText = GLib.markup_escape_text(table[i], -1);
-+            const alpha = i === this.kimpanel.cursor ? '100%' : '64%';
++            const active = i === this.kimpanel.cursor;
++            const alpha = active ? '100%' : '64%';
++            let prefix = number ? number[1] + '\u2005' : GLib.markup_escape_text(label[i], -1);
++            if (number && defaultFont) {
++                // Adwaita's proportional 1 has no foot. Pad it to match tabular digits.
++                const one = number[1] === '1';
++                const gap = one ? '\u2005\u2006' : '\u2006';
++                prefix = `<span font_family="Adwaita Sans" weight="540" rise="${1.5 * Pango.SCALE}" ` +
++                    `font_features="${one ? 'pnum' : 'tnum'}">${number[1]}${gap}</span>`;
++            }
++            let text = GLib.markup_escape_text(table[i], -1);
++            if (defaultFont)
++                text = `<span weight="${active ? 525 : 460}">${text}</span>`;
 +            lookupTable[i].clutter_text.set_markup(
-+                `<span size="81.25%" alpha="${alpha}">${escapedLabel}</span>${escapedText}`);
++                `<span size="81.25%" alpha="${alpha}">${prefix}</span>${text}`);
          }
      }

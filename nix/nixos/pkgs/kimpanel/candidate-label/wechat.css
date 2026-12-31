@@ -8,14 +8,14 @@
   background-color: #ffffff;
   color: #444444;
   border: 1px solid rgba(0, 0, 0, 0.18);
-  border-radius: 9px;
+  border-radius: 10px;
   box-shadow: 0 4px 12px 0 rgba(0, 0, 0, 0.18);
   padding: 3px;
   spacing: 0;
 }
 
 .kimpanel-candidates {
-  spacing: 6px;
+  spacing: 8px;
 }
 
 .kimpanel-popup-content .kimpanel-label {
@@ -26,7 +26,8 @@
 .kimpanel-popup-content .kimpanel-candidate-item {
   background-color: transparent;
   border: none;
-  border-radius: 6px;
+  border-radius: 7px;
+  padding: 0 7px 2px;
   margin: 0;
   box-shadow: none;
 }
@@ -37,6 +38,6 @@
 
 .kimpanel-popup-content .kimpanel-candidate-item:active,
 .kimpanel-popup-content .kimpanel-candidate-item:active:hover {
-  background-color: #02b176;
+  background-color: #00b177;
   color: #ffffff;
 }
