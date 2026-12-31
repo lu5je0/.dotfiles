@@ -13,7 +13,7 @@
 
 各平台的 `packages.nix` 将自己的 `./pkgs` 路径传给 `common/packages.nix`。
 共用函数将同一份 `commonPkgs` 用于平台包合并和共用安装清单，返回 `localPkgs`、`commonSystemPackages` 和 `commonUserPackages`。
-系统模块通过 `localPkgs` 使用当前平台的包，例如 `localPkgs.kitty` 或 Linux 专属的 `localPkgs.tilewindow`。
+系统模块通过 `localPkgs` 使用当前平台的包，例如 `localPkgs.pico` 或 Linux 专属的 `localPkgs.tilewindow`。
 NixOS 和 Darwin 各自的 `packages.nix` 注入这个参数。主机专属包留在对应的主机目录。
 根 flake 默认导出两个平台的完整包集合。跨平台包只需在 `common/pkgs/default.nix` 登记一次，
 就能在 x86_64 Linux 和 Apple Silicon Mac 上独立构建，例如 `nix build .#neovim`。
@@ -42,6 +42,15 @@ nh os switch --hostname raider
 ```
 
 应用网络配置可能中断 SSH；需要时通过虚拟机控制台操作，随后连接 `192.168.1.3`。
+
+## 桌面终端
+
+NixOS 桌面主机和 Apple Silicon Mac 默认安装 pico。GNOME 文件管理器的「在终端中打开」使用 pico，启动目录为所选文件夹。
+定制 Kitty 仅按需安装到用户 profile，包含 `kitten` 和终端描述文件。
+
+```sh
+nix profile add ~/.dotfiles#kitty
+```
 
 ## 桌面应用图标
 
@@ -125,9 +134,7 @@ GNOME 已缓存的名称、图标和右键动作列表仍可能需要重新登�
 该模块通过根 flake 锁定的 `darwin-rebuild` 应用 `.#mac`，并在成功后清理旧的
 `~/.config/nix/nix.conf -> ~/.dotfiles/nix-mac/nix.conf` 链接。
 
-`nix-darwin` 安装定制 Kitty、`kitten` 和 Kitty 使用的 `JetBrainsMonoNL Nerd Font Mono` 字体。
-应用位于 `/Applications/Nix Apps/kitty.app`，字体安装到 `/Library/Fonts/Nix Fonts`。
-`setup.py` 的 `kitty` 模块将 `~/.config/kitty` 链接到仓库中的配置目录，方便直接修改并在 Kitty 中重载。
+`nix-darwin` 将 pico 安装到 `/Applications/Nix Apps/pico.app`，将 `JetBrainsMonoNL Nerd Font Mono` 字体安装到 `/Library/Fonts/Nix Fonts`。
 
 本地 flake 使用普通目录路径，让 Nix 按 Git 已跟踪文件取源，避免 `path:` 连同 `.git`
 内的 socket 等运行时文件一起复制。已跟踪文件的未提交修改会生效；新增配置文件需先 `git add`。

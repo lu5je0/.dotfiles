@@ -18,7 +18,7 @@ in
     commonSystemPackages
     ++ commonUserPackages
     ++ [
-      localPkgs.kitty
+      localPkgs.pico
       localPkgs.panel-stats
       pkgs.btop
       pkgs.google-chrome

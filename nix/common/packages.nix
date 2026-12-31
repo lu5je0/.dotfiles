@@ -13,7 +13,6 @@ in
 
   commonSystemPackages = with pkgs; [
     lrzsz
-    kitty.terminfo
     (python3.withPackages (pythonPackages: [ pythonPackages.requests ]))
     htop
     git

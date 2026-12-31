@@ -33,7 +33,7 @@
   ];
 
   environment.systemPackages = with pkgs; [
-    localPkgs.kitty
+    localPkgs.pico
     localPkgs.mark-shot
     localPkgs.panel-stats
     localPkgs.quickrdp
