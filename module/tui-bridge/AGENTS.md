@@ -33,6 +33,7 @@
 - macOS 固定使用 ~/.local/state/tui-bridge/socket。nix-darwin 激活时在当前控制台用户的 GUI 会话中补注册 org.nixos.tui-bridge，已注册时仅在 plist 变化后重新加载。无图形会话时由系统在登录时注册。--ensure 通过 launchctl kickstart 按需启动，不能带 -k。AppKit 和 Carbon 的请求在主线程串行执行。
 - 仅 Nix 版本使用用户服务。独立版 --ensure 通过 posix_spawn 创建独立会话，后台执行 --serve-local，关闭终端后继续运行。linux/local.cc 对私有目录和同 UID 套接字做检查，用进程锁排除并发启动。独立 Linux 优先使用 $XDG_RUNTIME_DIR，缺失时使用与 macOS 相同的路径。
 - NixOS 用 systemd 用户套接字按需启动共享服务。每个用户使用私有的 $XDG_RUNTIME_DIR/tui-bridge/socket（目录 0700，套接字 0600），服务检查连接者 UID。--serve 使用 systemd 的监听描述符 3，不暴露 TCP 端口。
+- NixOS 的 `nix/nixos/modules/tui-bridge.nix` 只将服务加入 `graphical-session.target` 的停止流程，注销时保留套接字。图形会话就绪后，`tui-bridge-session.service` 用 `try-restart` 让登录前由 SSH 或 Zsh 唤起的实例继承用户管理器中的新显示环境（含 Mutter 的 `XAUTHORITY`），未运行时不启动。
 - linux/server.cc 在同一监听端点按首字节识别连接类型。S 保留给独立的统计连接，统计协议和计时实现在 linux/stats.cc。Neovim 使用单行 JSON，Zsh 通过 zsh/tui-bridge.zsh 使用 US 分字段、RS 分帧的 C、N、G 和 H 请求。详见 prompt/README.md。响应按递增连接 ID 分发，禁止按可复用的描述符路由。输入、剪贴板及命令行原文不得写入日志。
 - 本机 Linux 和 macOS 的 Neovim 通过 vim.uv 连接，冷启动或遇到过期的套接字时调用 --ensure 并重连一次，SSH 和 WSL 保留独立通道，退出请求优先写入现有连接。Zsh 默认只在编辑时连接，执行命令前关闭。启动时连不上套接字就只显示基础提示符，跳过 Git 状态与语法高亮。Pico 和 Kitty 直接处理分屏的 `ime_enabled` 用户变量。
 - 高亮元数据按连接隔离。N 帧中以 ASCII 29 开头的字段表示别名分类或 Shell 选项，其他字段仍为名称。调用 emulate 前先保存用户的 INTERACTIVE_COMMENTS 与 AUTO_CD。只传别名名称和用途，不传正文。解析命令替换时保留外层命令状态，限制递归深度和路径查询次数，禁止求值或执行输入。
