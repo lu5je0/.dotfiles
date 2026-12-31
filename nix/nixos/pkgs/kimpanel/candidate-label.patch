@@ -39,7 +39,7 @@
 +            style_class : 'kimpanel-candidates',
              orientation : this.kimpanel.isLookupTableVertical() ?
                  Clutter.Orientation.VERTICAL : Clutter.Orientation.HORIZONTAL,
-@@ -152,11 +159,27 @@
+@@ -152,11 +159,35 @@
          // update label and text
          let lookupTable = this.lookupTableLayout.get_children();
 +        const defaultFont = this.kimpanel.settings.get_user_value('font') === null;
@@ -64,7 +64,15 @@
 +            let text = GLib.markup_escape_text(table[i], -1);
 +            if (defaultFont)
 +                text = `<span weight="${active ? 525 : 460}">${text}</span>`;
-+            lookupTable[i].clutter_text.set_markup(
-+                `<span size="81.25%" alpha="${alpha}">${prefix}</span>${text}`);
++            // Clutter 51 measures on buffer notification, before set_markup
++            // replaces the previous candidate's byte ranges and font weights.
++            const actor = lookupTable[i].clutter_text;
++            const buffer = actor.get_buffer();
++            buffer.freeze_notify();
++            try {
++                actor.set_markup(`<span size="81.25%" alpha="${alpha}">${prefix}</span>${text}`);
++            } finally {
++                buffer.thaw_notify();
++            }
          }
      }
