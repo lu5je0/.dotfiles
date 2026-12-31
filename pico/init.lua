@@ -1,1 +1,2 @@
-require("paste")
+require("apps.zsh")
+require("apps.codex")
