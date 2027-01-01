@@ -51,32 +51,34 @@ vim.api.nvim_del_augroup_by_name('ime-status')
 print('PASS lazy loading, unconditional exit, suspend, and late callback guard')
 
 -- Test OSC routing without changing the real desktop input source.
-local escapes, local_exits, preparations = {}, 0, 0
-package.loaded[prefix .. 'tui-bridge.installer'] = {
-  default = function() return { ensure = function() preparations = preparations + 1 end } end,
-}
+local escapes = {}
 vim.api.nvim_ui_send = function(data) escapes[#escapes + 1] = data end
-backend.on_exit = function() local_exits = local_exits + 1 end
-package.loaded[prefix .. 'tui-bridge.ext.im'] = { ascii_now = backend.on_exit }
+local function unexpected_bridge()
+  error('OSC mode must not prepare or invoke an IME helper')
+end
+package.loaded[prefix .. 'tui-bridge.tui-bridge'] = { prepare_exit = unexpected_bridge }
+package.loaded[prefix .. 'tui-bridge.ext.im'] = { ascii_now = unexpected_bridge }
 local function check_osc(term, opts)
   opts = opts or {}
   vim.env.TERM, vim.env.SSH_TTY, vim.env.TMUX = term, opts.tty, opts.tmux
   vim.env.SSH_CLIENT, vim.env.SSH_CONNECTION = opts.client, opts.connection
-  local_exits, preparations = 0, 0
   package.loaded[prefix .. 'ime.osc.backend'] = nil
   local osc = require(prefix .. 'ime.osc.backend').setup()
-  local expected = opts.helper and 1 or 0
-  assert(preparations == expected, term .. ' exit helper preparation')
   local start = #escapes
   osc.normal()
   osc.insert()
   osc.ascii_mode()
-  assert(local_exits == 0, term .. ' mode changes must only send OSC')
   osc.on_exit()
-  assert(local_exits == expected, term .. ' exit helper request')
-  assert(#escapes == start + 4)
-  for i, value in ipairs { 'MA==', 'MQ==', 'MA==', 'MQ==' } do
-    local msg = '\27]1337;SetUserVar=ime_enabled=' .. value .. '\7'
+  local expected = {
+    'ime_enabled=MA==',
+    'ime_enabled=MQ==',
+    'ime_enabled=MA==',
+    'ime_enabled=MQ==',
+    'ime_mode=ZW4=',
+  }
+  assert(#escapes == start + #expected)
+  for i, value in ipairs(expected) do
+    local msg = '\27]1337;SetUserVar=' .. value .. '\7'
     if opts.tmux then
       msg = '\27Ptmux;\27' .. msg .. '\27\\'
     end
@@ -84,17 +86,18 @@ local function check_osc(term, opts)
   end
 end
 check_osc('xterm-256color', { tty = '/dev/pts/1' })
+check_osc('tmux-256color', { tmux = 'tmux' })
 check_osc('tmux-256color', { tmux = 'tmux', tty = '/dev/pts/1' })
 for _, term in ipairs { 'xterm-pico', 'xterm-kitty' } do
   platform = 'mac'
-  check_osc(term, { helper = true })
+  check_osc(term)
   platform = 'linux'
-  check_osc(term, { helper = true })
+  check_osc(term)
   check_osc(term, { tty = '/dev/pts/1' })
   check_osc(term, { client = '127.0.0.1 1234 22' })
   check_osc(term, { connection = '127.0.0.1 1234 127.0.0.1 22' })
 end
-print('PASS ime_enabled, exit, tmux, local/SSH Pico and Kitty')
+print('PASS ime_enabled, ime_mode=en on exit, tmux, local/SSH Pico and Kitty')
 vim.env.SSH_CLIENT, vim.env.SSH_CONNECTION = original_client, original_connection
 vim.fn.has, vim.api.nvim_list_uis = original_has, original_uis
 vim.api.nvim_ui_send = original_send
@@ -105,7 +108,7 @@ package.loaded[prefix .. 'tui-bridge.ext.im'] = nil
 -- Inspect real backend requests. Missing helper must neither install nor spawn.
 package.loaded[prefix .. 'tui-bridge.tui-bridge'] = nil
 local jobs, installed = {}, '/test/helper'
-preparations = 0
+local preparations = 0
 vim.fn.jobstart = function(argv, opts)
   jobs[#jobs + 1] = { argv = argv, opts = opts }
   return 1

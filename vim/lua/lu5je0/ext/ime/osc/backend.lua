@@ -1,8 +1,9 @@
--- OSC 1337 SetUserVar carries one ASCII digit, encoded once as Base64.
+-- OSC 1337 SetUserVar carries Base64-encoded ASCII values.
 local M = {}
 local osc = {
   normal = '\27]1337;SetUserVar=ime_enabled=MA==\7',
   insert = '\27]1337;SetUserVar=ime_enabled=MQ==\7',
+  english = '\27]1337;SetUserVar=ime_mode=ZW4=\7',
 }
 
 -- tmux requires allow-passthrough and doubled ESC bytes inside DCS.
@@ -35,22 +36,13 @@ end
 
 M.ascii_mode = M.normal
 
--- Releasing the pane's IME leaves the system input source unchanged.
-local term = vim.env.TERM
-local ssh = vim.env.SSH_TTY or vim.env.SSH_CLIENT or vim.env.SSH_CONNECTION
-local use_exit_helper = not ssh and (term == 'xterm-pico' or term == 'xterm-kitty')
-
+-- Release the pane first. Language requests are ignored while IME is paused.
 function M.on_exit()
   M.insert()
-  if use_exit_helper then
-    require('lu5je0.ext.tui-bridge.ext.im').ascii_now()
-  end
+  send('english')
 end
 
 function M.setup()
-  if use_exit_helper then
-    require('lu5je0.ext.tui-bridge.tui-bridge').prepare_exit()
-  end
   return M
 end
 

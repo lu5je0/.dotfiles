@@ -111,7 +111,7 @@
 
 ### 终端适配
 
-OSC 1337 的 `ime_enabled` 只接受单个 ASCII 数字 `0`（暂停）或 `1`（允许）的标准 Base64。Pico 和 Kitty 只处理输入法开关，禁止通过终端变量执行任意本地桥接命令。
+OSC 1337 的 `ime_enabled` 只接受单个 ASCII 数字 `0`（暂停）或 `1`（允许）的标准 Base64。OSC 后端通过 Pico 的 `ime_mode=ZW4=` 请求英文，禁止通过终端变量执行任意本地桥接命令。
 
 ### IME 接口
 1. `ime.normal`
@@ -142,7 +142,7 @@ OSC 1337 的 `ime_enabled` 只接受单个 ASCII 数字 `0`（暂停）或 `1`�
 
 Neovim 的 IME 适配层只调用 `normal` / `insert`，不提供 keeper、`watch` 或事件订阅接口；上述原生监听 API 仍保留。
 
-Neovim 退出时，macOS 和 Linux 优先直接写入共享连接，无法立即写入时与 WSL 一样使用已安装 helper 的 detached `-j` 单次 `ime.normal`，stdio 关闭且不等待响应；macOS 日常模式切换仍用 XkbSwitchLib。macOS 后端及本地 Pico 和 Kitty 在 IME setup 时异步准备 helper，退出时缺失则跳过。OSC 宿主在挂起和退出时发送 `ime_enabled=MQ==` 解除暂停，本地 Pico 和 Kitty 再请求切到英文。SSH 会话只发送 OSC。WeTypeX 切到内部英文后仍处于激活状态，shell 可继续用 Shift 切回中文。
+Neovim 的 OSC 后端在挂起和退出时依次发送 `ime_enabled=MQ==` 和 `ime_mode=ZW4=`，解除暂停后请求英文。本地与 SSH 使用相同报文，不通过桥接进程切换。非 OSC 的 macOS 和 Linux 后端退出时优先直接写入共享连接，无法立即写入时与 WSL 一样使用已安装 helper 的 detached `-j` 单次 `ime.normal`，stdio 关闭且不等待响应。macOS 后端在 IME setup 时异步准备 helper，日常模式切换仍用 XkbSwitchLib。WeTypeX 切到内部英文后仍处于激活状态，shell 可继续用 Shift 切回中文。
 
 ### IME 事件
 当 `ime.watch` 启用后，输入法变化时会主动推送事件（无 `id` 字段）。事件契约在各平台统一：始终带 `source_id` 与归一化的 `state`（`ascii`/`ime`）：
