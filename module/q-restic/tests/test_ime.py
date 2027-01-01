@@ -6,9 +6,9 @@ from unittest.mock import call, patch
 from test_q_restic import q
 
 
-OFF = b"\x1b]1337;SetUserVar=ime_enabled=MA==\x07"
-ON = b"\x1b]1337;SetUserVar=ime_enabled=MQ==\x07"
-ENGLISH = b"\x1b]1337;SetUserVar=ime_mode=ZW4=\x07"
+OFF = b"\x1b]57426;pico;ime;enabled=0\x07"
+ON = b"\x1b]57426;pico;ime;enabled=1\x07"
+ENGLISH = b"\x1b]57426;pico;ime;mode=en\x07"
 
 
 @patch.dict(os.environ, {"TERM": "xterm-pico", "TMUX": "", "Q_RESTIC_IME_DEBUG": ""})

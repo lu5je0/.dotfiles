@@ -1172,16 +1172,16 @@ def do_unmount(cfg, override=None):
     die(f"卸载失败，请关闭占用 {target} 的程序或检查卸载权限")
 
 
-# OSC 1337 SetUserVar. Always release the gate on exit and suspend.
+# Pico OSC 57426. Always release the gate on exit and suspend.
 IME_OSC = {
-    "normal": "\x1b]1337;SetUserVar=ime_enabled=MA==\x07",
-    "insert": "\x1b]1337;SetUserVar=ime_enabled=MQ==\x07",
-    "english": "\x1b]1337;SetUserVar=ime_mode=ZW4=\x07",
+    "normal": "\x1b]57426;pico;ime;enabled=0\x07",
+    "insert": "\x1b]57426;pico;ime;enabled=1\x07",
+    "english": "\x1b]57426;pico;ime;mode=en\x07",
 }
 
 
 def tmux_wrap(osc):
-    """tmux 会吞掉 OSC 1337，必须用 DCS passthrough 包一层（内层 ESC 加倍）。
+    """tmux 会吞掉 OSC 57426，必须用 DCS passthrough 包一层（内层 ESC 加倍）。
 
     依赖 tmux 的 `set -g allow-passthrough on`。和 nvim/zsh 侧同一套包装。
     """
@@ -1189,7 +1189,7 @@ def tmux_wrap(osc):
 
 
 def terminal_supports_ime():
-    """Only target terminals configured for ime_enabled."""
+    """Only target terminals configured for Pico IME control."""
     names = ("xterm-kitty", "xterm-pico")
     if os.environ.get("TERM") in names:
         return True

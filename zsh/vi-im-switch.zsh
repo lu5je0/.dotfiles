@@ -6,11 +6,10 @@ if [[ -n $WSL_DISTRO_NAME && $TERM != (xterm-kitty|xterm-pico) ]]; then
     "/mnt/d/bin/toDisableIME.exe"
   }
 else
-  # Standard Base64 for ASCII 0 (pause) and 1 (allow).
-  _ime_osc_normal=$'\033]1337;SetUserVar=ime_enabled=MA==\007'
-  _ime_osc_insert=$'\033]1337;SetUserVar=ime_enabled=MQ==\007'
+  _ime_osc_normal=$'\033]57426;pico;ime;enabled=0\007'
+  _ime_osc_insert=$'\033]57426;pico;ime;enabled=1\007'
 
-  # tmux consumes OSC 1337 instead of forwarding it, so inside tmux the escape has
+  # tmux consumes OSC 57426 instead of forwarding it, so inside tmux the escape has
   # to travel in a DCS passthrough wrapper with every inner ESC doubled. Requires
   # `set -g allow-passthrough on` (tmux/tmux.conf).
   if [[ -n $TMUX ]]; then

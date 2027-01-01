@@ -35,7 +35,7 @@
 - NixOS 用 systemd 用户套接字按需启动共享服务。每个用户使用私有的 $XDG_RUNTIME_DIR/tui-bridge/socket（目录 0700，套接字 0600），服务检查连接者 UID。--serve 使用 systemd 的监听描述符 3，不暴露 TCP 端口。
 - NixOS 的 `nix/nixos/modules/tui-bridge.nix` 只将服务加入 `graphical-session.target` 的停止流程，注销时保留套接字。图形会话就绪后，`tui-bridge-session.service` 用 `try-restart` 让登录前由 SSH 或 Zsh 唤起的实例继承用户管理器中的新显示环境（含 Mutter 的 `XAUTHORITY`），未运行时不启动。
 - linux/server.cc 在同一监听端点按首字节识别连接类型。S 保留给独立的统计连接，统计协议和计时实现在 linux/stats.cc。Neovim 使用单行 JSON，Zsh 通过 zsh/tui-bridge.zsh 使用 US 分字段、RS 分帧的 C、N、G 和 H 请求。详见 prompt/README.md。响应按递增连接 ID 分发，禁止按可复用的描述符路由。输入、剪贴板及命令行原文不得写入日志。
-- 本机 Linux 和 macOS 的 Neovim 通过 vim.uv 连接，冷启动或遇到过期的套接字时调用 --ensure 并重连一次，SSH 和 WSL 保留独立通道，退出请求优先写入现有连接。Zsh 默认只在编辑时连接，执行命令前关闭。启动时连不上套接字就只显示基础提示符，跳过 Git 状态与语法高亮。Pico 和 Kitty 直接处理分屏的 `ime_enabled` 用户变量。
+- 本机 Linux 和 macOS 的 Neovim 通过 vim.uv 连接，冷启动或遇到过期的套接字时调用 --ensure 并重连一次，SSH 和 WSL 保留独立通道，退出请求优先写入现有连接。Zsh 默认只在编辑时连接，执行命令前关闭。启动时连不上套接字就只显示基础提示符，跳过 Git 状态与语法高亮。Pico 和 Kitty 通过 `OSC 57426;pico;ime;` 直接控制每个分屏的输入法开关。
 - 高亮元数据按连接隔离。N 帧中以 ASCII 29 开头的字段表示别名分类或 Shell 选项，其他字段仍为名称。调用 emulate 前先保存用户的 INTERACTIVE_COMMENTS 与 AUTO_CD。只传别名名称和用途，不传正文。解析命令替换时保留外层命令状态，限制递归深度和路径查询次数，禁止求值或执行输入。
 - Zsh 先发送只依赖工作目录的 G，再同步 C/N，首个 H 必须排在 C/N 之后。只缓存最近一次元数据和按 4096 字节分块的 C/N，目录改变时重新打包，重连时始终重发。长 G/H 使用局部数组，不能覆盖缓存。服务端按完整 N 帧复用最多四份解析结果，超过 64 KiB 的帧只用于当前连接。修改后在仓库根目录运行 zsh -df module/tui-bridge/tests/test-zsh-cache.zsh。
 - GitRequests 按目录合并仍在处理的请求。跨目录合并必须由 libgit2 确认同一工作树，严禁按路径前缀猜测。只允许复用入队时还没完成的结果。回复按连接分别补回标签，已完成的扫描不能用时间窗口复用给新请求。
@@ -111,7 +111,7 @@
 
 ### 终端适配
 
-OSC 1337 的 `ime_enabled` 只接受单个 ASCII 数字 `0`（暂停）或 `1`（允许）的标准 Base64。OSC 后端通过 Pico 的 `ime_mode=ZW4=` 请求英文，禁止通过终端变量执行任意本地桥接命令。
+`OSC 57426;pico;ime;` 后接 `enabled=0`（暂停）或 `enabled=1`（允许）。OSC 后端通过 Pico 的 `mode=en` 请求英文，禁止通过终端变量执行任意本地桥接命令。
 
 ### IME 接口
 1. `ime.normal`
@@ -142,7 +142,7 @@ OSC 1337 的 `ime_enabled` 只接受单个 ASCII 数字 `0`（暂停）或 `1`�
 
 Neovim 的 IME 适配层只调用 `normal` / `insert`，不提供 keeper、`watch` 或事件订阅接口；上述原生监听 API 仍保留。
 
-Neovim 的 OSC 后端在挂起和退出时依次发送 `ime_enabled=MQ==` 和 `ime_mode=ZW4=`，解除暂停后请求英文。本地与 SSH 使用相同报文，不通过桥接进程切换。非 OSC 的 macOS 和 Linux 后端退出时优先直接写入共享连接，无法立即写入时与 WSL 一样使用已安装 helper 的 detached `-j` 单次 `ime.normal`，stdio 关闭且不等待响应。macOS 后端在 IME setup 时异步准备 helper，日常模式切换仍用 XkbSwitchLib。WeTypeX 切到内部英文后仍处于激活状态，shell 可继续用 Shift 切回中文。
+Neovim 的 OSC 后端在挂起和退出时依次发送 `enabled=1` 和 `mode=en`，解除暂停后请求英文。本地与 SSH 使用相同报文，不通过桥接进程切换。非 OSC 的 macOS 和 Linux 后端退出时优先直接写入共享连接，无法立即写入时与 WSL 一样使用已安装 helper 的 detached `-j` 单次 `ime.normal`，stdio 关闭且不等待响应。macOS 后端在 IME setup 时异步准备 helper，日常模式切换仍用 XkbSwitchLib。WeTypeX 切到内部英文后仍处于激活状态，shell 可继续用 Shift 切回中文。
 
 ### IME 事件
 当 `ime.watch` 启用后，输入法变化时会主动推送事件（无 `id` 字段）。事件契约在各平台统一：始终带 `source_id` 与归一化的 `state`（`ascii`/`ime`）：

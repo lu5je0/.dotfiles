@@ -1,9 +1,9 @@
--- OSC 1337 SetUserVar carries Base64-encoded ASCII values.
+-- Pico OSC 57426. The Kitty fork only handles enabled=0 and enabled=1.
 local M = {}
 local osc = {
-  normal = '\27]1337;SetUserVar=ime_enabled=MA==\7',
-  insert = '\27]1337;SetUserVar=ime_enabled=MQ==\7',
-  english = '\27]1337;SetUserVar=ime_mode=ZW4=\7',
+  normal = '\27]57426;pico;ime;enabled=0\7',
+  insert = '\27]57426;pico;ime;enabled=1\7',
+  english = '\27]57426;pico;ime;mode=en\7',
 }
 
 -- tmux requires allow-passthrough and doubled ESC bytes inside DCS.

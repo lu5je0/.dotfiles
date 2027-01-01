@@ -11,9 +11,9 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from q_clash import app, ui
 
 
-NORMAL = b"\x1b]1337;SetUserVar=ime_enabled=MA==\x07"
-INSERT = b"\x1b]1337;SetUserVar=ime_enabled=MQ==\x07"
-ENGLISH = b"\x1b]1337;SetUserVar=ime_mode=ZW4=\x07"
+NORMAL = b"\x1b]57426;pico;ime;enabled=0\x07"
+INSERT = b"\x1b]57426;pico;ime;enabled=1\x07"
+ENGLISH = b"\x1b]57426;pico;ime;mode=en\x07"
 
 
 @patch.dict(os.environ, {"TMUX": ""})

@@ -70,15 +70,15 @@ local function check_osc(term, opts)
   osc.ascii_mode()
   osc.on_exit()
   local expected = {
-    'ime_enabled=MA==',
-    'ime_enabled=MQ==',
-    'ime_enabled=MA==',
-    'ime_enabled=MQ==',
-    'ime_mode=ZW4=',
+    'enabled=0',
+    'enabled=1',
+    'enabled=0',
+    'enabled=1',
+    'mode=en',
   }
   assert(#escapes == start + #expected)
   for i, value in ipairs(expected) do
-    local msg = '\27]1337;SetUserVar=' .. value .. '\7'
+    local msg = '\27]57426;pico;ime;' .. value .. '\7'
     if opts.tmux then
       msg = '\27Ptmux;\27' .. msg .. '\27\\'
     end
@@ -97,7 +97,7 @@ for _, term in ipairs { 'xterm-pico', 'xterm-kitty' } do
   check_osc(term, { client = '127.0.0.1 1234 22' })
   check_osc(term, { connection = '127.0.0.1 1234 127.0.0.1 22' })
 end
-print('PASS ime_enabled, ime_mode=en on exit, tmux, local/SSH Pico and Kitty')
+print('PASS OSC 57426 enabled, mode=en on exit, tmux, local/SSH Pico and Kitty')
 vim.env.SSH_CLIENT, vim.env.SSH_CONNECTION = original_client, original_connection
 vim.fn.has, vim.api.nvim_list_uis = original_has, original_uis
 vim.api.nvim_ui_send = original_send

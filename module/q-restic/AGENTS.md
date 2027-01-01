@@ -77,14 +77,14 @@
 - **版本 diff 交给 Neovim 展示**：restic stdout 直接写临时 `.diff` 文件，以只读、不可修改的
   diff buffer 打开 `nvim`，不在 TUI 中自行渲染。退出编辑器后清理临时文件并恢复 TUI；
   restic 或编辑器失败时在普通屏等待按键，错误不能被备用屏盖掉。
-- **终端输入法**：进入 TUI 发 `OSC 1337;SetUserVar=ime_enabled=MA==`，退出或挂起时先用 `MQ==` 恢复，
-  再单独发 `ime_mode=ZW4=` 请求 Pico 切到英文。两条报文分别做 tmux 透传。
+- **终端输入法**：进入 TUI 发 `OSC 57426;pico;ime;enabled=0`，退出或挂起时先用 `enabled=1` 恢复，
+  再单独发 `mode=en` 请求 Pico 切到英文。两条报文分别做 tmux 透传。
   kitty 在此执行 IME bypass，不切换输入源；未恢复时切换输入源也不会启用 IME。
   `TerminalIMEGate` 覆盖以下路径：
   正常退出/异常（`main()` 的 `finally` + `atexit`）、`SIGTERM`/`SIGHUP`/`SIGQUIT`、
   `SIGTSTP` 挂起（挂起期间 shell 要能用，`SIGCONT` 后重新关闸）。
   修改入口与退出流程时保留这些恢复路径。
-- **IME 报文一致性**：Zsh、Neovim 和 q-clash 使用同一对 ASCII 值 `0` / `1` 的 Base64 编码，以 BEL 结尾。
+- **IME 报文一致性**：Zsh、Neovim 和 q-clash 使用相同的 `enabled=0` 和 `enabled=1` 明文指令，以 BEL 结尾。
 - **恢复 TUI 时重发闸门**：子进程可能修改 IME 状态；`Terminal.resume()` 调用 `reassert()` 强制重发。
   `disable()` 在 `armed` 为真时不发送，不能用于此恢复路径。
 - **宿主范围**：`terminal_supports_ime()` 识别 Kitty 和 Pico，tmux 内可查询客户端 TERM。
