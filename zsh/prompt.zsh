@@ -104,11 +104,6 @@ _prompt_layout() {
 
 _prompt_preexec() {
   _prompt_started=$EPOCHREALTIME
-  # pico ssh already installs a preexec hook in its remote Zsh.
-  if [[ $TERM == xterm-pico && -z $functions[_pico_ssh_command] ]]; then
-    builtin print -rn -- $'\e]2;'"${(V)1}"$'\a'
-    builtin printf '\033]7501;state=clear\007'
-  fi
 }
 
 _prompt_precmd() {
@@ -167,9 +162,6 @@ _prompt_precmd() {
 
 # Kitty 会把自己的 precmd 移到最后。等到 ZLE 接管输入后再恢复主机名。
 _prompt_title() {
-  if [[ $TERM == xterm-pico && -z $functions[_pico_ssh_command] ]]; then
-    builtin printf '\033]7501;state=idle:app=zsh\007'
-  fi
   [[ $TERM == dumb ]] || print -rn -- $'\e]0;'"${(V)HOST}"$'\a'
 }
 
