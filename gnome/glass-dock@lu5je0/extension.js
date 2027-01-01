@@ -3,6 +3,7 @@ import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
 import GObject from 'gi://GObject';
 import Meta from 'gi://Meta';
+import Mtk from 'gi://Mtk';
 import Shell from 'gi://Shell';
 import St from 'gi://St';
 
@@ -143,6 +144,9 @@ class Tile {
         this.box.set_size(w, h);
         const x = vertical ? 0 : pos;
         const y = vertical ? pos : 0;
+        // Like Dash to Dock, target the entire app button. Use its resting
+        // stage coordinates so auto-hide cannot move the target off screen.
+        this.iconGeometry = new Mtk.Rectangle({x: g.x + x, y: g.y + y, width: w, height: h});
         if (first || !animate()) {
             this.button.set_position(x, y);
         } else if (old.x !== g.x || old.y !== g.y || this.button.x !== x || this.button.y !== y) {
@@ -361,6 +365,7 @@ export default class GlassDock extends Extension {
         this.favorites = AppFavorites.getAppFavorites();
         this.iconTheme = St.IconTheme.new();
         this.views = new Map();
+        this.iconTargets = new Map();
         this.badges = new Badges((id, count) => {
             for (const view of this.views.values()) {
                 if (!view.disposed)
@@ -410,6 +415,11 @@ export default class GlassDock extends Extension {
             this._queue();
         });
         listen(Main.layoutManager, 'monitors-changed', queue);
+        listen(Shell.WindowTracker.get_default(), 'tracked-windows-changed', queue);
+        listen(global.display, 'window-entered-monitor', (_display, _index, win) => {
+            if (this.iconTargets.has(win))
+                this.syncIconTarget(win);
+        });
         listen(Main.layoutManager.panelBox, 'notify::height', queue);
         listen(Main.overview, 'showing', () => {
             this.inOverview = true;
@@ -538,6 +548,39 @@ export default class GlassDock extends Extension {
                 this.views.set(monitor.index, new DockView(this));
             this.views.get(monitor.index).layout(monitor, items);
         }
+        for (const actor of global.get_window_actors())
+            this.syncIconTarget(actor.meta_window);
+    }
+
+    syncIconTarget(win) {
+        const view = this.views.get(win.get_monitor()) ?? this.primary;
+        const app = view && !win.skip_taskbar && win.get_wm_class() !== WL_CLIPBOARD
+            ? Shell.WindowTracker.get_default().get_window_app(win) : null;
+        const rect = app && view.tiles.get(app.get_id())?.iconGeometry;
+        let target = this.iconTargets.get(win);
+        if (!rect) {
+            if (target)
+                this.releaseIconTarget(win, target);
+            return;
+        }
+        if (target?.rect.equal(rect))
+            return;
+        if (!target) {
+            const [set, previous] = win.get_icon_geometry();
+            const id = win.connect('unmanaged', () => this.iconTargets.delete(win));
+            target = {previous: set ? previous : null, id};
+            this.iconTargets.set(win, target);
+        }
+        win.set_icon_geometry(rect);
+        target.rect = rect;
+    }
+
+    releaseIconTarget(win, target) {
+        win.disconnect(target.id);
+        this.iconTargets.delete(win);
+        const [set, current] = win.get_icon_geometry();
+        if (set && current.equal(target.rect))
+            win.set_icon_geometry(target.previous);
     }
 
     cancelUpdates() {
@@ -556,6 +599,8 @@ export default class GlassDock extends Extension {
             obj.disconnect(id);
         this.signals = [];
         this.trashDrop.destroy();
+        for (const [win, target] of this.iconTargets)
+            this.releaseIconTarget(win, target);
         this.endDrag();
         for (const win of this.watched.keys())
             this.unwatch(win);

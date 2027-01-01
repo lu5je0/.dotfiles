@@ -229,6 +229,14 @@ export default class GlassTest extends Extension {
             'clearing notifications clears the badge and restores accessibility');
         const win = tile.app.get_windows()[0];
         const windowActor = win.get_compositor_private();
+        const targetsIcon = (w, view) => {
+            const [set, rect] = w.get_icon_geometry();
+            const button = view.tiles.get(id).button;
+            const [left, top] = button.get_transformed_position();
+            const [width, height] = button.get_transformed_size();
+            return set && rect.x === Math.round(left) && rect.y === Math.round(top) &&
+                rect.width === Math.round(width) && rect.height === Math.round(height);
+        };
         const backdrop = dock.glass.backdrop;
         const counter = new PaintCounter();
         counter.paints = 0;
@@ -277,6 +285,22 @@ export default class GlassTest extends Extension {
         await sleep(150);
         check(!backdrop.layers.get(windowActor), 'ending a compositor transform releases its clone');
         backdrop.actor.remove_effect(counter);
+        const animation = {};
+        const capture = global.stage.connect('before-paint', () => {
+            const direction = win.minimized ? 'to' : 'from';
+            if (animation[direction])
+                return;
+            const transitions = ['x', 'y', 'scale-x', 'scale-y'].map(prop => windowActor.get_transition(prop));
+            if (!transitions.every(Boolean))
+                return;
+            const [left, top, sx, sy] = transitions.map(t => win.minimized
+                ? t.get_interval().peek_final_value() : t.get_interval().peek_initial_value());
+            animation[direction] = {
+                left, top, width: Math.round(sx * windowActor.width), height: Math.round(sy * windowActor.height),
+                easing: transitions.every(t => t.get_duration() === 400 &&
+                    t.get_progress_mode() === Clutter.AnimationMode.EASE_OUT_EXPO),
+            };
+        });
         win.minimize();
         await sleep(420);
         pointAt(tile.button);
@@ -285,6 +309,11 @@ export default class GlassTest extends Extension {
         await sleep(70);
         press(false);
         await sleep(300);
+        global.stage.disconnect(capture);
+        const [hasTarget, target] = win.get_icon_geometry();
+        check(hasTarget && targetsIcon(win, dock) && [animation.to, animation.from].every(p => p?.easing &&
+            p.left === target.x && p.top === target.y && p.width === target.width && p.height === target.height),
+        'native minimize and restore match Dash to Dock timing and button bounds ' + JSON.stringify(animation));
         check(!win.minimized && global.display.focus_window === win && !tile.timeline,
             'click restores the running app without relaunching it');
         const launcher = dock.tiles.get('#applications');
@@ -348,6 +377,7 @@ export default class GlassTest extends Extension {
             await sleep(100);
         const second = tile.app.get_windows().find(w => w !== win);
         check(second && !menu.isOpen, 'desktop action opens a second window');
+        check(targetsIcon(second, dock), 'a second window gets its running app icon');
         win.minimize();
         await sleep(400);
         await appMenu(tile);
@@ -435,6 +465,7 @@ export default class GlassTest extends Extension {
             const gap = side === 'bottom' ? dock.g.y - (rect.y + rect.height) :
                 side === 'right' ? dock.g.x - (rect.x + rect.width) : rect.x - (dock.g.x + dock.g.width);
             check(win.is_maximized() && gap === 1, 'one point between maximized window and Dock on ' + side);
+            check(targetsIcon(win, dock), 'minimize tracks the resized Dock on ' + side);
             check(dock.position === side && dock.tiles.get(id).dot.visible && !dock.root.translation_x &&
                 !dock.root.translation_y, 'layout on ' + side);
             check(dock.tiles.get(id).icon === texture && texture.icon_size <= dock.g.size &&
@@ -446,12 +477,18 @@ export default class GlassTest extends Extension {
         await sleep(360);
         const secondary = () => [...owner.views.values()].find(v => v !== dock);
         check(owner.views.size === 2 && secondary().root.mapped, 'independent Dock on each monitor');
+        win.move_to_monitor(secondary().monitor.index);
+        await sleep(380);
+        check(targetsIcon(win, secondary()), 'minimize follows a window to its own monitor');
         const policy = (intellihide, allMonitors) => GLib.file_set_contents(
             GLib.get_user_config_dir() + '/glass-dock.json', JSON.stringify({intellihide, allMonitors}));
         policy(true, false);
         await sleep(465);
         check(owner.views.size === 1 && owner.intellihide && !dock.reserve.width,
             'primary only and no reserved space while dodging');
+        check(targetsIcon(win, dock), 'primary-only mode targets the remaining Dock');
+        win.move_to_monitor(monitor.index);
+        await sleep(380);
         policy(true, true);
         await sleep(520);
         win.maximize();
@@ -644,6 +681,7 @@ export default class GlassTest extends Extension {
         for (const w of files.get_windows())
             w.delete(global.get_current_time());
         await sleep(420);
+        check(targetsIcon(win, dock), 'disabling Stage Manager keeps native minimize anchored');
         dock.settings.set_boolean('launch-animation', false);
         dock.tiles.get(id).launch();
         check(!dock.tiles.get(id).timeline, 'launch animation preference');
@@ -653,6 +691,7 @@ export default class GlassTest extends Extension {
         check(!Main.uiGroup.get_children().some(a => a.name === 'glassDock') &&
             Main.layoutManager.getWorkAreaForMonitor(monitor.index).width === monitor.width,
         'disable removes chrome and releases work area');
+        check(!win.get_icon_geometry()[0], 'disabling the Dock releases its minimize target');
         Main.extensionManager.enableExtension(uuid);
         await sleep(640);
         const reloaded = Main.extensionManager.lookup(uuid).stateObj.primary;
