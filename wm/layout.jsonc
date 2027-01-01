@@ -9,6 +9,9 @@
   // GNOME 和 KWin 的 app 按完整窗口类名匹配，忽略大小写。
   // host 为本机短主机名（Linux 取 hostname -s；macOS 取 hostname -s 或「电脑名称」，任一命中即可）。
   // screen：macOS 用 main / external；Linux 用 default（缺省）。
+  // Pico 步进缩放（逻辑像素）：宽 = ceil(固定宽 + 列数 × 格宽)，高 = ceil(固定高 + 行数 × 格高)。
+  // 固定宽高含安全区、边框和标题栏，不含阴影。调一格就把列数或行数 ±1，最后再向上取整。
+  // 以下 I / J 均为「列 × 行」。改字号、缩放或安全区后，需按 Pico 的 cell_metrics 和 Steps::new 重算。
   "rules": {
     // ---------- macOS (hammerspoon)：screen 分 main / external ----------
     "macos": [
@@ -23,6 +26,7 @@
         }
       },
       {
+        // Pico 14 pt @2×，固定 4×30，每列 8.5、每行 18.5。I 147×44，J 116×42。
         "wm": "hammerspoon",
         "app": "pico",
         "host": "paladin",
@@ -33,6 +37,7 @@
         }
       },
       {
+        // Pico 15.5 pt @2×，固定 4×30，每列 9.5、每行 20.5。I 142×43，J 104×38。
         "wm": "hammerspoon",
         "app": "pico",
         "host": "undying",
@@ -62,7 +67,7 @@
         }
       },
       {
-        // Pico 外接屏按 2× HiDPI、14 pt 对齐。
+        // Pico 14 pt @2×，固定 4×30，每列 8.5、每行 18.5。I 176×52，J 120×45。
         "wm": "hammerspoon",
         "app": "pico",
         "screen": "external",
@@ -84,7 +89,7 @@
         }
       },
       {
-        // Pico 12.5 pt、166.67% 缩放，按整格对齐，避免居中后再次调整窗口。
+        // Pico 12.5 pt @166.67%，固定 6×37，每列 10.2、每行 22.2。I 169×50，J 109×40。
         "wm": ["kwin", "gnome"],
         "app": "io.pico.desktop",
         "host": "huskar",
