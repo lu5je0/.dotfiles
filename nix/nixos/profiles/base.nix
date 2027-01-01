@@ -10,7 +10,7 @@ in
     ../../common/nix.nix
     ../packages.nix
     ../modules/nix-ld.nix
-    ../modules/nh.nix
+    ../modules/nh
     ../modules/zsh.nix
     ../modules/tui-bridge.nix
     ../modules/oomd.nix

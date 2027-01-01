@@ -7,15 +7,15 @@
 
 let
   home = config.users.users.lu5je0.home;
-  nhWithCache = pkgs.symlinkJoin {
-    name = "nh-with-lan-cache-${pkgs.nh.version}";
+  nhPackage = pkgs.symlinkJoin {
+    name = "nh-wrapped-${pkgs.nh.version}";
     paths = [ pkgs.nh ];
     postBuild = ''
       rm "$out/bin/nh"
       cp ${
-        pkgs.replaceVars ./nh-cache.sh {
+        pkgs.replaceVars ./nh.sh {
           bash = "${pkgs.bash}/bin/bash";
-          curl = "${pkgs.curl}/bin/curl";
+          curl = lib.optionalString (config.networking.hostName != "huskar") "${pkgs.curl}/bin/curl";
           nh = "${pkgs.nh}/bin/nh";
         }
       } "$out/bin/nh"
@@ -30,7 +30,7 @@ in
   # 于是 `nh os switch` 无需再指定 flake 路径。
   programs.nh = {
     enable = true;
-    package = lib.mkIf (config.networking.hostName != "huskar") nhWithCache;
+    package = nhPackage;
     # 必须是展开好的字面路径：nh 不展开 $HOME（实测 `NH_FLAKE='$HOME/.dotfiles'` 会去找
     # "/tmp/$HOME/.dotfiles"）。$HOME 的展开依赖 login shell，systemd/脚本拿不到。
     flake = "${home}/.dotfiles";
