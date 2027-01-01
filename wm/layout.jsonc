@@ -56,11 +56,21 @@
     "linux": [
       {
         "wm": ["kwin", "gnome"],
-        "app": ["kitty", "io.pico.desktop"],
+        "app": "kitty",
         "host": "huskar",
         "size": {
           "center_i": { "w": 1727, "h": 1145 },
           "center_j": { "w": 1113, "h": 923 }
+        }
+      },
+      {
+        // Pico 12.5 pt、166.67% 缩放，按整格对齐，避免居中后再次调整窗口。
+        "wm": ["kwin", "gnome"],
+        "app": "io.pico.desktop",
+        "host": "huskar",
+        "size": {
+          "center_i": { "w": 1730, "h": 1147 },
+          "center_j": { "w": 1118, "h": 925 }
         }
       },
       {
