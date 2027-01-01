@@ -5,6 +5,7 @@ border = true
 safe_area = { top = 0.0, right = 2.0, bottom = 2.0, left = 2.0 }
 step_resize = true
 local_persistence = false
+copy_on_select = true
 vsync = true
 adaptive_background = true
 split_animation = false
