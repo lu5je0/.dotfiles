@@ -3,6 +3,8 @@
     "/tmp",
     "~/.dotfiles",
     "~/.cache",
-    "~/.npm"
+    "~/.npm",
+    "~/.cargo",
+    "~/.m2"
   ]
 }
