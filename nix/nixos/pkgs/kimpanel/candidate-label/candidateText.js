@@ -9,7 +9,10 @@ const TextMetrics = GObject.registerClass(class KimpanelTextMetrics extends Clut
     }
 
     vfunc_update_allocation(actor, box) {
-        box.set_size(box.get_width() / actor.scale_x, box.get_height() / actor.scale_y);
+        // St rounds the label's content box. Recover whole Clutter pixels
+        // before painting so a fractional shortfall cannot clip the last glyph.
+        box.set_size(Math.ceil(box.get_width() / actor.scale_x),
+            Math.ceil(box.get_height() / actor.scale_y));
     }
 });
 

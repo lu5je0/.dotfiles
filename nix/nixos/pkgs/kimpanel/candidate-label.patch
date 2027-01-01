@@ -39,7 +39,7 @@
 +            style_class : 'kimpanel-candidates',
              orientation : this.kimpanel.isLookupTableVertical() ?
                  Clutter.Orientation.VERTICAL : Clutter.Orientation.HORIZONTAL,
-@@ -152,11 +159,35 @@
+@@ -152,11 +159,38 @@
          // update label and text
          let lookupTable = this.lookupTableLayout.get_children();
 +        const defaultFont = this.kimpanel.settings.get_user_value('font') === null;
@@ -62,8 +62,11 @@
 +                    `font_features="${one ? 'pnum' : 'tnum'}">${number[1]}${gap}</span>`;
 +            }
 +            let text = GLib.markup_escape_text(table[i], -1);
++            // Keep Latin advances stable at Medium. Intermediate Noto CJK
++            // weights crowd Latin letters and disrupt ligatures.
 +            if (defaultFont)
-+                text = `<span weight="${active ? 525 : 460}">${text}</span>`;
++                text = text.replace(/\p{Script=Han}+/gu, run =>
++                    `<span weight="${active ? 525 : 460}">${run}</span>`);
 +            // Clutter 51 measures on buffer notification, before set_markup
 +            // replaces the previous candidate's byte ranges and font weights.
 +            const actor = lookupTable[i].clutter_text;
