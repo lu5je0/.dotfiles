@@ -7,6 +7,8 @@ step_resize = true
 local_persistence = false
 vsync = true
 adaptive_background = true
+split_animation = false
+remember_window = true
 # mouse_hide_wait = 3.0  # 默认闲置 3 秒隐藏鼠标，0 关闭，-1 在输入时立即隐藏
 
 # 按屏幕单独调节时，取消下一段的注释。内置屏用 main，外接屏用 external。
