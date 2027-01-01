@@ -14,7 +14,7 @@
     "macos": [
       {
         "wm": "hammerspoon",
-        "app": ["kitty", "pico"],
+        "app": "kitty",
         "host": "paladin",
         "screen": "main",
         "size": {
@@ -24,12 +24,22 @@
       },
       {
         "wm": "hammerspoon",
-        "app": ["pico"],
+        "app": "pico",
+        "host": "paladin",
+        "screen": "main",
+        "size": {
+          "center_i": { "w": 1254, "h": 844, "x": { "offset": 30 } },
+          "center_j": { "w": 990, "h": 807, "x": { "offset": 30 } }
+        }
+      },
+      {
+        "wm": "hammerspoon",
+        "app": "pico",
         "host": "undying",
         "screen": "main",
         "size": {
-          "center_i": { "w": 1349, "h": 910, "x": { "offset": 25 } },
-          "center_j": { "w": 989, "h": 807, "x": { "offset": 25 } }
+          "center_i": { "w": 1353, "h": 912, "x": { "offset": 25 } },
+          "center_j": { "w": 992, "h": 809, "x": { "offset": 25 } }
         }
       },
       {
@@ -44,11 +54,21 @@
       },
       {
         "wm": "hammerspoon",
-        "app": ["kitty", "pico"],
+        "app": "kitty",
         "screen": "external",
         "size": {
           "center_i": { "w": 1497, "h": 991 },
           "center_j": { "w": 1023, "h": 863 }
+        }
+      },
+      {
+        // Pico 外接屏按 2× HiDPI、14 pt 对齐。
+        "wm": "hammerspoon",
+        "app": "pico",
+        "screen": "external",
+        "size": {
+          "center_i": { "w": 1500, "h": 992 },
+          "center_j": { "w": 1024, "h": 863 }
         }
       }
     ],
