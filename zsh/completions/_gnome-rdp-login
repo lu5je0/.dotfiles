@@ -1,0 +1,11 @@
+#compdef gnome-rdp-login
+
+local -a actions=(
+  'enroll:Verify the Linux password and install or replace the NLA verifier'
+  'status:Check whether an NLA verifier is installed'
+  'disable:Remove the verifier and restore GNOME RDP credentials'
+)
+_arguments '(-h --help)'{-h,--help}'[Show help]' '1:action:->action'
+if [[ $state == action ]]; then
+  _describe 'action' actions
+fi

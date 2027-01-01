@@ -1,6 +1,5 @@
 {
   config,
-  lib,
   localPkgs,
   pkgs,
   ...
@@ -26,26 +25,12 @@ in
     ./keybindings.nix
     ./nautilus.nix
     ./profile-applications
+    ./remote-desktop.nix
     ./vicinae.nix
   ];
 
   nixpkgs.overlays = [
     (_final: prev: {
-      # GDM 51.2 的远程登录需要 GNOME Remote Desktop 51.1 提供的授权规则。
-      gnome-remote-desktop =
-        if prev.gnome-remote-desktop.version == "51.0" then
-          prev.gnome-remote-desktop.overrideAttrs (
-            final: _old: {
-              version = "51.1";
-              src = prev.fetchurl {
-                url = "https://download.gnome.org/sources/gnome-remote-desktop/51/gnome-remote-desktop-${final.version}.tar.xz";
-                hash = "sha256-PxRElIGEWQ6Xd+XjLahZf+16CFAfYwFVh7TboeUj+9U=";
-              };
-            }
-          )
-        else
-          prev.gnome-remote-desktop;
-
       gnome-shell = prev.gnome-shell.override {
         ibus = prev.callPackage ../../pkgs/ibus { };
       };
@@ -93,32 +78,11 @@ in
     };
   };
 
-  services.gnome.gnome-remote-desktop.enable = true;
-  systemd.user.services.gnome-remote-desktop = {
-    enable = true;
-    wantedBy = [ "gnome-session.target" ];
-  };
-
-  # workaround: gnome-remote-desktop-settings-entry
-  # GNOME 50 的设置仅在 system unit 状态为 enabled/disabled 时显示「远程桌面」入口，
-  # NixOS 默认给的是 linked，补 wantedBy 让它变成 enabled
-  systemd.services.gnome-remote-desktop.wantedBy = [ "graphical.target" ];
-
-  # workaround: gnome-remote-login-pkexec-path
-  # 「远程登录」开关由 configuration daemon 提权配置，而它的 PATH 里没有
-  # /run/wrappers/bin（pkexec 所在），会报 Failed to execute child process "pkexec"
-  systemd.services.gnome-remote-desktop-configuration.environment = {
-    PATH = lib.mkForce "/run/wrappers/bin";
-    SHELL = "/run/current-system/sw/bin/bash";
-  };
-
   programs.dconf.profiles.user.databases = [
     {
       # 统一标题栏按钮，避免旧用户设置覆盖布局后隐藏按钮。
       locks = [ "/org/gnome/desktop/wm/preferences/button-layout" ];
       settings = {
-        # 桌面共享默认创建虚拟屏幕，实体显示器关闭或断开时仍可连接。
-        "org/gnome/desktop/remote-desktop/rdp".screen-share-mode = "extend";
         "org/gnome/desktop/interface" = {
           font-name = "Microsoft YaHei 11";
           document-font-name = "Microsoft YaHei 12";

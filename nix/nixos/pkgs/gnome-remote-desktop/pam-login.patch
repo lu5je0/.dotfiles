@@ -1,0 +1,412 @@
+--- a/src/grd-rdp-server.c
++++ b/src/grd-rdp-server.c
+@@ -18,6 +18,7 @@
+  */
+
+ #include "config.h"
++#include "pam-login.h"
+
+ #include "grd-rdp-server.h"
+
+@@ -251,7 +252,7 @@
+     {
+       struct passwd *user = getpwnam ("lu5je0");
+
+-      if (user && local_desktop_active (user->pw_uid) &&
++      if (!pam_sam_path () && user && local_desktop_active (user->pw_uid) &&
+           send_to_desktop (connection, user->pw_uid))
+         return;
+
+--- a/src/grd-session-rdp.c
++++ b/src/grd-session-rdp.c
+@@ -18,6 +18,7 @@
+  */
+
+ #include "config.h"
++#include "pam-login.h"
+
+ #include "grd-session-rdp.h"
+
+@@ -393,7 +394,11 @@
+
+   /* Password */
+   redirection_flags |= LB_PASSWORD;
+-  if (os_major_type != OSMAJORTYPE_IOS && os_major_type != OSMAJORTYPE_ANDROID)
++  /* Windows App on iPad can report OS 0 and reconnect using NLA.
++   * Give it the same one-time credential format as Android and iOS. */
++  if (os_major_type != OSMAJORTYPE_IOS &&
++      os_major_type != OSMAJORTYPE_ANDROID &&
++      !(pam_sam_path () && os_major_type == OSMAJORTYPE_UNSPECIFIED))
+     redirection_flags |= LB_PASSWORD_IS_PK_ENCRYPTED;
+   utf16_password = get_utf16_string (password, &size);
+   g_assert (utf16_password);
+@@ -427,7 +432,9 @@
+       return FALSE;
+     }
+
+-  g_message ("[RDP] Sending server redirection");
++  g_message ("[RDP] Sending server redirection (client OS %u, format %s)",
++             os_major_type,
++             redirection_flags & LB_PASSWORD_IS_PK_ENCRYPTED ? "RDSTLS" : "NLA");
+   if (!peer->SendServerRedirection (peer, redirection))
+     {
+       g_warning ("[RDP] Error sending server Redirection");
+@@ -441,6 +448,8 @@
+ const char *
+ grd_session_rdp_get_preauthenticated_username (GrdSessionRdp *session_rdp)
+ {
++  if (g_object_get_data (G_OBJECT (session_rdp), PAM_CHANNEL))
++    return PAM_ACCOUNT;
+   return session_rdp->kerberos_login.username;
+ }
+
+@@ -1172,6 +1181,33 @@
+   if (auth_method == -1)
+     return FALSE;
+
++  if (grd_context_get_runtime_mode (context) == GRD_RUNTIME_MODE_SYSTEM &&
++      pam_sam_path ())
++    {
++      rdpSettings *settings = rdp_context->settings;
++      g_autoptr (GSocket) channel = NULL;
++
++      /* CredSSP has completed NLA and supplied a delegated identity.
++       * Restricted Admin and non-password logons cannot satisfy PAM. */
++      /* FreeRDP sets automatic only for HYBRID. HYBRID_EX also completes
++       * CredSSP before Logon but reports the negotiated mode in settings. */
++      if ((freerdp_settings_get_bool (settings, FreeRDP_NlaSecurity) ||
++           freerdp_settings_get_bool (settings, FreeRDP_ExtSecurity)) &&
++          auth_method == GRD_RDP_AUTH_METHOD_CREDENTIALS &&
++          !freerdp_settings_get_bool (settings, FreeRDP_PasswordIsSmartcardPin))
++        channel = pam_login (freerdp_settings_get_string (settings, FreeRDP_Username),
++                             freerdp_settings_get_string (settings, FreeRDP_Password));
++      else
++        g_warning ("[RDP] Client did not use password-based NLA");
++      freerdp_settings_set_string (settings, FreeRDP_Password, NULL);
++      if (!channel)
++        return FALSE;
++
++      g_object_set_data_full (G_OBJECT (session_rdp), PAM_CHANNEL,
++                              g_steal_pointer (&channel), g_object_unref);
++      return TRUE;
++    }
++
+   switch (auth_method)
+     {
+     case GRD_RDP_AUTH_METHOD_CREDENTIALS:
+@@ -1365,7 +1401,22 @@
+   grd_rdp_session_metrics_notify_phase_completion (session_rdp->session_metrics,
+                                                    GRD_RDP_PHASE_POST_CONNECT);
+   if (grd_context_get_runtime_mode (grd_context) != GRD_RUNTIME_MODE_SYSTEM)
+-    grd_session_start (GRD_SESSION (session_rdp));
++    {
++      g_autoptr (GSocket) channel =
++        g_object_steal_data (G_OBJECT (session_rdp->connection), PAM_CHANNEL);
++
++      if (channel)
++        {
++          int fd = g_socket_get_fd (channel);
++          if (send (fd, "R", 1, MSG_NOSIGNAL) != 1 || !pam_reply (fd))
++            {
++              g_warning ("[RDP] Could not confirm authenticated session");
++              grd_session_rdp_notify_error (session_rdp, GRD_SESSION_RDP_ERROR_SERVER_REDIRECTION);
++              return;
++            }
++        }
++      grd_session_start (GRD_SESSION (session_rdp));
++    }
+
+   g_signal_emit (session_rdp, signals[POST_CONNECTED], 0);
+ }
+@@ -1545,9 +1596,13 @@
+   rdpCertificate *rdp_certificate = NULL;
+   rdpPrivateKey *rdp_private_key = NULL;
+
+-  grd_settings_get_rdp_credentials (settings,
+-                                    &username, &password,
+-                                    &local_error);
++  const char *sam = grd_context_get_runtime_mode (context) == GRD_RUNTIME_MODE_SYSTEM
++                    ? pam_sam_path () : NULL;
++
++  if (!sam)
++    grd_settings_get_rdp_credentials (settings,
++                                      &username, &password,
++                                      &local_error);
+   if (local_error)
+     {
+       g_propagate_prefixed_error (error, g_steal_pointer (&local_error),
+@@ -1590,7 +1645,13 @@
+                 NULL);
+   g_assert (auth_methods);
+
+-  if (auth_methods & GRD_RDP_AUTH_METHOD_CREDENTIALS)
++  if (sam)
++    {
++      auth_methods = GRD_RDP_AUTH_METHOD_CREDENTIALS;
++      if (!freerdp_settings_set_string (rdp_settings, FreeRDP_NtlmSamFile, sam))
++        return FALSE;
++    }
++  else if (auth_methods & GRD_RDP_AUTH_METHOD_CREDENTIALS)
+     {
+       if (!username || !password)
+         {
+@@ -1899,7 +1960,10 @@
+                 "rdp-view-only", &session_rdp->is_view_only,
+                 NULL);
+
+-  if (grd_context_get_runtime_mode (context) == GRD_RUNTIME_MODE_SCREEN_SHARE)
++  if (grd_context_get_runtime_mode (context) == GRD_RUNTIME_MODE_SCREEN_SHARE ||
++      (grd_context_get_runtime_mode (context) == GRD_RUNTIME_MODE_HANDOVER &&
++       g_object_get_data (G_OBJECT (connection), PAM_CHANNEL) &&
++       local_desktop_active (getuid ())))
+     session_rdp->screen_share_mode =
+       has_physical_monitor ("/sys/class/drm")
+         ? GRD_RDP_SCREEN_SHARE_MODE_MIRROR_PRIMARY
+--- a/src/grd-daemon-system.c
++++ b/src/grd-daemon-system.c
+@@ -21,6 +21,7 @@
+  */
+
+ #include "config.h"
++#include "pam-login.h"
+
+ #include "grd-daemon-system.h"
+
+@@ -36,6 +37,7 @@
+ #include "grd-session-rdp.h"
+ #include "grd-settings.h"
+ #include "grd-utils.h"
++#include "single-port.h"
+
+ #define MAX_HANDOVER_WAIT_TIME_S 30
+
+@@ -54,6 +56,8 @@
+   char *id;
+   char *hostname;
+   char *preauthenticated_user;
++  GSocket *pam_channel;
++  char *local_session;
+
+   GrdSession *session;
+   GSocketConnection *socket_connection;
+@@ -181,11 +185,39 @@
+   g_debug ("[DaemonSystem] At: %s, received TakeClient call",
+            remote_client->handover_dst->object_path);
+
++  if (!remote_client->socket_connection)
++    {
++      g_dbus_method_invocation_return_error_literal (invocation, G_IO_ERROR,
++                                                     G_IO_ERROR_CLOSED, "No pending client");
++      return TRUE;
++    }
+   socket = g_socket_connection_get_socket (remote_client->socket_connection);
+   fd = g_socket_get_fd (socket);
+
+   fd_list = g_unix_fd_list_new ();
+   fd_idx = g_unix_fd_list_append (fd_list, fd, NULL);
++  /* Bind the one-use PAM confirmation to the authorized handover. Only
++   * a confirmation channel is forwarded, never the Linux password. */
++  if (remote_client->pam_channel)
++    {
++      const char *id = strrchr (remote_client->handover_dst->object_path, '/') + 1;
++      int auth_fd = g_socket_get_fd (remote_client->pam_channel);
++      uint8_t length;
++
++      g_assert (g_str_has_prefix (id, "session"));
++      id += strlen ("session");
++      length = strlen (id);
++      if (!length || strlen (id) >= 64 || fd_idx != 0 ||
++          send (auth_fd, &length, 1, MSG_NOSIGNAL) != 1 ||
++          send (auth_fd, id, length, MSG_NOSIGNAL) != length ||
++          g_unix_fd_list_append (fd_list, auth_fd, NULL) != 1)
++        {
++          g_dbus_method_invocation_return_error_literal (invocation, G_IO_ERROR,
++                                                         G_IO_ERROR_FAILED, "Expired PAM transaction");
++          return TRUE;
++        }
++      g_clear_object (&remote_client->pam_channel);
++    }
+   fd_variant = g_variant_new_handle (fd_idx);
+
+   grd_dbus_remote_desktop_rdp_handover_complete_take_client (interface,
+@@ -543,6 +575,8 @@
+   g_clear_pointer (&remote_client->id, g_free);
+   g_clear_pointer (&remote_client->hostname, g_free);
+   g_clear_pointer (&remote_client->preauthenticated_user, g_free);
++  g_clear_object (&remote_client->pam_channel);
++  g_clear_pointer (&remote_client->local_session, g_free);
+   g_clear_object (&remote_client->socket_connection);
+   unregister_handover_iface (remote_client, remote_client->handover_src);
+   unregister_handover_iface (remote_client, remote_client->handover_dst);
+@@ -631,6 +665,7 @@
+                                 abort_handover,
+                                 remote_client);
+
++  remote_client->pam_channel = g_object_steal_data (G_OBJECT (session), PAM_CHANNEL);
+   return remote_client;
+ }
+
+@@ -693,8 +728,16 @@
+       return;
+     }
+
++  if (!remote_client->handover_dst || remote_client->socket_connection ||
++      !grd_dbus_remote_desktop_rdp_handover_get_handover_is_waiting (
++        remote_client->handover_dst->interface))
++    return;
++
++  g_message ("[RDP] Redirected client requested %s",
++             requested_rdstls ? "RDSTLS" : "non-RDSTLS");
+   remote_client->socket_connection = g_object_ref (connection);
+-  remote_client->use_system_credentials = remote_client->is_client_mstsc &&
++  remote_client->use_system_credentials = !pam_sam_path () &&
++                                          remote_client->is_client_mstsc &&
+                                           !requested_rdstls;
+
+   g_debug ("[DaemonSystem] At: %s, emitting TakeClientReady signal",
+@@ -729,6 +772,39 @@
+     }
+
+   return g_variant_builder_end (&builder);
++}
++
++static void steal_handover_from_client (GrdRemoteClient *new_remote_client,
++                                        GrdRemoteClient *old_remote_client);
++
++static void
++handover_local_session (GrdRemoteClient *client, const char *id)
++{
++  GHashTableIter iter;
++  GrdRemoteClient *previous;
++
++  client->local_session = g_strdup (id);
++  g_hash_table_iter_init (&iter, client->daemon_system->remote_clients);
++  while (g_hash_table_iter_next (&iter, NULL, (gpointer *) &previous))
++    {
++      if (previous == client || !previous->local_session)
++        continue;
++      if (g_str_equal (previous->local_session, id) && previous->handover_dst)
++        {
++          if (previous->pam_channel || previous->socket_connection)
++            {
++              abort_handover (client);
++              return;
++            }
++          steal_handover_from_client (client, previous);
++          g_hash_table_iter_remove (&iter);
++          grd_dbus_remote_desktop_rdp_handover_set_handover_is_waiting (
++            client->handover_dst->interface, TRUE);
++          return;
++        }
++      g_hash_table_iter_remove (&iter);
++    }
++  register_handover_iface (client, id);
+ }
+
+ static void
+@@ -748,6 +824,23 @@
+   g_hash_table_insert (daemon_system->remote_clients,
+                        remote_client->id,
+                        remote_client);
++
++  if (pam_sam_path ())
++    {
++      struct passwd *user = getpwnam (PAM_ACCOUNT);
++      if (!user || user->pw_uid == 0 || !remote_client->pam_channel)
++        {
++          abort_handover (remote_client);
++          return;
++        }
++
++      g_autofree char *id = local_desktop_id (user->pw_uid);
++      if (id)
++        {
++          handover_local_session (remote_client, id);
++          return;
++        }
++    }
+
+   g_debug ("[DaemonSystem] Creating remote display with remote id: %s",
+            remote_client->id);
+--- a/src/grd-daemon-handover.c
++++ b/src/grd-daemon-handover.c
+@@ -21,6 +21,7 @@
+  */
+
+ #include "config.h"
++#include "pam-login.h"
+
+ #include "grd-daemon-handover.h"
+
+@@ -38,6 +39,7 @@
+ #include "grd-session-rdp.h"
+ #include "grd-settings.h"
+ #include "grd-shell-dialog.h"
++#include "single-port.h"
+
+ struct _GrdDaemonHandover
+ {
+@@ -136,6 +138,22 @@
+   rdp_server = grd_daemon_get_rdp_server (GRD_DAEMON (daemon_handover));
+   socket_connection = g_socket_connection_factory_create_connection (socket);
+
++  if (g_unix_fd_list_get_length (fd_list) == 2)
++    {
++      g_autofd int auth_fd = g_unix_fd_list_get (fd_list, 1, NULL);
++      GSocket *channel = auth_fd < 0 ? NULL : g_socket_new_from_fd (auth_fd, NULL);
++
++      if (!channel)
++        {
++          g_object_unref (socket_connection);
++          return;
++        }
++      g_steal_fd (&auth_fd);
++      g_object_set_data_full (G_OBJECT (socket_connection), PAM_CHANNEL,
++                              channel, g_object_unref);
++    }
++
+   grd_rdp_server_notify_incoming (G_SOCKET_SERVICE (rdp_server),
+                                   socket_connection);
++  g_object_unref (socket_connection);
+ }
+@@ -281,6 +299,18 @@
+   g_autofree char *username = NULL;
+   g_autofree char *password = NULL;
+   const char *object_path;
++
++  if (local_desktop_active (getuid ()))
++    {
++      g_autoptr (GSettings) sharing =
++        g_settings_new ("org.gnome.desktop.remote-desktop.rdp");
++      if (!g_settings_get_boolean (sharing, "enable") ||
++          g_settings_get_boolean (sharing, "view-only"))
++        {
++          g_warning ("[RDP] Local desktop control is disabled");
++          return;
++        }
++    }
+
+   if (!grd_settings_get_rdp_credentials (settings,
+                                          &username, &password,
+@@ -575,6 +605,8 @@
+
+   session_id = grd_get_session_id_from_pid (getpid ());
+   if (!session_id)
++    session_id = grd_get_session_id_from_uid (getuid ());
++  if (!session_id)
+     {
+       g_warning ("[DaemonHandover] Could not get session id");
+       return;
+@@ -627,6 +659,12 @@
+
+   g_signal_connect (daemon_handover->handover_object_manager, "object-added",
+                     G_CALLBACK (on_handover_object_added), daemon_handover);
++  /* Cover an object exported while the object manager was being acquired. */
++  g_autolist (GDBusObject) objects =
++    g_dbus_object_manager_get_objects (daemon_handover->handover_object_manager);
++  for (GList *l = objects; l; l = l->next)
++    on_handover_object_added (daemon_handover->handover_object_manager, l->data,
++                              daemon_handover);
+ }
+
+ static void

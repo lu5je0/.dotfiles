@@ -1,0 +1,100 @@
+--- a/src/grd-daemon-user.c
++++ b/src/grd-daemon-user.c
+@@ -175,6 +175,11 @@
+       return;
+     }
+
++  /* Desktop sharing has no TCP listener to move out of the way. */
++  if (grd_context_get_runtime_mode (grd_daemon_get_context (GRD_DAEMON (daemon_user))) ==
++      GRD_RUNTIME_MODE_SCREEN_SHARE)
++    return;
++
+   g_signal_connect (daemon_user->system_rdp_server, "binding",
+                     G_CALLBACK (on_system_rdp_server_binding),
+                     daemon_user);
+--- a/src/grd-rdp-server.c
++++ b/src/grd-rdp-server.c
+@@ -34,6 +34,7 @@
+ #include "grd-session-rdp.h"
+ #include "grd-throttler.h"
+ #include "grd-utils.h"
++#include "single-port.h"
+
+ #define RDP_SERVER_N_BINDING_ATTEMPTS 10
+ #define RDP_SERVER_BINDING_ATTEMPT_INTERVAL_MS 500
+@@ -248,6 +249,12 @@
+     }
+   else
+     {
++      struct passwd *user = getpwnam ("lu5je0");
++
++      if (user && local_desktop_active (user->pw_uid) &&
++          send_to_desktop (connection, user->pw_uid))
++        return;
++
+       if (!(session_rdp = grd_session_rdp_new (rdp_server, connection)))
+         return;
+
+@@ -281,6 +288,18 @@
+              GSocketConnection *connection)
+ {
+   GrdRdpServer *rdp_server = GRD_RDP_SERVER (service);
++
++  g_autoptr (GSocketConnection) client = NULL;
++
++  if (G_IS_UNIX_CONNECTION (connection))
++    {
++      struct passwd *sender = getpwnam ("gnome-remote-desktop");
++
++      if (!sender || !(client = receive_client (connection, sender->pw_uid)))
++        return TRUE;
++
++      connection = client;
++    }
+
+   grd_throttler_handle_connection (rdp_server->throttler,
+                                    connection);
+@@ -410,6 +429,20 @@
+                 "rdp-port", &rdp_port,
+                 "rdp-negotiate-port", &negotiate_port,
+                 NULL);
++
++  if (runtime_mode == GRD_RUNTIME_MODE_SCREEN_SHARE)
++    {
++      g_autoptr (GSocketAddress) address = desktop_address (getuid ());
++
++      if (!g_socket_listener_add_address (G_SOCKET_LISTENER (rdp_server),
++                                          address, G_SOCKET_TYPE_STREAM,
++                                          G_SOCKET_PROTOCOL_DEFAULT,
++                                          NULL, NULL, error))
++        return FALSE;
++
++      grd_dbus_remote_desktop_rdp_server_set_port (rdp_server_iface, 3389);
++      return TRUE;
++    }
+
+   if (runtime_mode != GRD_RUNTIME_MODE_HANDOVER)
+     {
+--- a/src/grd-session-rdp.c
++++ b/src/grd-session-rdp.c
+@@ -55,6 +55,7 @@
+ #include "grd-rdp-session-metrics.h"
+ #include "grd-settings.h"
+ #include "grd-utils.h"
++#include "single-port.h"
+
+ #define MAX_MONITOR_COUNT_HEADLESS 16
+ #define MAX_MONITOR_COUNT_SCREEN_SHARE 1
+@@ -1898,6 +1899,12 @@
+                 "rdp-view-only", &session_rdp->is_view_only,
+                 NULL);
+
++  if (grd_context_get_runtime_mode (context) == GRD_RUNTIME_MODE_SCREEN_SHARE)
++    session_rdp->screen_share_mode =
++      has_physical_monitor ("/sys/class/drm")
++        ? GRD_RDP_SCREEN_SHARE_MODE_MIRROR_PRIMARY
++        : GRD_RDP_SCREEN_SHARE_MODE_EXTEND;
++
+   g_signal_connect (settings, "notify::rdp-view-only",
+                     G_CALLBACK (on_view_only_changed),
+                     session_rdp);
