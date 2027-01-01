@@ -1176,6 +1176,7 @@ def do_unmount(cfg, override=None):
 IME_OSC = {
     "normal": "\x1b]1337;SetUserVar=ime_enabled=MA==\x07",
     "insert": "\x1b]1337;SetUserVar=ime_enabled=MQ==\x07",
+    "english": "\x1b]1337;SetUserVar=ime_mode=ZW4=\x07",
 }
 
 
@@ -1252,11 +1253,12 @@ class TerminalIMEGate:
         self._emit("normal")
 
     def restore(self):
-        """开闸。没关过就什么都不做，可重复调用。"""
+        """交还终端时先开闸，再请求英文。只在首次恢复时发送。"""
         if not self.supported or not self.armed:
             return
         self.armed = False
         self._emit("insert")
+        self._emit("english")
 
     def reassert(self):
         """重新关闸：子进程（nvim、restic）可能已经把闸门改成开着的。"""

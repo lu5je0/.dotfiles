@@ -13,6 +13,7 @@ from q_clash import app, ui
 
 NORMAL = b"\x1b]1337;SetUserVar=ime_enabled=MA==\x07"
 INSERT = b"\x1b]1337;SetUserVar=ime_enabled=MQ==\x07"
+ENGLISH = b"\x1b]1337;SetUserVar=ime_mode=ZW4=\x07"
 
 
 @patch.dict(os.environ, {"TMUX": ""})
@@ -25,14 +26,14 @@ class IMETests(unittest.TestCase):
 
         with patch.object(ui, "event_loop", running):
             ui.run(Mock(), "", None, None)
-        self.assertEqual(write.call_args_list, [call(1, NORMAL), call(1, INSERT)])
+        self.assertEqual(write.call_args_list, [call(1, NORMAL), call(1, INSERT), call(1, ENGLISH)])
 
     def test_tmux_interrupt(self, write, stdout):
         os.environ["TMUX"] = "/tmp/tmux"
         with patch.object(ui, "event_loop", side_effect=KeyboardInterrupt), self.assertRaises(KeyboardInterrupt):
             ui.run(Mock(), "", None, None)
         self.assertEqual(write.call_args_list, [
-            call(1, b"\x1bPtmux;\x1b" + osc + b"\x1b\\") for osc in (NORMAL, INSERT)
+            call(1, b"\x1bPtmux;\x1b" + osc + b"\x1b\\") for osc in (NORMAL, INSERT, ENGLISH)
         ])
 
     def test_termination_restores_ime_and_handler(self, write, stdout):
@@ -43,7 +44,7 @@ class IMETests(unittest.TestCase):
 
         with patch.object(ui, "event_loop", terminate), self.assertRaises(SystemExit):
             ui.run(Mock(), "", None, None)
-        self.assertEqual(write.call_args_list, [call(1, NORMAL), call(1, INSERT)])
+        self.assertEqual(write.call_args_list, [call(1, NORMAL), call(1, INSERT), call(1, ENGLISH)])
         self.assertEqual(signal.getsignal(signal.SIGTERM), previous)
 
     def test_suspend_and_resume(self, write, stdout):
@@ -54,7 +55,7 @@ class IMETests(unittest.TestCase):
               patch("curses.endwin"), patch("curses.reset_prog_mode")):
             ui.run(Mock(), "", None, None)
         stop.assert_called_once_with(os.getpid(), signal.SIGSTOP)
-        self.assertEqual(write.call_args_list, [call(1, NORMAL), call(1, INSERT)] * 2)
+        self.assertEqual(write.call_args_list, [call(1, NORMAL), call(1, INSERT), call(1, ENGLISH)] * 2)
 
     def test_status_without_osc(self, write, stdout):
         with patch.object(app.Controller, "load") as load, patch("sys.stdout", io.StringIO()):

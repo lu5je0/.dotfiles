@@ -11,7 +11,7 @@ q-clash status   # 输出控制器地址、模式、策略组当前选择的 JSO
 
 当前生效的节点以 `●` 标记。使用 `NO_COLOR=1 q-clash` 可关闭颜色，此时光标行以 `▌` 标记。
 
-进入 TUI 时通过 OSC 1337 的 ime_enabled 变量禁用输入法，退出或挂起时重新启用，恢复运行后再次禁用。tmux 需开启 `allow-passthrough`。`q-clash status` 不发送 OSC 消息。
+进入 TUI 时通过 OSC 1337 暂停输入法。退出或挂起时先发 `ime_enabled=1`，再发 `ime_mode=en` 请求 Pico 切到英文。恢复运行后再次暂停输入法。tmux 需开启 `allow-passthrough`。`q-clash status` 不发送 OSC 消息。
 
 ## 操作
 
