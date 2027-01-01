@@ -107,6 +107,8 @@
         raider = mkNixosSystem "x86_64-linux" [
           ./nix/nixos/profiles/base.nix
           ./nix/nixos/hosts/raider
+          ./nix/nixos/modules/gaming
+          ./nix/nixos/profiles/desktop.nix
           ./nix/nixos/modules/nas-mount.nix
         ];
         huskar = mkNixosSystem "x86_64-linux" [
