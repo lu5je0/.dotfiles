@@ -158,14 +158,31 @@ local function rules_for(config)
   return list
 end
 
+-- 快捷键与切屏时的尺寸反查共用同一份结果。x/y 只控制位置。
+local function resolve_grid_size(entry, grid)
+  if entry.cols == nil and entry.rows == nil then
+    return entry
+  end
+  return {
+    w = math.ceil(grid.base_width + entry.cols * grid.width),
+    h = math.ceil(grid.base_height + entry.rows * grid.height),
+    x = entry.x,
+    y = entry.y,
+  }
+end
+
 -- rules 从前往后，取第一条字段全匹配、且 size 提供 modes 中任一 mode 的 size 表
 local function find_size_table(config, wm, app, screen, modes)
   for _, rule in ipairs(rules_for(config)) do
     if rule_matches(rule, wm, app, screen) and rule.size then
+      local sizes = {}
       for _, mode in ipairs(modes) do
         if rule.size[mode] then
-          return rule.size
+          sizes[mode] = resolve_grid_size(rule.size[mode], rule.grid)
         end
+      end
+      if next(sizes) then
+        return sizes
       end
     end
   end

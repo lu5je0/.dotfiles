@@ -40,6 +40,18 @@ function loadFileConfig() {
     }
 }
 
+// 单格尺寸可以是小数，按整行整列算完后再向上取整。
+function resolveGridSize(entry, grid) {
+    if (entry.cols == null && entry.rows == null)
+        return entry;
+    return {
+        w: Math.ceil(grid.base_width + entry.cols * grid.width),
+        h: Math.ceil(grid.base_height + entry.rows * grid.height),
+        x: entry.x,
+        y: entry.y,
+    };
+}
+
 function resolveDim(spec, max) {
     if (typeof spec === "number")
         return Math.round(spec);
@@ -99,7 +111,7 @@ function findEntry(config, wm, app, screen, host, mode) {
             || !matchField(rule.host, host))
             continue;
         if (rule.size && rule.size[mode])
-            return rule.size[mode];
+            return resolveGridSize(rule.size[mode], rule.grid);
     }
     return null;
 }
